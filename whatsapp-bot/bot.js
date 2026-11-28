@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-terminal';
 import wweb from 'whatsapp-web.js';
 import { decide, inList } from './src/rules.js';
-import { learnStyle, replyAsOwner, summarise, writeAsOwner, LEAD_FIELDS } from './src/ai.js';
+import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, LEAD_FIELDS } from './src/ai.js';
+import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, criteriaKey, criteriaText, isReady } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
@@ -22,6 +23,25 @@ import { profilePaths, readProfileArg, currentUserAgent, saveAndOpenQr, removeQr
 const { Client, LocalAuth, MessageMedia } = wweb;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const paths = profilePaths(here, readProfileArg(process.argv.slice(2)));
+// Only one copy of the bot per number: two copies would answer every message twice.
+try {
+  const other = Number(fs.readFileSync(paths.lock, 'utf8'));
+  if (other && other !== process.pid) {
+    process.kill(other, 0); // throws if that copy is no longer running
+    console.error(`\nThe bot for this number is already running (process ${other}). Use that one, or stop it first (Ctrl + C in its window).\n`);
+    process.exit(1);
+  }
+} catch {
+  // no lock, or a stale one from a copy that has stopped
+}
+fs.writeFileSync(paths.lock, String(process.pid));
+process.on('exit', () => {
+  try {
+    if (Number(fs.readFileSync(paths.lock, 'utf8')) === process.pid) fs.rmSync(paths.lock);
+  } catch {
+    // already gone
+  }
+});
 const CONFIG_PATH = paths.config;
 const STYLE_PATH = paths.style;
 const BOT_TAG = '🤖'; // every note the bot sends you starts with this, so it never reacts to itself
@@ -62,6 +82,10 @@ const pending = new Map(); // chatId -> timer, so a burst of messages gets one r
 const schedule = loadJson(paths.schedule, {}); // chatId -> { dueAt, name, number }: replies waiting to go out (survives restarts)
 const leads = loadJson(paths.leads, {}); // chatId -> last lead details posted to homebase
 const reminders = new Map(); // chatId -> timer for "you still need to respond" reminders
+const handled = loadJson(paths.handled, {}); // chatId -> id of the last incoming message already answered or drafted
+const network = createNetwork(paths.network); // investors and people seeking investment, remembered
+const matchTimers = new Map(); // seekerId -> timer (matching waits a moment so several updates make one run)
+let scanState = { running: false, done: 0, total: 0, found: 0, at: null };
 const botMedia = new Set(); // chats the bot is sending a file to (so it isn't mistaken for you replying)
 const homebase = createHomebase(config); // the Qp Homebase planner app on this Mac
 let searchChain = Promise.resolve(); // deal searches run one at a time
@@ -119,9 +143,22 @@ async function tellMe(text) {
 }
 
 /** Send to a contact as the bot (with typing and a human-ish delay). */
+/** True if this exact text was already sent to this chat recently (so it isn't sent twice). */
+async function alreadySent(chat, text) {
+  const windowSec = (config.duplicateWindowHours ?? 6) * 3600;
+  const recent = await chat.fetchMessages({ limit: 20 }).catch(() => []);
+  const norm = (t) => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return recent.some((m) => m.fromMe && norm(m.body) === norm(text) && Date.now() / 1000 - m.timestamp < windowSec);
+}
+
 async function botSend(chat, rawText) {
   const text = rawText.trim();
   const chatId = chat.id._serialized;
+  if (!text) return false;
+  if (await alreadySent(chat, text)) {
+    activity.log('system', `Didn't send a duplicate to ${chat.name || 'them'}: "${clip(text, 80)}" was already sent recently`, { chatId });
+    return false;
+  }
   await chat.sendStateTyping().catch(() => {});
   await sleep(Math.min(1500 + text.length * 60, 8000));
   botSends.add(`${chatId}|${text}`);
@@ -130,6 +167,7 @@ async function botSend(chat, rawText) {
   const log = (replyLog.get(chatId) ?? []).filter((t) => Date.now() - t < 3_600_000);
   log.push(Date.now());
   replyLog.set(chatId, log);
+  return true;
 }
 
 /** Post an alert in homebase that you can answer by replying (swipe-reply) to it. */
@@ -162,6 +200,8 @@ async function alert(chatId, name, body, picture, extra = {}) {
 const awaitingApproval = new Set(); // chats with a draft waiting for you (so the planner gets one to-do, not many)
 async function askApproval(chatId, person, result, recent, latest, note = '') {
   const draft = result?.action === 'reply' ? result.messages.map((m) => m.trim()).filter(Boolean) : [];
+  const open = [...alertsByNo.values()].find((t) => t.chatId === chatId && t.draft && !t.handled);
+  if (open && open.latest === clip(latest, 600)) return; // the same message is already waiting for you
   // A newer message replaces any older draft for this chat, so a stale reply can't be sent.
   for (const t of alertsByNo.values()) if (t.chatId === chatId && t.draft && !t.handled) Object.assign(t, { handled: true, superseded: true });
   saveAlerts();
@@ -261,10 +301,22 @@ Deal packs sent: ${L.packs?.length ?? 0}${(L.packs ?? []).map((p, i) => `
 }
 
 /** What the reply AI should know about this investor's deals so far. */
+function networkContext(chatId) {
+  const lines = [];
+  for (const m of network.offersTo(chatId)) {
+    const seeker = network.get(m.seekerId);
+    if (seeker) lines.push(`On ${new Date(m.offeredAt || m.at).toLocaleDateString('en-GB')} you told them about an investment opportunity (without saying whose): ${needText(seeker)}. If they want to hear more or be introduced, say you'll put them in touch and set introInterest "yes"; if they turn it down, set "no". Never share the other person's name or number yourself.`);
+  }
+  const me = network.get(chatId);
+  if (network.isSeeker(me)) lines.push(`They need investment (${needText(me)}). You are checking your own network of investors for them: say so if relevant, but never promise anything or name anyone.`);
+  return lines.join('\n');
+}
+
 function dealContext(chatId) {
   const L = leads[chatId];
-  if (!L || !config.broker?.enabled) return '';
-  const lines = [];
+  const net = networkContext(chatId);
+  if (!L || !config.broker?.enabled) return net;
+  const lines = net ? [net] : [];
   if (L.stage === 'searching') lines.push('You are searching for deals that match what they asked for. Tell them they are on the way if they ask; never make up deals.');
   if (L.stage === 'nodeals') lines.push('Your last search found nothing suitable yet. You are still looking.');
   (L.packs ?? []).forEach((p, i) =>
@@ -405,6 +457,143 @@ _Your copy has the listing links; theirs doesn't._`,
     .catch(() => tellMe(`📦 *Deal pack #${L.packs.length} sent to ${L.name}*
 
 ${list}`));
+}
+
+// ---------- your network: investors ↔ people who need investment ----------
+async function trackNetwork(chatId, person, result, recent) {
+  if (!result || config.network?.enabled === false) return;
+  const lead = result.lead || {};
+  // A deal-sourcing client is an investor too: what they want to buy is what they invest in.
+  const fromLead = lead.isLead ? { strategies: lead.strategy, areas: lead.areas, budget: lead.budget, finance: lead.finance, notes: lead.lookingFor } : {};
+  const role = result.role !== 'other' ? result.role : lead.isLead ? 'investor' : 'other';
+  if (role === 'other' && !network.get(chatId)) return;
+  const { person: p, changed } = network.remember(chatId, {
+    name: person.name,
+    number: person.number,
+    role,
+    investorProfile: { ...fromLead, ...Object.fromEntries(Object.entries(result.investorProfile || {}).filter(([, v]) => v)) },
+    seeking: result.seeking,
+    source: 'chat',
+  });
+  if (changed.seeking && network.isSeeker(p)) {
+    activity.log('client', `🧭 ${p.name} needs investment: ${needText(p)}. Checking your investors…`, { chatId });
+    queueMatch(chatId);
+  }
+  if (changed.investor && network.isInvestor(p)) {
+    for (const s of network.seekers()) if (s.id !== chatId) queueMatch(s.id);
+  }
+
+  // Did an investor answer an opportunity we offered them?
+  const offer = network.offersTo(chatId).at(-1);
+  if (offer && result.introInterest === 'yes') {
+    const seeker = network.get(offer.seekerId);
+    network.updateMatch(offer.id, { status: 'interested' });
+    const picture = await chatPicture(person, recent, 'Interested in an introduction');
+    await alert(chatId, person.name, `🤝 *${person.name} is interested* in ${seeker?.name || 'your contact'}'s opportunity (${seeker ? needText(seeker) : ''}).\n\nIntroduce them: message ${seeker?.name || 'them'}${seeker?.number ? ` (+${seeker.number})` : ''} and make the connection.`, picture);
+    await homebase.addTodo(`Introduce ${person.name} (investor) to ${seeker?.name || 'contact'}`);
+    activity.log('client', `🤝 ${person.name} wants an introduction to ${seeker?.name || 'your contact'}`, { chatId });
+  } else if (offer && result.introInterest === 'no') {
+    network.updateMatch(offer.id, { status: 'declined' });
+    activity.log('client', `${person.name} passed on ${network.get(offer.seekerId)?.name || 'the'} opportunity`, { chatId });
+  }
+}
+
+function queueMatch(seekerId) {
+  clearTimeout(matchTimers.get(seekerId));
+  matchTimers.set(
+    seekerId,
+    setTimeout(() => {
+      matchTimers.delete(seekerId);
+      runMatching(seekerId).catch((err) => activity.log('error', `Matching failed: ${err.message}`, { chatId: seekerId }));
+    }, 15_000),
+  );
+}
+
+async function runMatching(seekerId) {
+  const seeker = network.get(seekerId);
+  if (!network.isSeeker(seeker)) return;
+  const needKey = needText(seeker);
+  // Investors not yet matched with this need.
+  const candidates = network.investors(seekerId).filter((i) => {
+    const m = network.findMatch(seekerId, i.id);
+    return !m || (m.needKey !== needKey && ['suggested', 'dismissed'].includes(m.status));
+  });
+  if (!candidates.length) return;
+  const found = await matchInvestors({
+    config,
+    seeker: { need: seeker.seeking, summary: seeker.summary || '' },
+    investors: candidates.map((i) => ({ id: i.id, ...i.investor, summary: i.summary || '' })),
+  });
+  const minScore = config.network?.minScore ?? 60;
+  const best = found.filter((m) => m.score >= minScore).slice(0, config.network?.maxSuggestionsPerNeed ?? 3);
+  if (!best.length) {
+    activity.log('system', `No investor in your network fits ${seeker.name}'s need yet (${needKey})`, { chatId: seekerId });
+    return;
+  }
+  for (const m of best) {
+    const investor = network.get(m.investorId);
+    const existing = network.findMatch(seekerId, m.investorId);
+    const match = existing
+      ? network.updateMatch(existing.id, { status: 'suggested', score: m.score, reason: m.reason, needKey })
+      : network.addMatch({ seekerId, investorId: m.investorId, score: m.score, reason: m.reason, needKey });
+    // An anonymous message to the investor, for you to approve.
+    let history = [];
+    try {
+      const chat = await client.getChatById(m.investorId);
+      history = (await chat.fetchMessages({ limit: 15 })).map((x) => ({ fromMe: x.fromMe, text: describe(x) }));
+    } catch {
+      // never chatted on WhatsApp: start fresh
+    }
+    const teaser =
+      (await writeAsOwner({
+        config,
+        styleGuide: style.guide,
+        contactName: investor.name,
+        history,
+        instruction: `Tell them about an investment opportunity that fits what they look for, and ask if they'd like to hear more. The opportunity: ${needKey}. Do NOT name or describe the other person in a way that identifies them, and don't share any contact details. Keep it short and natural.`,
+      }).catch(() => null)) || `Got something that might suit you: ${needKey}. Want me to send over more details?`;
+    await alert(
+      m.investorId,
+      investor.name,
+      `🤝 *Possible match* (${m.score}/100)\n*Needs investment:* ${seeker.name} — ${needKey}\n*Your investor:* ${investor.name} — ${investorText(investor)}\n*Why:* ${m.reason}\n\n*Draft to ${investor.name}* (doesn't name ${seeker.name}):\n${teaser}`,
+      null,
+      { draft: [teaser], matchId: match.id, latest: `Possible match for ${seeker.name}: ${needKey}` },
+    );
+    activity.log('client', `🤝 Possible match: ${seeker.name} ↔ ${investor.name} (${m.score}/100) — draft waiting for your approval`, { chatId: m.investorId });
+  }
+}
+
+/** Read your recent chats and remember who's an investor and who needs investment. */
+async function scanNetwork() {
+  if (scanState.running) return;
+  if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
+  const chats = (await client.getChats())
+    .filter((c) => !c.isGroup && c.id._serialized !== homebaseId && c.id._serialized !== myId)
+    .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
+    .slice(0, config.network?.scanChats ?? 80);
+  scanState = { running: true, done: 0, total: chats.length, found: 0, at: new Date().toISOString() };
+  activity.log('system', `🔍 Reading ${chats.length} chats to find your investors and people seeking investment…`);
+  for (const chat of chats) {
+    const id = chat.id._serialized;
+    const known = network.get(id);
+    scanState.done++;
+    if (known && known.source !== 'scan' && Date.now() - Date.parse(known.updatedAt || 0) < 7 * 86_400_000) continue;
+    try {
+      const msgs = await chat.fetchMessages({ limit: 60 });
+      const history = msgs.map((m) => ({ fromMe: m.fromMe, text: describe(m) })).filter((m) => !m.text.startsWith(BOT_TAG));
+      if (history.length < 2) continue;
+      const r = await readPerson({ config, contactName: chat.name, history });
+      if (!r || r.role === 'other') continue;
+      const contact = await chat.getContact().catch(() => null);
+      network.remember(id, { name: chat.name, number: contact?.number, role: r.role, investorProfile: r.investorProfile, seeking: r.seeking, summary: r.summary, source: 'scan' });
+      scanState.found++;
+    } catch (err) {
+      console.error('Scan error:', err.message);
+    }
+  }
+  scanState = { ...scanState, running: false };
+  activity.log('system', `🔍 Network scan done: ${scanState.found} investors / people seeking investment found in ${scanState.total} chats`);
+  for (const s of network.seekers()) queueMatch(s.id);
 }
 
 async function isControlChat(chat) {
@@ -657,6 +846,17 @@ async function handleChat(chat, person) {
   const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || person.isNew));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (decision.action === 'ignore' || !theirNew.length) return;
+  // Each incoming message is answered (or drafted) once, even if the bot restarts.
+  const lastIn = [...recent].reverse().find((m) => !m.fromMe);
+  const lastInId = lastIn?.id?._serialized;
+  if (lastInId && handled[chatId] === lastInId) {
+    console.log(`${person.name}: already handled, skipping`);
+    return;
+  }
+  if (lastInId) {
+    handled[chatId] = lastInId;
+    saveJson(paths.handled, handled);
+  }
   if (decision.action === 'forward') {
     if (config.notifyMe !== false) await alert(chatId, person.name, `*${person.name}*: ${clip(latest)}\n_(${decision.reason})_`, await chatPicture(person, recent, decision.reason));
     return;
@@ -684,6 +884,7 @@ async function handleChat(chat, person) {
   }
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
+  await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
 
   if (result?.action === 'notify' && approvalOnly) {
     return askApproval(chatId, person, result.suggestedReply ? { ...result, action: 'reply', messages: [result.suggestedReply] } : result, recent, latest, `${result.topic}: ${result.about}`);
@@ -793,6 +994,7 @@ async function answer(target, rawText) {
   const approved = target.draft?.length && APPROVE.test(text);
   const toSend = approved ? target.draft : [text];
   for (const [i, m] of toSend.entries()) {
+    if (approved && (await alreadySent(chat, m))) continue; // an approved draft never goes out twice
     if (i > 0) await sleep(rand([1, 3]));
     botSends.add(`${target.chatId}|${m}`);
     await chat.sendMessage(m);
@@ -800,6 +1002,10 @@ async function answer(target, rawText) {
   for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
   awaitingApproval.delete(target.chatId);
   saveAlerts();
+  if (target.matchId) {
+    const m = network.updateMatch(target.matchId, { status: 'offered', offeredAt: new Date().toISOString() });
+    if (m) activity.log('client', `🤝 Opportunity offered to ${target.name} (for ${network.get(m.seekerId)?.name || 'a contact'})`, { chatId: target.chatId });
+  }
   waitingOnYou.delete(target.chatId);
   clearTimeout(reminders.get(target.chatId));
   if (!approved) {
@@ -980,7 +1186,61 @@ const dashboardApi = {
       clients,
       searches: searchRuns.slice(-40).reverse(),
       style: { learnedFrom: style.general?.length ?? 0, updatedAt: style.updatedAt },
+      network: {
+        people: Object.values(network.people()).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))),
+        matches: network
+          .matches()
+          .slice(-100)
+          .reverse()
+          .map((m) => ({ ...m, seekerName: network.get(m.seekerId)?.name || '?', investorName: network.get(m.investorId)?.name || '?', need: network.get(m.seekerId) ? needText(network.get(m.seekerId)) : '' })),
+        scan: scanState,
+      },
     };
+  },
+
+  /** Add or edit someone in your network by hand. */
+  savePerson(input) {
+    const digits = String(input.number || '').replace(/\D/g, '').replace(/^0(?=7\d{9}$)/, '44');
+    const id = input.id || (digits.length >= 8 ? `${digits}@c.us` : null);
+    if (!id) throw new HttpError(400, 'Add their WhatsApp number with the country code, e.g. +44 7700 900123.');
+    if (!String(input.name || network.get(id)?.name || '').trim()) throw new HttpError(400, 'Add their name.');
+    const p = network.set(id, { ...input, number: digits || network.get(id)?.number });
+    activity.log('client', `Network: saved ${p.name} as ${p.role.replace('_', ' ')}`, { chatId: id });
+    if (network.isSeeker(p)) queueMatch(id);
+    if (network.isInvestor(p)) for (const sk of network.seekers()) if (sk.id !== id) queueMatch(sk.id);
+    return { ok: true, id };
+  },
+
+  removePerson(id) {
+    if (!network.get(id)) throw new HttpError(404, 'Unknown person');
+    network.remove(id);
+    return { ok: true };
+  },
+
+  async matchAction({ id, action }) {
+    const m = network.matches().find((x) => x.id === id);
+    if (!m) throw new HttpError(404, 'Unknown match');
+    if (action === 'dismiss') {
+      network.updateMatch(id, { status: 'dismissed' });
+      for (const t of alertsByNo.values()) if (t.matchId === id && !t.handled) t.handled = true;
+      saveAlerts();
+    } else if (action === 'introduced') {
+      network.updateMatch(id, { status: 'introduced', introducedAt: new Date().toISOString() });
+      activity.log('client', `🤝 You introduced ${network.get(m.investorId)?.name} to ${network.get(m.seekerId)?.name}`);
+    } else if (action === 'rematch') {
+      network.updateMatch(id, { status: 'dismissed', needKey: '' });
+      queueMatch(m.seekerId);
+    } else throw new HttpError(400, 'Unknown action');
+    return { ok: true };
+  },
+
+  scanNetwork() {
+    if (scanState.running) throw new HttpError(409, 'A scan is already running.');
+    scanNetwork().catch((err) => {
+      scanState = { ...scanState, running: false };
+      activity.log('error', `Network scan failed: ${err.message}`);
+    });
+    return { ok: true, message: 'Reading your chats — this takes a few minutes. Progress shows on this page.' };
   },
 
   async chat(chatId) {

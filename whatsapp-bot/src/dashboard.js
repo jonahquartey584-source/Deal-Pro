@@ -88,6 +88,10 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/client/remove': () => bot.removeClient(String(body.chatId)),
           '/api/diagnostics': () => bot.diagnostics(),
           '/api/fix': () => bot.fix(String(body.action), body),
+          '/api/person': () => bot.savePerson(body),
+          '/api/person/remove': () => bot.removePerson(String(body.id)),
+          '/api/match': () => bot.matchAction({ id: String(body.id), action: String(body.action) }),
+          '/api/scan': () => bot.scanNetwork(),
         };
         const route = routes[url.pathname];
         if (!route) throw new HttpError(404, 'Not found');

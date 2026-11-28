@@ -92,6 +92,44 @@ const REPLY_SCHEMA = {
       required: ['isLead', ...LEAD_FIELDS],
       additionalProperties: false,
     },
+    role: {
+      type: 'string',
+      enum: ['investor', 'seeking_investment', 'both', 'other'],
+      description: '"investor" = has money and wants deals or to invest; "seeking_investment" = needs an investor, funding, a JV partner or a buyer for their deal or project; "both"; "other" = neither or not clear yet.',
+    },
+    investorProfile: {
+      type: 'object',
+      description: 'If they are an investor: what they invest in, from the whole conversation. Empty strings for anything not mentioned.',
+      properties: {
+        strategies: { type: 'string' },
+        areas: { type: 'string' },
+        budget: { type: 'string' },
+        finance: { type: 'string', description: 'cash, mortgage, bridging…' },
+        openToJV: { type: 'string', description: '"yes", "no" or ""' },
+        notes: { type: 'string' },
+      },
+      required: ['strategies', 'areas', 'budget', 'finance', 'openToJV', 'notes'],
+      additionalProperties: false,
+    },
+    seeking: {
+      type: 'object',
+      description: 'If they need investment: what for, from the whole conversation. Empty strings for anything not mentioned.',
+      properties: {
+        need: { type: 'string', description: 'What they need, e.g. "£80k to buy and convert a 6-bed HMO"' },
+        amount: { type: 'string' },
+        strategy: { type: 'string' },
+        area: { type: 'string' },
+        offering: { type: 'string', description: 'What the investor gets: return, equity split, interest…' },
+        timeline: { type: 'string' },
+      },
+      required: ['need', 'amount', 'strategy', 'area', 'offering', 'timeline'],
+      additionalProperties: false,
+    },
+    introInterest: {
+      type: 'string',
+      enum: ['none', 'yes', 'no'],
+      description: 'Only if you recently offered them an investment opportunity (see WHERE THINGS STAND): "yes" if they want to hear more or be introduced, "no" if they turned it down, otherwise "none".',
+    },
     isDealSourcing: {
       type: 'boolean',
       description: 'true if this conversation is about property deals, investing or deal sourcing (someone who might want deals or invest); false for anything else (personal, other business, spam, general chat).',
@@ -103,7 +141,7 @@ const REPLY_SCHEMA = {
     },
     proceedWith: { type: 'string', description: 'For "proceed": which deal they want, in a few words. Otherwise empty.' },
   },
-  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'isDealSourcing', 'dealIntent', 'proceedWith'],
+  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'isDealSourcing', 'dealIntent', 'proceedWith'],
   additionalProperties: false,
 };
 
@@ -139,8 +177,10 @@ ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 - anything where a wrong answer would cause a problem
 
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
+${config.problemSolver !== false ? `
+BE A PROBLEM SOLVER. When they bring a problem or a question, try to actually solve it, like an experienced UK property professional would: finance and mortgages, bridging, refurbishment costs and timelines, HMO licensing and Article 4, planning, leases, stamp duty, yields and numbers, finding tenants or buyers, legal steps, strategy. Give clear, practical, correct next steps in ${config.ownerName}'s texting style (short, not an essay). Ask a quick question if you need one detail to help properly. Never invent facts, figures or specific companies; say what to check. If what they need is a person (an investor, funding, a JV partner, a buyer), say you might know someone and you'll check: never name anyone or share anyone's details.` : ''}
 
-Always fill in "lead" with what this person has told you across the whole conversation about the property they want.${dealContext ? `\n\nWHERE THINGS STAND WITH THIS PERSON:\n${dealContext}` : ''}`;
+Always fill in "lead" with what this person has told you across the whole conversation about the property they want, and "role", "investorProfile" and "seeking" with what they've told you about investing or needing investment.${dealContext ? `\n\nWHERE THINGS STAND WITH THIS PERSON:\n${dealContext}` : ''}`;
 
   const prompt = `${contactExamples.length ? `How ME usually texts ${contactName}:\n${examples(contactExamples)}\n\n` : ''}More examples of how ME texts other people:
 ${examples(generalExamples)}
@@ -169,4 +209,53 @@ HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(Copy the style of the ME messages in the conversation.)'}`;
   const prompt = `Conversation so far (latest last):\n${transcript}\n\nWrite the next message from ME: ${instruction}`;
   return ask({ config, system, prompt, maxTokens: 1000 });
+}
+
+const MATCH_SCHEMA = {
+  type: 'object',
+  properties: {
+    matches: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          investorId: { type: 'string' },
+          score: { type: 'integer', description: '0-100: how well this investor fits this need' },
+          reason: { type: 'string', description: 'One sentence: why they fit (strategy, area, budget, finance, JV).' },
+        },
+        required: ['investorId', 'score', 'reason'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['matches'],
+  additionalProperties: false,
+};
+
+/** Rank the owner's investors against one person's need. Returns [{ investorId, score, reason }]. */
+export async function matchInvestors({ config, seeker, investors }) {
+  if (!investors.length) return [];
+  const system = `You match people who need investment with investors from ${config.ownerName}'s own network, for UK property deals. Be strict: a good match fits the strategy, the area (or the investor is open to anywhere), the amount (within their budget) and the finance type. Only return investors scoring 50 or more, best first. Never invent anything about an investor.`;
+  const prompt = `NEEDS INVESTMENT:\n${JSON.stringify(seeker)}\n\nINVESTORS:\n${investors.map((i) => JSON.stringify(i)).join('\n')}`;
+  const res = await ask({ config, system, prompt, schema: MATCH_SCHEMA, maxTokens: 3000 });
+  return (res?.matches ?? []).filter((m) => investors.some((i) => i.id === m.investorId));
+}
+
+const PERSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    role: { type: 'string', enum: ['investor', 'seeking_investment', 'both', 'other'] },
+    investorProfile: REPLY_SCHEMA.properties.investorProfile,
+    seeking: REPLY_SCHEMA.properties.seeking,
+    summary: { type: 'string', description: 'One line: who they are to the owner, e.g. "Cash HMO investor in Leeds, up to £200k".' },
+  },
+  required: ['role', 'investorProfile', 'seeking', 'summary'],
+  additionalProperties: false,
+};
+
+/** Read one chat and work out whether this person is an investor or needs investment. */
+export async function readPerson({ config, contactName, history }) {
+  const transcript = history.map((m) => `${m.fromMe ? config.ownerName.toUpperCase() : 'THEM'}: ${m.text}`).join('\n');
+  const system = `You read ${config.ownerName}'s WhatsApp chats (${config.ownerName} is a UK property deal sourcer) and note who each person is in their property network: an investor (has money, wants deals), someone seeking investment (needs funding, a JV partner or a buyer), both, or other. Only use what the chat says.`;
+  return ask({ config, system, prompt: `Chat with ${contactName}:\n${transcript}`, schema: PERSON_SCHEMA, maxTokens: 2000 });
 }

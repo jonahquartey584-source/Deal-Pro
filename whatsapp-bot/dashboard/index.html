@@ -121,6 +121,7 @@
   <nav id="tabs">
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="clients">Clients &amp; pipeline</button>
+    <button data-tab="network">Network &amp; matches</button>
     <button data-tab="searches">Claude searches</button>
     <button data-tab="activity">Activity log</button>
     <button data-tab="diagnostics">Diagnostics</button>
@@ -155,6 +156,24 @@
       <button class="btn primary" id="newClient">+ Log a client</button>
     </div>
     <div class="kanban" id="kanban"></div>
+  </section>
+
+  <!-- NETWORK -->
+  <section class="section" id="network">
+    <div class="row" style="margin-bottom:8px">
+      <h1 class="page" style="margin:0">Network &amp; matches</h1>
+      <div class="spacer"></div>
+      <span class="small muted" id="scanInfo"></span>
+      <button class="btn" id="scanBtn">🔍 Scan my chats</button>
+      <button class="btn primary" id="addPerson">+ Add person</button>
+    </div>
+    <p class="muted" style="margin-top:0">The bot remembers your <b>investors</b> and people <b>looking for investment</b> from every conversation. When someone needs an investor, it checks your investors and drafts an anonymous message to the best fits. Those drafts wait for your approval on the Overview. Names and numbers are never shared without you.</p>
+    <div class="panel"><h2>🤝 Matches</h2><div class="body" id="matches"></div></div>
+    <div style="height:12px"></div>
+    <div class="grid two">
+      <div class="panel"><h2>💷 Investors <span class="pill muted" id="invCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Invests in</th><th></th></tr></thead><tbody id="investors"></tbody></table></div></div>
+      <div class="panel"><h2>🧭 Looking for investment <span class="pill muted" id="seekCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Needs</th><th></th></tr></thead><tbody id="seekers"></tbody></table></div></div>
+    </div>
   </section>
 
   <!-- SEARCHES -->
@@ -335,7 +354,68 @@ function render() {
 
   renderClients();
   renderSearches();
+  renderNetwork();
 }
+
+// ---------- network ----------
+const INV = [['strategies', 'Strategies', 'e.g. HMO, BTL, BRRR'], ['areas', 'Areas', 'e.g. Leeds, anywhere in the North'], ['budget', 'Budget', 'e.g. up to £250k'], ['finance', 'Finance', 'cash / mortgage / bridging'], ['openToJV', 'Open to JVs?', 'yes / no'], ['notes', 'Notes', '']];
+const SEEK = [['need', 'What they need', 'e.g. £80k to buy and convert a 6-bed HMO'], ['amount', 'Amount', 'e.g. £80,000'], ['strategy', 'Strategy', 'e.g. HMO'], ['area', 'Area', 'e.g. Leeds LS6'], ['offering', 'Offering the investor', 'e.g. 12% fixed, or 50/50 JV'], ['timeline', 'Timeline', 'e.g. complete by March']];
+const MATCH_BADGE = { suggested: ['info', 'Draft waiting'], offered: ['warn', 'Offered — waiting'], interested: ['ok', 'Interested — introduce!'], introduced: ['ok', 'Introduced'], declined: ['muted', 'Declined'], dismissed: ['muted', 'Dismissed'] };
+const invText = (p) => [p.investor?.strategies, p.investor?.areas, p.investor?.budget, p.investor?.finance, p.investor?.openToJV && 'JV: ' + p.investor.openToJV].filter(Boolean).join(' · ');
+const seekText = (p) => [p.seeking?.need, p.seeking?.amount, p.seeking?.area, p.seeking?.offering].filter(Boolean).join(' · ');
+
+function renderNetwork() {
+  const n = S.network;
+  const people = n.people;
+  const inv = people.filter((p) => p.role === 'investor' || p.role === 'both');
+  const seek = people.filter((p) => (p.role === 'seeking_investment' || p.role === 'both') && p.seeking?.need);
+  $('#invCount').textContent = inv.length; $('#seekCount').textContent = seek.length;
+  const sc = n.scan;
+  $('#scanInfo').textContent = sc.running ? `Reading chats… ${sc.done}/${sc.total} (${sc.found} found)` : sc.at ? `Last scan ${ago(sc.at)}: ${sc.found} found` : '';
+  $('#scanBtn').disabled = sc.running;
+  const row = (p, text) => `<tr><td><b>${esc(p.name || '?')}</b><div class="small muted">${p.number ? '+' + esc(p.number) : ''} · ${esc(p.source || '')}</div></td><td class="small">${esc(text) || '<span class="muted">—</span>'}${p.summary ? `<div class="muted">${esc(p.summary)}</div>` : ''}</td><td><button class="btn small" onclick="openPerson('${esc(p.id)}')">Edit</button></td></tr>`;
+  $('#investors').innerHTML = inv.map((p) => row(p, invText(p))).join('') || '<tr><td colspan="3" class="empty">No investors yet. Press <b>Scan my chats</b> or <b>+ Add person</b>.</td></tr>';
+  $('#seekers').innerHTML = seek.map((p) => row(p, seekText(p))).join('') || '<tr><td colspan="3" class="empty">Nobody looking for investment yet.</td></tr>';
+  const ms = n.matches.filter((m) => m.status !== 'dismissed');
+  $('#matches').innerHTML = ms.length ? ms.map((m) => {
+    const [cls, label] = MATCH_BADGE[m.status] || ['muted', m.status];
+    return `<div class="item"><div class="top"><span class="pill ${cls}">${label}</span><b>${esc(m.seekerName)}</b> needs → <b>${esc(m.investorName)}</b> <span class="small muted">${m.score}/100 · ${ago(m.updatedAt || m.at)}</span></div>
+      <div class="small">${esc(m.need)}</div><div class="small muted">Why: ${esc(m.reason || '')}</div>
+      <div class="row" style="margin-top:8px">
+        ${m.status === 'suggested' ? '<span class="small muted">The message to the investor is in ✋ Waiting for your approval (Overview).</span>' : ''}
+        ${['offered', 'interested'].includes(m.status) ? `<button class="btn small primary" onclick="matchAct('${m.id}','introduced')">Mark introduced</button>` : ''}
+        ${!['introduced'].includes(m.status) ? `<button class="btn small" onclick="matchAct('${m.id}','dismiss')">Dismiss</button>` : ''}
+        <button class="btn small" onclick="matchAct('${m.id}','rematch')">Find other investors</button>
+      </div></div>`;
+  }).join('') : '<div class="empty">No matches yet. When someone tells the bot they need investment, it checks your investors here.</div>';
+}
+
+function openPerson(id) {
+  const p = id ? S.network.people.find((x) => x.id === id) : null;
+  const field = (group, [k, l, ph]) => `<div><label>${l}</label><input id="p_${group}_${k}" value="${esc(p?.[group]?.[k] || '')}" placeholder="${esc(ph)}"></div>`;
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${p ? esc(p.name) : 'Add someone to your network'}</h2><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
+    <div class="formgrid">
+      <div><label>Name</label><input id="p_name" value="${esc(p?.name || '')}"></div>
+      <div><label>WhatsApp number</label><input id="p_number" value="${p?.number ? '+' + esc(p.number) : ''}" placeholder="+44 7700 900123" ${p ? 'disabled' : ''}></div>
+      <div><label>They are…</label><select id="p_role">${[['investor', 'An investor'], ['seeking_investment', 'Looking for investment'], ['both', 'Both'], ['other', 'Neither / not sure']].map(([v, l]) => `<option value="${v}" ${p?.role === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label>One-line summary</label><input id="p_summary" value="${esc(p?.summary || '')}"></div>
+    </div>
+    <h3>💷 As an investor</h3><div class="formgrid">${INV.map((f) => field('investor', f)).join('')}</div>
+    <h3>🧭 What they need investment for</h3><div class="formgrid">${SEEK.map((f) => field('seeking', f)).join('')}</div>
+    <div class="row" style="margin-top:14px"><button class="btn primary" onclick="savePerson(${p ? `'${esc(p.id)}'` : ''})">Save</button><div class="spacer"></div>${p ? `<button class="btn danger" onclick="removePerson('${esc(p.id)}')">Remove</button>` : ''}</div>`;
+  $('#drawer').classList.add('on');
+}
+async function savePerson(id) {
+  const pick = (group, list) => Object.fromEntries(list.map(([k]) => [k, $(`#p_${group}_${k}`).value]));
+  try {
+    await api('/api/person', { id, name: $('#p_name').value, number: $('#p_number').value, role: $('#p_role').value, summary: $('#p_summary').value, investor: pick('investor', INV), seeking: pick('seeking', SEEK) });
+    toast('Saved — checking for matches'); closeDrawer(); refresh();
+  } catch (err) { toast(err.message); }
+}
+async function removePerson(id) { if (!confirm('Remove this person from your network memory?')) return; try { await api('/api/person/remove', { id }); closeDrawer(); refresh(); } catch (err) { toast(err.message); } }
+async function matchAct(id, action) { try { await api('/api/match', { id, action }); toast(action === 'rematch' ? 'Looking for other investors…' : 'Done'); refresh(); } catch (err) { toast(err.message); } }
+$('#addPerson').addEventListener('click', () => openPerson(null));
+$('#scanBtn').addEventListener('click', async () => { if (!confirm('Read your recent chats to find investors and people looking for investment? This uses your OpenAI key (a few pence) and takes a few minutes.')) return; try { const r = await api('/api/scan', {}); toast(r.message); refresh(); } catch (err) { toast(err.message); } });
 
 // ---------- clients ----------
 function renderClients() {

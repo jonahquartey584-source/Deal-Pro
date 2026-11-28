@@ -35,6 +35,19 @@
   "remindAfterHours": 3,
   "_remindAfterHours_help": "If you still haven't answered something the bot flagged, it reminds you again after this many hours (0 = never).",
 
+  "problemSolver": true,
+  "_problemSolver_help": "The bot tries to actually solve clients' problems (finance, refurbs, licensing, planning, legal steps, numbers, strategy) like an experienced UK property professional, in your texting style. It still holds anything that commits you.",
+
+  "network": {
+    "enabled": true,
+    "minScore": 60,
+    "maxSuggestionsPerNeed": 3,
+    "scanChats": 80
+  },
+  "_network_help": "The bot remembers your investors and people looking for investment from every chat (and from 'Scan my chats' on the dashboard). When someone needs an investor, it matches them against your investors and drafts an anonymous message to the best fits for you to approve. When an investor says yes, it tells you to make the introduction. Names and numbers are never shared without you.",
+
+  "duplicateWindowHours": 6,
+
   "broker": {
     "enabled": true,
     "requiredFields": ["strategy", "areas", "budget"],

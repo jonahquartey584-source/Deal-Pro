@@ -42,6 +42,27 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
+**A problem solver**
+
+When a client brings a problem or question, the bot tries to actually solve it, like an experienced UK property professional would: finance and bridging, refurb costs, HMO licensing and Article 4, planning, leases, stamp duty, the numbers, legal steps and strategy. It answers in your texting style, keeps it short, and never makes up facts. Anything that commits you still waits for you.
+
+**Your investor network, remembered and matched**
+
+- **It remembers your network.** From every conversation, the bot builds a memory of your **investors** (what they invest in, where, how much, cash or mortgage, open to JVs) and of people **looking for investment** (what they need, how much, the area, what they're offering). Deal-sourcing clients count as investors too.
+- **You can add to it:**
+  - **Scan my chats** on the dashboard's **Network & matches** tab reads your recent chats to find the investors you already have.
+  - **+ Add person** adds someone by hand.
+- **It finds matches.** When someone needs an investor, the bot checks your investors and finds the best fits.
+- **You approve the approach.** For each good fit, it drafts a message to the investor describing the opportunity **without naming anyone**. The draft waits in ✋ *Waiting for your approval*.
+- **It tells you when to introduce them.** If the investor says they're interested, you get 🤝 *"[Investor] is interested — introduce them"*, plus a to-do. You make the introduction; names and numbers are never shared without you.
+- **Each pair is only suggested once.** You can *Dismiss* a match, *Mark introduced*, or *Find other investors*.
+
+**No duplicate messages**
+
+- **One copy only:** only one copy of the bot can run per number. A second copy refuses to start.
+- **One answer per message:** each incoming message is answered or drafted once, even across restarts.
+- **No repeats:** the bot never sends the same text to the same person twice within 6 hours.
+
 **Connected to the "Deal sourcing" dashboard in Qp Homebase's CRM** (the planner app at `localhost:4321`, on the same Mac)
 
 In Qp Homebase, a CRM dashboard joins a plan and a CRM business that have the same name. The bot finds the dashboard called **Deal sourcing**, with any capitals, and works with both halves. If one half is missing, it creates it with the same name so they join.
