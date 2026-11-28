@@ -1186,6 +1186,33 @@ async function refreshServices() {
 refreshServices();
 setInterval(refreshServices, 60_000).unref();
 
+// Which version of the bot this is, and whether a newer one is out (checked every 30 minutes).
+const BOT_VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8')).version || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+})();
+let latestVersion = null;
+async function checkLatest() {
+  try {
+    const res = await fetch(`https://raw.githubusercontent.com/jonahquartey584-source/Deal-Pro/claude/keen-cerf-1ok1pd/whatsapp-bot/package.json?t=${Date.now()}`, { signal: AbortSignal.timeout(10_000) });
+    if (res.ok) latestVersion = (await res.json()).version || null;
+  } catch {
+    // offline: try again later
+  }
+}
+const newer = (a, b) => {
+  const x = String(a).split('.').map(Number);
+  const y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+checkLatest();
+setInterval(checkLatest, 30 * 60_000).unref();
+console.log(`Bot version ${BOT_VERSION}`);
+
 const fmtTime = (ts) => new Date(ts * 1000).toISOString();
 
 const dashboardApi = {
@@ -1219,6 +1246,9 @@ const dashboardApi = {
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     return {
       profile: paths.profile,
+      version: BOT_VERSION,
+      latestVersion,
+      updateAvailable: !!latestVersion && newer(latestVersion, BOT_VERSION),
       owner: config.ownerName,
       mode: config.mode,
       approvalMode: !!config.approval?.enabled,

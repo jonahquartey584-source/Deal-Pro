@@ -143,6 +143,22 @@ npx puppeteer browsers install chrome
 
 If you installed an earlier version, move the old `whatsapp-bot` folder (in your home folder) to the Bin first, then run these again. Your old settings won't carry over.
 
+## Updating
+
+The version you're on shows at the top of the dashboard (e.g. **v2.0.0**). It turns orange with a banner when a newer version is out. You can also check in Terminal:
+
+```bash
+cd ~/whatsapp-bot && npm run version
+```
+
+To update to the latest version, run this in a second Terminal tab (**Cmd + T**):
+
+```bash
+cd ~/whatsapp-bot && npm run update
+```
+
+It downloads every file of the latest version and keeps your settings, style, clients, network and WhatsApp login. Afterwards, restart the bot: **Ctrl + C** in its window, then `npm run show -- business`.
+
 ## Dashboard (monitor everything)
 
 When the bot starts, your browser opens its dashboard. Business number: **http://localhost:4322**. Personal number: **http://localhost:4323**.

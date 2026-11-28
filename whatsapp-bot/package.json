@@ -1,5 +1,6 @@
 {
   "name": "whatsapp-personal-bot",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Personal WhatsApp assistant that runs on your Mac: auto-replies, AI drafts you approve, and alerts sent to your own chat.",
@@ -9,7 +10,9 @@
     "show": "caffeinate -i node bot.js --show",
     "reset": "node scripts/reset.js",
     "try": "node scripts/try.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "update": "node scripts/update.js",
+    "version": "node -p \"'Bot version ' + require('./package.json').version\""
   },
   "engines": {
     "node": ">=20"
