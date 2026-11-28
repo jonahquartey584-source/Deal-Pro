@@ -54,7 +54,9 @@ Homebase (4400/8443) on the same Mac.
 ## The moving background
 
 The same liquid-chrome loop as Ruby's pink & white theme (OpenArt, Veo 3.1),
-plus a light blue copy recoloured from it:
+plus a light blue copy recoloured from it. Both are slowed to about 60% speed
+(a 22-second loop) with new in-between frames so they stay a smooth 60fps, and
+the loop ends crossfade into the start so there's no jump:
 `public/media/{blue-light,pink-light}.mp4`, with a still
 `.jpg` of each that shows instantly. If the phone is in power saving mode and
 blocks video, the still frame stays. It can be turned off in Settings to save

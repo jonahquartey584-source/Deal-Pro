@@ -1,7 +1,7 @@
 // Glenda Homebase service worker: the app opens instantly from the phone's own
 // storage, then refreshes itself in the background. Your data (/api/) always
 // goes to the home computer; videos stream normally (with Range requests).
-const VERSION = "glenda-1.1.0";
+const VERSION = "glenda-1.2.0";
 const SHELL = [
   "./", "index.html", "style.css", "manifest.webmanifest",
   "js/app.js", "js/icons.js", "js/liquid.js", "js/assistant.js", "js/lock.js", "js/jay.js", "js/jayorb.js",
