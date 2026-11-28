@@ -6,7 +6,7 @@ the phone like a normal app. Nothing goes to the internet except Jay's chats
 
 **What's inside**
 
-- **Welcome screen:** "Welcome Glenda", a moving liquid background and four themes: pink & black, pink & white, green & black, green & white.
+- **Welcome screen:** "Welcome Glenda", a moving liquid background and two themes: light blue & white (the default) and light pink & white.
 - **Home:** today's tasks and chores, calories, Bible time, cycle day and money left this month.
 - **Planner:** day view, week schedule, weekly routine, and paste-in schedule import.
 - **To-do list:** due dates, priorities and lists.
@@ -24,7 +24,8 @@ No news and no email.
 ## How it runs
 
 Glenda only uses her **Samsung phone**, so this edition needs no computer. It's
-a static web app hosted on Netlify (the `public` folder, see `netlify.toml`).
+a static web app (the `public` folder) hosted free online, so it works with
+every computer off.
 After the first open the whole app lives on her phone and her data is saved on
 the phone itself, so it works anywhere, even offline. Nothing is sent anywhere
 except Jay's chats to OpenAI (only if a key is added).
@@ -39,7 +40,7 @@ new phone.
 2. Tap **⋮ → Add to Home screen → Install**.
 3. Open it from the new icon.
 
-Updates: push changes and redeploy; her phone picks them up the next time she
+Updates: push changes; her phone picks them up the next time she
 opens the app.
 
 ## The moving background

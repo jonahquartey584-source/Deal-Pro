@@ -1,7 +1,7 @@
 // Glenda Homebase service worker: the app opens instantly from the phone's own
 // storage, then refreshes itself in the background. Videos stream normally
 // (with Range requests).
-const VERSION = "glenda-1.0.0";
+const VERSION = "glenda-1.1.0";
 const SHELL = [
   "./", "index.html", "style.css", "manifest.webmanifest",
   "js/app.js", "js/icons.js", "js/liquid.js", "js/assistant.js", "js/lock.js", "js/jay.js", "js/jayorb.js",
@@ -10,7 +10,7 @@ const SHELL = [
   "js/views/settings.js", "js/views/more.js",
   "fonts/archivo-latin.woff2", "fonts/great-vibes-latin.woff2",
   "brand/logo-full.webp", "brand/logo-mono.webp", "glenda-icon-180.png", "favicon-32.png",
-  "media/pink-dark.jpg", "media/pink-light.jpg", "media/green-dark.jpg", "media/green-light.jpg",
+  "media/blue-light.jpg", "media/pink-light.jpg",
 ];
 
 self.addEventListener("install", (e) => {

@@ -4,7 +4,7 @@ import { icon } from "./icons.js";
 import { lockConfig, isLocked, unlockWithFaceId, unlockWithPin, LOCKABLE } from "./lock.js";
 export { icon };
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const LS_KEY = "qp-homebase-cache";
 
 // ---------- helpers ----------
@@ -32,7 +32,7 @@ export function dur(sec) {
 // ---------- data ----------
 export function defaults() {
   return {
-    profile: { name: "Glenda", welcomed: false }, theme: "pink-dark",
+    profile: { name: "Glenda", welcomed: false }, theme: "blue-light",
     tasks: [], routine: [], routineDone: {}, todos: [], journal: [],
     chores: [], choreDone: {},
     recipes: [], mealPlan: {}, shopping: { checked: {}, extra: [] }, calorieTarget: 2000,
@@ -133,13 +133,11 @@ export const confirmBox = (msg) => window.confirm(msg);
 
 // ---------- themes ----------
 export const THEMES = [
-  { id: "pink-dark", name: "Pink & black", a: "#ff5fa2", b: "#0b0709" },
-  { id: "pink-light", name: "Pink & white", a: "#e0447f", b: "#fff4f8" },
-  { id: "green-dark", name: "Green & black", a: "#3ddc84", b: "#050d09" },
-  { id: "green-light", name: "Green & white", a: "#1f9d5c", b: "#f2fbf6" },
+  { id: "blue-light", name: "Light blue & white", a: "#3b8fe0", b: "#f2f8ff" },
+  { id: "pink-light", name: "Light pink & white", a: "#e0447f", b: "#fff4f8" },
 ];
 export function applyTheme(id) {
-  if (!THEMES.some((t) => t.id === id)) id = "pink-dark";
+  if (!THEMES.some((t) => t.id === id)) id = "blue-light";
   document.documentElement.dataset.theme = id;
   const cs = getComputedStyle(document.documentElement);
   const v = (n) => cs.getPropertyValue(n).trim();
@@ -153,7 +151,7 @@ export function applyTheme(id) {
 // (and stays if iOS Low Power Mode blocks autoplay); the canvas is a fallback.
 let liquidOn = false;
 function showLiquid() { const c = document.getElementById("liquid"); c.hidden = false; if (!liquidOn) { liquidOn = true; startLiquid(c); } }
-const HEVC = (() => { try { const v = document.createElement("video"); return /probably|maybe/.test(v.canPlayType('video/mp4; codecs="hvc1"')); } catch { return false; } })();
+const HEVC = false; // Glenda's Samsung plays the H.264 loops
 let activeVideo = null;
 // The moving background is painted onto a canvas, frame by frame. The <video>
 // itself plays underneath and is always covered by the canvas, so whatever
