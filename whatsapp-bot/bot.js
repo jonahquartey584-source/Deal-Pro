@@ -231,7 +231,7 @@ async function askApproval(chatId, person, result, recent, latest, note = '', ex
   await alert(
     chatId,
     person.name,
-    `${extra.call ? `📞 *${person.name} wants a call*${extra.call.date ? `: ${callLabel(extra.call)}` : ' (no time yet)'}` : `✋ *Approve reply to ${person.name}*`}\n\n"${clip(latest, 300)}"\n\n${draft.length ? `*Draft:*\n${draft.join('\n')}` : '*No draft* — this one needs you.'}${why}${extra.call?.date && extra.call?.time ? `\n\n_Approve (✅) to send this and add the call to your timetable._` : ''}`,
+    `${extra.call ? `📞 *${person.name} wants a call*${extra.call.date ? `: ${callLabel(extra.call)}` : ' (no time yet)'}` : `✋ *Approve reply to ${person.name}*`}\n\n"${clip(latest, 300)}"\n\n${draft.length ? `*Draft:*\n${draft.join('\n')}` : '*No draft* — this one needs you.'}${why}${extra.call?.date && extra.call?.time ? `\n\n_Approve (✅) to send this and add the call to your Qp Homebase CRM (shows on My day)._` : ''}`,
     picture,
     { draft, latest: clip(latest, 600), ...extra },
   );
@@ -248,7 +248,7 @@ const callLabel = (c) =>
     ? `${new Date(`${c.date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}${c.time ? `, ${c.time}` : ''}${c.when ? ` (“${c.when}”)` : ''}`
     : c.when || 'time to agree';
 
-/** Add an approved call to the Qp Homebase timetable. */
+/** Add an approved call to the Qp Homebase CRM as a follow-up on that day. */
 async function bookCall(target, call) {
   const L = leads[target.chatId];
   const number = L?.number || network.get(target.chatId)?.number || target.chatId.replace(/@.*/, '');
@@ -1065,7 +1065,7 @@ async function handleChat(chat, person) {
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
   if (prospect) await trackProspect(chatId, person, result?.dealProInterest);
 
-  // Someone wants a call: you confirm every call yourself, then it goes in the timetable.
+  // Someone wants a call: you confirm every call yourself, then it goes in the CRM.
   if (result?.callRequest?.wants && config.calls?.enabled !== false) {
     const c = result.callRequest;
     const call = { when: c.when, date: /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? c.date : '', time: /^\d{2}:\d{2}$/.test(c.time) ? c.time : '', minutes: c.minutes || 30 };
@@ -1216,10 +1216,10 @@ async function answer(target, rawText) {
     if (L?.pendingPack) await packSent(target.packFor, L.pendingPack);
   }
 
-  // An approved call request goes in the timetable (a custom time from the dashboard wins).
+  // An approved call request goes in the CRM (a custom time from the dashboard wins).
   const call = target.callOverride || target.call;
   if (call?.date && call?.time && (approved || target.callOverride)) await bookCall(target, call);
-  else if (target.call && !approved) await tellMe(`Sent your reply to ${target.name}. The call wasn't added to the timetable: use the dashboard's "Confirm call" if you agreed a time.`);
+  else if (target.call && !approved) await tellMe(`Sent your reply to ${target.name}. The call wasn't booked: use the dashboard's "Confirm Call" if you agreed a time.`);
   if (target.matchId) {
     const m = network.updateMatch(target.matchId, { status: 'offered', offeredAt: new Date().toISOString() });
     if (m) activity.log('client', `🤝 Opportunity offered to ${target.name} (for ${network.get(m.seekerId)?.name || 'a contact'})`, { chatId: target.chatId });

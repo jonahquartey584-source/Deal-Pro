@@ -86,8 +86,8 @@ In WhatsApp Business, label a chat **Skip** (open the chat → ⋮ / contact nam
 
 When someone wants a call, the bot **never confirms it itself**. You get **📞 [Name] wants a call: Sat 29 Nov, 14:00**, with a draft reply such as "Saturday at 2pm works, speak then".
 
-- **To confirm:** swipe-reply **✅** in Qp Homebase, or on the dashboard check the date and time and press **Confirm call & add to timetable**. The reply is sent and the call becomes a **follow-up in your Qp Homebase CRM** on that day, so it shows on My day, with a "call booked" activity on their contact.
-- **To suggest another time:** send your own reply instead. The call is only added to the timetable once a time is confirmed.
+- **To confirm:** swipe-reply **✅** in Qp Homebase, or on the dashboard check the date and time and press **Confirm Call**. The reply is sent and the call becomes a **follow-up in your Qp Homebase CRM** on that day, so it shows on My day, with a "call booked" activity on their contact.
+- **To suggest another time:** send your own reply instead. The call is only booked once a time is confirmed.
 - **If they didn't give a time:** the draft asks what day and time suit them.
 
 **What the bot always knows about your business**
