@@ -182,6 +182,8 @@
     <div class="row" style="margin-bottom:8px">
       <h1 class="page" style="margin:0">Facebook group posts</h1>
       <div class="spacer"></div>
+      <button class="btn" id="fbWriteAll">✍️ Write all due posts</button>
+      <button class="btn" id="fbRunBtn">▶️ Start posting run</button>
       <button class="btn primary" id="fbAdd">+ Add group</button>
     </div>
     <p class="muted" style="margin-top:0">For each group, the bot writes a fresh post in your voice saying you have leads to great property deals of every strategy and location, adapted to the kind of group and its rules, with your number at the bottom. Press <b>Copy &amp; open group</b>, paste, post, then <b>Mark as posted</b>. Facebook bans automated posting in groups, so you press Post yourself. That's what keeps your account safe.</p>
@@ -190,6 +192,7 @@
       <input id="fbContact" style="flex:1;min-width:220px" placeholder="📲 WhatsApp me: +44 7700 900123">
       <button class="btn" id="fbContactSave">Save</button>
     </div></div>
+    <div id="fbRun"></div>
     <div id="fbGroups"></div>
     <div class="panel" style="margin-top:12px"><h2>🔎 Find more property groups to join</h2><div class="body"><p class="muted small" style="margin-top:0">Opens a Facebook group search. Join groups where people look for deals, read their rules, then add them here.</p><div class="row" id="fbSearches"></div></div></div>
   </section>
@@ -439,6 +442,45 @@ async function fbSave(id) {
 }
 async function fbRemove(id) { if (!confirm('Remove this group?')) return; try { await api('/api/fb/group/remove', { id }); closeDrawer(); fbKey = null; refresh(); } catch (err) { toast(err.message); } }
 $('#fbAdd').addEventListener('click', () => fbEdit(null));
+
+// Batch: write a post for every due group, then step through them one by one (you press Post each time).
+$('#fbWriteAll').addEventListener('click', async () => {
+  const due = S.facebook.groups.filter((g) => g.dueIn <= 0 && fbDrafts[g.id] === undefined);
+  if (!due.length) return toast('Every due group already has a post written (or none are due).');
+  const btn = $('#fbWriteAll'); btn.disabled = true;
+  let done = 0;
+  for (const g of due) {
+    btn.textContent = `Writing ${++done}/${due.length}…`;
+    try { fbDrafts[g.id] = (await api('/api/fb/write', { id: g.id })).text; } catch (err) { toast(`${g.name}: ${err.message}`); }
+  }
+  btn.disabled = false; btn.textContent = '✍️ Write all due posts'; fbKey = null; renderFacebook();
+  toast(`${Object.keys(fbDrafts).length} posts ready — press Start posting run`);
+});
+let fbQueue = [];
+function fbRunRender() {
+  const id = fbQueue[0];
+  const g = id && S.facebook.groups.find((x) => x.id === id);
+  if (!g) { $('#fbRun').innerHTML = ''; return; }
+  $('#fbRun').innerHTML = `<div class="panel" style="margin-bottom:12px;border-color:var(--brand)"><h2>▶️ Posting run — ${esc(g.name)} <span class="pill muted">${fbQueue.length} left</span><div class="spacer"></div><button class="btn small" onclick="fbQueue=[];fbRunRender()">Stop</button></h2><div class="body">
+    <textarea id="fbRunText" style="min-height:170px" oninput="fbDrafts['${g.id}']=this.value">${esc(fbDrafts[g.id] || '')}</textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="btn primary" onclick="fbCopyOpen('${g.id}')">1 · 📋 Copy &amp; open group</button>
+      <button class="btn primary" onclick="fbRunNext(true)">2 · ✅ Posted — next</button>
+      <button class="btn" onclick="fbRunNext(false)">Skip this group</button>
+    </div><p class="small muted" style="margin-bottom:0">Paste in the group (Cmd + V), check it, press Post, then come back and press <b>Posted — next</b>.</p></div></div>`;
+  $('#fbRun').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function fbRunNext(posted) {
+  const id = fbQueue.shift();
+  if (posted && id) { try { await api('/api/fb/posted', { id, text: fbDrafts[id] || '' }); delete fbDrafts[id]; } catch (err) { toast(err.message); } }
+  fbKey = null; await refresh(); fbRunRender();
+  if (!fbQueue.length) toast('Posting run finished');
+}
+$('#fbRunBtn').addEventListener('click', () => {
+  fbQueue = S.facebook.groups.filter((g) => fbDrafts[g.id] !== undefined).map((g) => g.id);
+  if (!fbQueue.length) return toast('Write the posts first (✍️ Write all due posts).');
+  fbRunRender();
+});
 $('#fbContactSave').addEventListener('click', async () => { try { await api('/api/fb/contact', { line: $('#fbContact').value }); toast('Saved'); refresh(); } catch (err) { toast(err.message); } });
 
 // ---------- network ----------
