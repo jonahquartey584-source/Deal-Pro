@@ -259,3 +259,39 @@ export async function readPerson({ config, contactName, history }) {
   const system = `You read ${config.ownerName}'s WhatsApp chats (${config.ownerName} is a UK property deal sourcer) and note who each person is in their property network: an investor (has money, wants deals), someone seeking investment (needs funding, a JV partner or a buyer), both, or other. Only use what the chat says.`;
   return ask({ config, system, prompt: `Chat with ${contactName}:\n${transcript}`, schema: PERSON_SCHEMA, maxTokens: 2000 });
 }
+
+/**
+ * A Facebook group post: you have leads to great property deals of every strategy and area,
+ * adapted to the kind of group and its rules, ending with your WhatsApp number. Fresh wording
+ * every time (repeated identical posts get flagged as spam).
+ */
+export async function writeGroupPost({ config, styleGuide, group, typeInfo, contactNumber, previous = [] }) {
+  const system = `You write Facebook group posts for ${config.ownerName}, a UK property deal sourcer looking for investors. Write in ${config.ownerName}'s own voice (first person), like a real member of the group posting, not an advert or a bot: warm, confident, specific, no hype, no ALL CAPS, at most 3 emojis, no hashtags unless the group uses them.
+${styleGuide ? `\nHow ${config.ownerName} writes (match the tone, but this is a Facebook post so full sentences are fine):\n${String(styleGuide).slice(0, 1500)}\n` : ''}
+The message: ${config.ownerName} has leads to great property deals across all strategies (BTL, HMO, SA/R2R, BRRR, flips, auctions, commercial) and all UK locations, and wants to hear from investors looking for deals. Invite people to message on WhatsApp with what they're looking for (strategy, area, budget).
+Rules:
+- Adapt it to THIS group: lead with the angle that matters to its members, and use its language.
+- Follow the group's own rules if given (e.g. if promotion must be soft, keep it soft; if links aren't allowed, don't use any).
+- 60-140 words. Never promise returns, guaranteed yields or specific figures you weren't given. Never invent testimonials or deals.
+- Different wording, opening and structure from the previous posts listed.
+- End with exactly this line on its own: ${contactNumber}`;
+  const prompt = `GROUP: ${group.name}
+TYPE: ${typeInfo.label} — focus on ${typeInfo.angle}
+${group.area ? `AREA: ${group.area}\n` : ''}${group.rules ? `GROUP RULES: ${group.rules}\n` : ''}${previous.length ? `\nPREVIOUS POSTS IN THIS GROUP (don't repeat them):\n${previous.map((p) => `---\n${p}`).join('\n')}\n` : ''}
+Write the post. Reply with the post text only.`;
+  const text = await ask({ config, system, prompt, maxTokens: 1500, effort: 'low' });
+  if (!text) return null;
+  return withNumberLast(text, contactNumber);
+}
+
+/** Drop any line that already has the number in it, then put the number on the last line. */
+export function withNumberLast(text, contactNumber) {
+  const digits = String(contactNumber).replace(/\D/g, '').slice(-9);
+  const body = String(text)
+    .split('\n')
+    .filter((line) => !(digits && line.replace(/\D/g, '').includes(digits)))
+    .join('\n')
+    .trim();
+  return `${body}\n\n${contactNumber}`;
+}
+

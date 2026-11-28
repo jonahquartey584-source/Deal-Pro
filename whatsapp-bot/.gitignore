@@ -17,4 +17,5 @@ schedule*.json
 searches*.json
 style.*.json
 style.json
+facebook*.json
 !config.*.example.json

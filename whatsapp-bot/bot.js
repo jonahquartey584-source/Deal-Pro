@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-terminal';
 import wweb from 'whatsapp-web.js';
 import { decide, inList } from './src/rules.js';
-import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, LEAD_FIELDS } from './src/ai.js';
+import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
+import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, criteriaKey, criteriaText, isReady } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
@@ -84,6 +85,15 @@ const leads = loadJson(paths.leads, {}); // chatId -> last lead details posted t
 const reminders = new Map(); // chatId -> timer for "you still need to respond" reminders
 const handled = loadJson(paths.handled, {}); // chatId -> id of the last incoming message already answered or drafted
 const network = createNetwork(paths.network); // investors and people seeking investment, remembered
+const facebook = createFacebook(paths.facebook); // Facebook groups you post in
+
+/** The line that ends every Facebook post: your WhatsApp number. */
+function contactLine() {
+  if (config.facebook?.contactLine) return config.facebook.contactLine;
+  const n = client.info?.wid?.user || '';
+  const pretty = n.startsWith('44') && n.length === 12 ? `+44 ${n.slice(2, 6)} ${n.slice(6, 9)} ${n.slice(9)}` : n ? `+${n}` : '';
+  return pretty ? `📲 WhatsApp me: ${pretty}` : '';
+}
 const matchTimers = new Map(); // seekerId -> timer (matching waits a moment so several updates make one run)
 let scanState = { running: false, done: 0, total: 0, found: 0, at: null };
 const botMedia = new Set(); // chats the bot is sending a file to (so it isn't mistaken for you replying)
@@ -1239,7 +1249,48 @@ const dashboardApi = {
           .map((m) => ({ ...m, seekerName: network.get(m.seekerId)?.name || '?', investorName: network.get(m.investorId)?.name || '?', need: network.get(m.seekerId) ? needText(network.get(m.seekerId)) : '' })),
         scan: scanState,
       },
+      facebook: {
+        contactLine: contactLine(),
+        types: Object.fromEntries(Object.entries(GROUP_TYPES).map(([k, v]) => [k, v.label])),
+        searches: GROUP_SEARCHES,
+        groups: facebook
+          .groups()
+          .map((g) => ({ ...g, dueIn: facebook.dueIn(g), posts: (g.posts || []).slice(-3) }))
+          .sort((a, b) => a.dueIn - b.dueIn),
+      },
     };
+  },
+
+  fbSaveGroup(input) {
+    const g = facebook.save(input);
+    activity.log('system', `Facebook group saved: ${g.name} (${GROUP_TYPES[g.type].label})`);
+    return { ok: true, id: g.id };
+  },
+  fbRemoveGroup(id) {
+    facebook.remove(id);
+    return { ok: true };
+  },
+  async fbWrite(id) {
+    const g = facebook.get(id);
+    if (!g) throw new HttpError(404, 'Unknown group');
+    const line = contactLine();
+    if (!line) throw new HttpError(409, 'Set the number to put at the bottom of posts first (or link WhatsApp so the bot knows it).');
+    const text = await writeGroupPost({ config, styleGuide: style.guide, group: g, typeInfo: GROUP_TYPES[g.type], contactNumber: line, previous: (g.posts || []).slice(-3).map((p) => p.text) }).catch((err) => {
+      throw new HttpError(502, `Couldn't write the post: ${err.message}`);
+    });
+    if (!text) throw new HttpError(502, "Couldn't write the post this time. Try again.");
+    return { text };
+  },
+  fbPosted(id, text) {
+    const g = facebook.markPosted(id, text);
+    if (!g) throw new HttpError(404, 'Unknown group');
+    activity.log('system', `📣 Posted in Facebook group: ${g.name}`);
+    return { ok: true };
+  },
+  fbSetContact(line) {
+    config.facebook = { ...(config.facebook || {}), contactLine: String(line || '').trim().slice(0, 120) };
+    saveConfig();
+    return { ok: true };
   },
 
   /** Add or edit someone in your network by hand. */

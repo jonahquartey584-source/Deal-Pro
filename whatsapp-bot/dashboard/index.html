@@ -122,6 +122,7 @@
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="clients">Clients &amp; pipeline</button>
     <button data-tab="network">Network &amp; matches</button>
+    <button data-tab="facebook">Facebook posts</button>
     <button data-tab="searches">Claude searches</button>
     <button data-tab="activity">Activity log</button>
     <button data-tab="diagnostics">Diagnostics</button>
@@ -174,6 +175,23 @@
       <div class="panel"><h2>💷 Investors <span class="pill muted" id="invCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Invests in</th><th></th></tr></thead><tbody id="investors"></tbody></table></div></div>
       <div class="panel"><h2>🧭 Looking for investment <span class="pill muted" id="seekCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Needs</th><th></th></tr></thead><tbody id="seekers"></tbody></table></div></div>
     </div>
+  </section>
+
+  <!-- FACEBOOK -->
+  <section class="section" id="facebook">
+    <div class="row" style="margin-bottom:8px">
+      <h1 class="page" style="margin:0">Facebook group posts</h1>
+      <div class="spacer"></div>
+      <button class="btn primary" id="fbAdd">+ Add group</button>
+    </div>
+    <p class="muted" style="margin-top:0">For each group, the bot writes a fresh post in your voice saying you have leads to great property deals of every strategy and location, adapted to the kind of group and its rules, with your number at the bottom. Press <b>Copy &amp; open group</b>, paste, post, then <b>Mark as posted</b>. Facebook bans automated posting in groups, so you press Post yourself. That's what keeps your account safe.</p>
+    <div class="panel" style="margin-bottom:12px"><div class="body row">
+      <label style="margin:0">Line at the bottom of every post</label>
+      <input id="fbContact" style="flex:1;min-width:220px" placeholder="📲 WhatsApp me: +44 7700 900123">
+      <button class="btn" id="fbContactSave">Save</button>
+    </div></div>
+    <div id="fbGroups"></div>
+    <div class="panel" style="margin-top:12px"><h2>🔎 Find more property groups to join</h2><div class="body"><p class="muted small" style="margin-top:0">Opens a Facebook group search. Join groups where people look for deals, read their rules, then add them here.</p><div class="row" id="fbSearches"></div></div></div>
   </section>
 
   <!-- SEARCHES -->
@@ -355,7 +373,73 @@ function render() {
   renderClients();
   renderSearches();
   renderNetwork();
+  renderFacebook();
 }
+
+// ---------- facebook ----------
+const fbDrafts = {}; // groupId -> post text being worked on (kept across refreshes)
+let fbKey = null;
+function renderFacebook() {
+  const f = S.facebook;
+  if (document.activeElement?.id !== 'fbContact') $('#fbContact').value = f.contactLine || '';
+  $('#fbSearches').innerHTML = f.searches.map((q) => `<a class="btn small" target="_blank" rel="noopener noreferrer" href="https://www.facebook.com/search/groups/?q=${encodeURIComponent(q)}">${esc(q)}</a>`).join('');
+  const key = JSON.stringify([f.groups.map((g) => [g.id, g.dueIn, g.lastPostedAt, g.name, g.type, g.rules]), Object.keys(fbDrafts)]);
+  if (key === fbKey || document.activeElement?.closest?.('#fbGroups')) return;
+  fbKey = key;
+  const due = f.groups.filter((g) => g.dueIn <= 0).length;
+  const tab = document.querySelector('#tabs button[data-tab="facebook"]');
+  tab.innerHTML = `Facebook posts${due ? `<span class="count" style="background:var(--info)">${due}</span>` : ''}`;
+  $('#fbGroups').innerHTML = f.groups.length ? f.groups.map((g) => `<div class="panel" style="margin-bottom:10px"><div class="body">
+      <div class="row"><b style="font-size:15px">${esc(g.name)}</b><span class="pill">${esc(f.types[g.type] || g.type)}</span>${g.area ? `<span class="pill muted">${esc(g.area)}</span>` : ''}
+        <span class="pill ${g.dueIn <= 0 ? 'ok' : 'muted'}">${g.dueIn <= 0 ? 'Due now' : `Next post in ${g.dueIn} day${g.dueIn === 1 ? '' : 's'}`}</span>
+        <div class="spacer"></div><span class="small muted">${g.lastPostedAt ? `Last posted ${ago(g.lastPostedAt)}` : 'Not posted yet'} · every ${g.everyDays} days</span>
+        <button class="btn small" onclick="fbEdit('${g.id}')">Edit</button></div>
+      ${g.rules ? `<div class="small muted" style="margin-top:4px">Rules: ${esc(g.rules)}</div>` : ''}
+      ${fbDrafts[g.id] !== undefined ? `<textarea id="fbt_${g.id}" style="min-height:170px;margin-top:10px" oninput="fbDrafts['${g.id}']=this.value">${esc(fbDrafts[g.id])}</textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="btn primary" onclick="fbCopyOpen('${g.id}')">📋 Copy &amp; open group</button>
+          <button class="btn" onclick="fbPosted('${g.id}')">✅ Mark as posted</button>
+          <button class="btn" onclick="fbWrite('${g.id}', this)">↻ Write another</button>
+          <button class="btn" onclick="delete fbDrafts['${g.id}'];fbKey=null;renderFacebook()">Close</button>
+        </div>` : `<div class="row" style="margin-top:10px"><button class="btn ${g.dueIn <= 0 ? 'primary' : ''}" onclick="fbWrite('${g.id}', this)">✍️ Write post</button>${g.url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(g.url)}">Open group ↗</a>` : ''}</div>`}
+    </div></div>`).join('') : '<div class="panel"><div class="empty">No groups yet. Press <b>+ Add group</b> for each Facebook group you post in. Use the searches below to find more.</div></div>';
+}
+async function fbWrite(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Writing…'; }
+  try { const r = await api('/api/fb/write', { id }); fbDrafts[id] = r.text; fbKey = null; renderFacebook(); }
+  catch (err) { toast(err.message); if (btn) { btn.disabled = false; btn.textContent = '✍️ Write post'; } }
+}
+async function fbCopyOpen(id) {
+  const g = S.facebook.groups.find((x) => x.id === id);
+  try { await navigator.clipboard.writeText(fbDrafts[id] || ''); toast('Copied — paste it in the group (Cmd + V)'); } catch { toast('Select the text and copy it (Cmd + C)'); }
+  if (g?.url) window.open(g.url, '_blank', 'noopener');
+}
+async function fbPosted(id) {
+  try { await api('/api/fb/posted', { id, text: fbDrafts[id] || '' }); delete fbDrafts[id]; fbKey = null; toast('Marked as posted'); refresh(); } catch (err) { toast(err.message); }
+}
+function fbEdit(id) {
+  const g = id ? S.facebook.groups.find((x) => x.id === id) : null;
+  const types = S.facebook.types;
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${g ? esc(g.name) : 'Add a Facebook group'}</h2><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
+    <label>Group name</label><input id="fg_name" value="${esc(g?.name || '')}" placeholder="e.g. UK Property Investors Network">
+    <label>Group link</label><input id="fg_url" value="${esc(g?.url || '')}" placeholder="https://www.facebook.com/groups/…">
+    <div class="formgrid">
+      <div><label>Type of group</label><select id="fg_type">${Object.entries(types).map(([k, l]) => `<option value="${k}" ${g?.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+      <div><label>Area (if it's a local group)</label><input id="fg_area" value="${esc(g?.area || '')}" placeholder="e.g. Manchester"></div>
+      <div><label>Post every … days</label><input id="fg_every" type="number" min="1" max="60" value="${g?.everyDays || 7}"></div>
+      <div><label>Members (optional)</label><input id="fg_members" value="${esc(g?.members || '')}" placeholder="e.g. 25k"></div>
+    </div>
+    <label>Group rules about promotion (the post follows them)</label><textarea id="fg_rules" placeholder="e.g. Promo posts only on Fridays. No links. Must start with [DEALS].">${esc(g?.rules || '')}</textarea>
+    <div class="row" style="margin-top:14px"><button class="btn primary" onclick="fbSave(${g ? `'${g.id}'` : ''})">Save group</button><div class="spacer"></div>${g ? `<button class="btn danger" onclick="fbRemove('${g.id}')">Remove</button>` : ''}</div>`;
+  $('#drawer').classList.add('on');
+}
+async function fbSave(id) {
+  try { await api('/api/fb/group', { id, name: $('#fg_name').value, url: $('#fg_url').value, type: $('#fg_type').value, area: $('#fg_area').value, everyDays: $('#fg_every').value, members: $('#fg_members').value, rules: $('#fg_rules').value }); closeDrawer(); fbKey = null; toast('Group saved'); refresh(); }
+  catch (err) { toast(err.message); }
+}
+async function fbRemove(id) { if (!confirm('Remove this group?')) return; try { await api('/api/fb/group/remove', { id }); closeDrawer(); fbKey = null; refresh(); } catch (err) { toast(err.message); } }
+$('#fbAdd').addEventListener('click', () => fbEdit(null));
+$('#fbContactSave').addEventListener('click', async () => { try { await api('/api/fb/contact', { line: $('#fbContact').value }); toast('Saved'); refresh(); } catch (err) { toast(err.message); } });
 
 // ---------- network ----------
 const INV = [['strategies', 'Strategies', 'e.g. HMO, BTL, BRRR'], ['areas', 'Areas', 'e.g. Leeds, anywhere in the North'], ['budget', 'Budget', 'e.g. up to £250k'], ['finance', 'Finance', 'cash / mortgage / bridging'], ['openToJV', 'Open to JVs?', 'yes / no'], ['notes', 'Notes', '']];

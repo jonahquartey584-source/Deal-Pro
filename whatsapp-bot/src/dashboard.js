@@ -92,6 +92,11 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/person/remove': () => bot.removePerson(String(body.id)),
           '/api/match': () => bot.matchAction({ id: String(body.id), action: String(body.action) }),
           '/api/scan': () => bot.scanNetwork(),
+          '/api/fb/group': () => bot.fbSaveGroup(body),
+          '/api/fb/group/remove': () => bot.fbRemoveGroup(String(body.id)),
+          '/api/fb/write': () => bot.fbWrite(String(body.id)),
+          '/api/fb/posted': () => bot.fbPosted(String(body.id), String(body.text || '')),
+          '/api/fb/contact': () => bot.fbSetContact(String(body.line || '')),
         };
         const route = routes[url.pathname];
         if (!route) throw new HttpError(404, 'Not found');

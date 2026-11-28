@@ -23,6 +23,7 @@ export function profilePaths(here, profile) {
     alerts: path.join(here, `alerts${suffix}.json`),
     handled: path.join(here, `handled${suffix}.json`),
     network: path.join(here, `network${suffix}.json`),
+    facebook: path.join(here, `facebook${suffix}.json`),
     lock: path.join(here, `.running${suffix}.lock`),
     activity: path.join(here, `activity${suffix}.jsonl`),
     packsDir: path.join(here, 'packs'),

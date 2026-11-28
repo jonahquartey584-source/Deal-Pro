@@ -156,6 +156,21 @@ It only works on this Mac, and only while the bot is running. It has five tabs:
 
 The **Pause bot** button at the top stops all automatic replies until you resume.
 
+## Facebook group posts (dashboard tab)
+
+1. **Add your groups.** For each Facebook group you post in, press **+ Add group** and enter:
+   - its link
+   - its **type**: HMO investors, buy-to-let, serviced accommodation / R2R, BRRR / refurb, sourcing, beginners, auctions / BMV, commercial, local / regional, marketplace or general
+   - the area, for local groups
+   - its **rules about promotion**
+   - how often you can post there
+2. **Write a post.** Press **✍️ Write post**. The bot writes a fresh post in your voice saying you have leads to great property deals of every strategy and location, adapted to that group's type and rules, with your number on the last line. The wording is different every time, because identical posts get flagged as spam.
+3. **Post it.** Press **📋 Copy & open group**, paste it into the group, press Post, then **✅ Mark as posted**.
+
+Groups that are due a post show **Due now**, and the tab shows a count. **Find more property groups to join** has ready-made Facebook searches. Set the line at the bottom of every post (your WhatsApp number) at the top of the tab.
+
+Facebook doesn't allow automated posting in groups, and accounts that do it get blocked. So the bot writes the posts and you press Post. Each group takes a few seconds.
+
 ## Test it first (practice chat)
 
 ```bash
