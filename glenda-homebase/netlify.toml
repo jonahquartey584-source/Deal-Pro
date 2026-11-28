@@ -1,0 +1,15 @@
+# Glenda Homebase: a static app hosted on Netlify. Everything runs on the phone.
+[build]
+  publish = "public"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "microphone=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)"

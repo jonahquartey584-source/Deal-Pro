@@ -1,0 +1,9 @@
+{
+  "name": "glenda-homebase",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Qp Homebase \"Glenda Edition\": a private personal app hosted online, used on her phone.",
+  "type": "module",
+  "scripts": { "start": "npx --yes serve -l 4400 public" },
+  "engines": { "node": ">=18" }
+}
