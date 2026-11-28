@@ -19,6 +19,9 @@ export function profilePaths(here, profile) {
     qrImage: path.join(here, `link-qr${suffix}.png`),
     schedule: path.join(here, `schedule${suffix}.json`),
     leads: path.join(here, `leads${suffix}.json`),
+    searches: path.join(here, `searches${suffix}.json`),
+    activity: path.join(here, `activity${suffix}.jsonl`),
+    packsDir: path.join(here, 'packs'),
     authDir: path.join(here, '.wwebjs_auth'),
     clientId: profile || undefined,
   };

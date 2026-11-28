@@ -10,6 +10,11 @@ import { decide, inList } from './src/rules.js';
 import { learnStyle, replyAsOwner, summarise, writeAsOwner, LEAD_FIELDS } from './src/ai.js';
 import { searchDeals, renderPackPdf, criteriaKey, criteriaText, isReady } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
+import { createActivity } from './src/activity.js';
+import { startDashboard, HttpError } from './src/dashboard.js';
+import QRCode from 'qrcode';
+import OpenAI from 'openai';
+import { execFile } from 'node:child_process';
 import { renderChatPng } from './src/snapshot.js';
 import { loadStyle, saveStyle, collectSamples, addSample, textOf, sample } from './src/style.js';
 import { profilePaths, readProfileArg, currentUserAgent, saveAndOpenQr, removeQrImage, normalisePhone } from './src/login.js';
@@ -60,6 +65,13 @@ const reminders = new Map(); // chatId -> timer for "you still need to respond" 
 const botMedia = new Set(); // chats the bot is sending a file to (so it isn't mistaken for you replying)
 const homebase = createHomebase(config); // the Qp Homebase planner app on this Mac
 let searchChain = Promise.resolve(); // deal searches run one at a time
+const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
+const searchRuns = loadJson(paths.searches, []); // every Claude deal search: when, for whom, result
+const startedAt = new Date().toISOString();
+let waStatus = 'starting'; // starting | waiting-for-scan | linking | ready | disconnected
+let lastQr = null;
+let lastCode = null;
+fs.mkdirSync(paths.packsDir, { recursive: true });
 const alerts = new Map(); // alert message id -> { chatId, name }
 const alertsByNo = new Map(); // alert number -> { chatId, name }
 let alertNo = 1;
@@ -106,6 +118,7 @@ async function botSend(chat, rawText) {
   await sleep(Math.min(1500 + text.length * 60, 8000));
   botSends.add(`${chatId}|${text}`);
   await chat.sendMessage(text);
+  activity.log('out', `→ ${chat.name || 'them'}: ${text}`, { chatId });
   const log = (replyLog.get(chatId) ?? []).filter((t) => Date.now() - t < 3_600_000);
   log.push(Date.now());
   replyLog.set(chatId, log);
@@ -128,7 +141,8 @@ async function alert(chatId, name, body, picture, extra = {}) {
     });
   }
   sent ??= await tellMe(text);
-  const target = { chatId, name, n, ...extra };
+  const target = { chatId, name, n, at: new Date().toISOString(), body, ...extra };
+  if (!extra.draft) activity.log('alert', body.split('\n')[0].replace(/\*/g, ''), { chatId, n });
   alertsByNo.set(n, target);
   if (sent?.id?._serialized) alerts.set(sent.id._serialized, target);
   return n;
@@ -147,8 +161,9 @@ async function askApproval(chatId, person, result, recent, latest) {
     person.name,
     `✋ *Approve reply to ${person.name}*\n\n"${clip(latest, 300)}"\n\n${draft.length ? `*Draft:*\n${draft.join('\n')}` : '*No draft* — this one needs you.'}${why}`,
     picture,
-    { draft },
+    { draft, latest: clip(latest, 600) },
   );
+  activity.log('draft', `✋ Draft for ${person.name} is waiting for your approval`, { chatId });
   if (!awaitingApproval.has(chatId)) {
     awaitingApproval.add(chatId);
     await homebase.addTodo(`Approve reply to ${person.name} (WhatsApp)`);
@@ -200,6 +215,7 @@ async function trackLead(chatId, person, lead) {
   leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
   saveJson(paths.leads, leads);
   await syncHomebase(chatId);
+  activity.log('client', `${isNew ? 'New client' : 'Client updated'}: ${person.name} — ${short(details) || 'criteria so far: ' + Object.values(details).join(', ')}`, { chatId });
   const labels = { lookingFor: 'Looking for', strategy: 'Strategy', areas: 'Areas', budget: 'Budget', timeline: 'Timeline', finance: 'Finance', notes: 'Notes' };
   const lines = Object.entries(details).map(([k, v]) => `• *${labels[k]}:* ${v}`).join('\n');
   const plan = config.leadTasks.plan ? `\n*Plan:* ${config.leadTasks.plan}` : '';
@@ -260,6 +276,7 @@ async function brokerStep(chat, person, result, recent) {
     waitingOnYou.set(chatId, true);
     await syncHomebase(chatId);
     await homebase.addTodo(`Call ${L.name} — wants to proceed with ${L.proceedWith}`);
+    activity.log('client', `🎯 ${L.name} wants to move forward with ${L.proceedWith}`, { chatId });
     const picture = await chatPicture(person, recent, 'Ready to move forward');
     await alert(chatId, person.name, `🎯 *${person.name} wants to move forward* with ${L.proceedWith}.
 
@@ -287,11 +304,22 @@ async function runSearch(chatId) {
   await tellMe(`🔎 Searching for deals for *${L.name}* (Claude)…
 ${criteriaText(L.details)}`);
   console.log(`Searching deals for ${L.name}: ${short(L.details)}`);
+  const run = { id: Date.now(), chatId, name: L.name, criteria: { ...L.details }, model: config.broker?.model || 'default', startedAt: new Date().toISOString(), status: 'running' };
+  searchRuns.push(run);
+  if (searchRuns.length > 100) searchRuns.splice(0, searchRuns.length - 100);
+  saveJson(paths.searches, searchRuns);
+  activity.log('search', `🔎 Claude is searching deals for ${L.name} (${short(L.details)})`, { chatId });
+  const finishRun = (status, extra = {}) => {
+    Object.assign(run, { status, finishedAt: new Date().toISOString(), seconds: Math.round((Date.now() - Date.parse(run.startedAt)) / 1000), ...extra });
+    saveJson(paths.searches, searchRuns);
+  };
   let res;
   try {
     const exclude = (L.packs ?? []).flatMap((p) => p.deals.map((d) => d.url)).filter(Boolean);
     res = await searchDeals(config, L.details, { exclude });
   } catch (err) {
+    finishRun('failed', { error: err.message });
+    activity.log('error', `Deal search for ${L.name} failed: ${err.message}`, { chatId });
     L.stage = 'new';
     L.searchedKey = null; // try again on their next message
     saveJson(paths.leads, leads);
@@ -301,6 +329,8 @@ ${criteriaText(L.details)}`);
   }
 
   if (!res.deals.length) {
+    finishRun('nodeals', { summary: res.summary, deals: [] });
+    activity.log('search', `No live deals found for ${L.name}: ${clip(res.summary, 200)}`, { chatId });
     L.stage = 'nodeals';
     saveJson(paths.leads, leads);
     await syncHomebase(chatId);
@@ -317,6 +347,12 @@ _They haven't been told. The bot searches again if they change what they want or
   const packData = { clientName: L.name, ownerName: config.ownerName, brand, details: L.details, summary: res.summary, deals: res.deals };
   const clientPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: !!config.broker?.includeLinksForClient });
   const ownerPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: true });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const safe = L.name.replace(/[^\w-]+/g, '_').slice(0, 40) || 'client';
+  const files = { client: `${paths.profile}-${safe}-${stamp}-client.pdf`, owner: `${paths.profile}-${safe}-${stamp}-yours.pdf` };
+  fs.writeFileSync(path.join(paths.packsDir, files.client), Buffer.from(clientPdf, 'base64'));
+  fs.writeFileSync(path.join(paths.packsDir, files.owner), Buffer.from(ownerPdf, 'base64'));
+  finishRun('done', { summary: res.summary, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, url: d.listingUrl })), files });
 
   const recent = await chat.fetchMessages({ limit: 20 });
   const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) }));
@@ -334,7 +370,8 @@ _They haven't been told. The bot searches again if they change what they want or
   botMedia.add(chatId);
   await client.sendMessage(chatId, new MessageMedia('application/pdf', clientPdf, `Deals for ${L.name}.pdf`), { sendMediaAsDocument: true });
 
-  L.packs = [...(L.packs ?? []), { at: new Date().toISOString(), deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) }];
+  L.packs = [...(L.packs ?? []), { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) }];
+  activity.log('pack', `📦 Deal pack #${L.packs.length} (${res.deals.length} deals) sent to ${L.name}`, { chatId });
   L.stage = 'sent';
   saveJson(paths.leads, leads);
   await syncHomebase(chatId);
@@ -418,8 +455,11 @@ const client = new Client({
 let qrCount = 0;
 let everLoggedIn = false;
 client.on('qr', async (qr) => {
+  waStatus = 'waiting-for-scan';
+  lastQr = qr;
   if (linkPhone) return; // linking with a pairing code instead
   qrCount++;
+  activity.log('system', `Waiting for the QR code to be scanned (code ${qrCount} of ${QR_CODES_BEFORE_GIVING_UP}) — it's on the dashboard too`);
   console.clear();
   console.log(`Link this bot (profile "${paths.profile}") to WhatsApp — code ${qrCount} of ${QR_CODES_BEFORE_GIVING_UP}\n`);
   console.log('On the phone with the number you want the bot on:');
@@ -435,6 +475,9 @@ client.on('qr', async (qr) => {
   }
 });
 client.on('code', (code) => {
+  waStatus = 'waiting-for-scan';
+  lastCode = code;
+  activity.log('system', `Pairing code: ${code}`);
   console.log('\n────────────────────────────────────────');
   console.log(`  Pairing code:  ${code.slice(0, 4)}-${code.slice(4)}`);
   console.log('────────────────────────────────────────');
@@ -443,11 +486,17 @@ client.on('code', (code) => {
 });
 client.on('authenticated', () => {
   everLoggedIn = true;
+  waStatus = 'linking';
+  lastQr = null;
+  lastCode = null;
+  activity.log('system', 'Linked to WhatsApp, loading chats…');
   removeQrImage(paths.qrImage);
   console.log('Linked and logged in.');
 });
 client.on('auth_failure', (m) => console.error('Login failed:', m, '\nRun `npm run reset' + (paths.clientId ? ` -- ${paths.profile}` : '') + '` and start again.'));
 client.on('disconnected', (reason) => {
+  waStatus = 'disconnected';
+  activity.log('error', `WhatsApp disconnected: ${reason}`);
   if (!everLoggedIn) {
     removeQrImage(paths.qrImage);
     console.error(`\nNo code was scanned (${reason}). Stopping here so WhatsApp doesn't block new links.`);
@@ -473,6 +522,8 @@ client.on('ready', async () => {
     console.log(`Couldn't find a chat called "${config.homebaseChat}". Alerts will go to your "Message yourself" chat instead.`);
   }
   console.log(`Bot is running as ${client.info.pushname} (mode: ${config.mode}). Alerts go to: ${home?.name ?? 'Message yourself'}`);
+  waStatus = 'ready';
+  activity.log('system', `Bot is on as ${client.info.pushname} (+${client.info.wid.user}), mode ${config.mode}. Alerts go to ${home?.name ?? 'Message yourself'}`);
   await tellMe(`Bot is on (${config.mode}). Send !help for commands.`);
 
   // Restart any deal searches that were running when the bot last stopped.
@@ -512,6 +563,7 @@ async function onIncoming(msg) {
   const name = contact.name || contact.pushname || contact.number || 'Someone';
   const text = describe(msg);
   if (textOf(msg)) lastFromThem.set(chatId, text);
+  activity.log('in', `${name}${chat.isGroup ? ` in ${chat.name}` : ''}: ${clip(text, 300)}`, { chatId });
   inbox.push({ time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), contactName: name, text });
   if (inbox.length > 500) inbox.shift();
 
@@ -588,6 +640,7 @@ async function handleChat(chat, person) {
     });
   } catch (err) {
     console.error('AI request failed:', err.message);
+    activity.log('error', `AI reply for ${person.name} failed: ${err.message}`, { chatId });
     await alert(chatId, person.name, `*${person.name}*: ${clip(latest)}\n_(couldn't auto-reply: ${err.message})_`);
     return;
   }
@@ -702,6 +755,7 @@ async function answer(target, rawText) {
     addSample(style, target.chatId, chat.name, { them: lastFromThem.get(target.chatId) ?? null, me: text });
     saveStyleSoon();
   }
+  activity.log('approved', `${approved ? 'Approved draft' : 'Your reply'} sent to ${target.name}: ${toSend.join(' / ')}`, { chatId: target.chatId });
   await tellMe(`${approved ? 'Draft approved and sent' : 'Sent'} to ${target.name}.`);
 }
 
@@ -792,6 +846,280 @@ async function handleCommand(body) {
     }
     default:
       return tellMe(`Unknown command.\n\n${HELP}`);
+  }
+}
+
+// ---------- dashboard (http://localhost:4322 for the business number) ----------
+const run = (cmd, args, timeout = 20_000) =>
+  new Promise((resolve) => execFile(cmd, args, { timeout }, (err, stdout, stderr) => resolve({ err, out: String(stdout || ''), errOut: String(stderr || '') })));
+
+let services = { checkedAt: null, claude: null, planner: null };
+async function refreshServices() {
+  const claudeBin = config.broker?.claudePath || 'claude';
+  const [ver, auth] = await Promise.all([run(claudeBin, ['--version']), run(claudeBin, ['auth', 'status', '--json'])]);
+  let loggedIn = false;
+  try {
+    loggedIn = !!JSON.parse(auth.out).loggedIn;
+  } catch {
+    // not signed in, or an older Claude Code
+  }
+  let planner = false;
+  try {
+    planner = (await fetch(`${(config.qpHomebase?.url || 'http://localhost:4321').replace(/\/+$/, '')}/api/health`, { signal: AbortSignal.timeout(4000) })).ok;
+  } catch {
+    planner = false;
+  }
+  services = {
+    checkedAt: new Date().toISOString(),
+    claude: { installed: !ver.err, version: ver.out.trim(), loggedIn },
+    planner: { enabled: homebase.enabled, reachable: planner, url: config.qpHomebase?.url || 'http://localhost:4321' },
+  };
+}
+refreshServices();
+setInterval(refreshServices, 60_000).unref();
+
+const fmtTime = (ts) => new Date(ts * 1000).toISOString();
+
+const dashboardApi = {
+  async state() {
+    const approvals = [...alertsByNo.values()]
+      .filter((t) => t.draft && !t.handled)
+      .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, draft: t.draft, latest: t.latest, at: t.at }))
+      .reverse();
+    const needsYou = [...alertsByNo.values()]
+      .filter((t) => !t.draft && !t.handled && waitingOnYou.get(t.chatId))
+      .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, body: t.body, at: t.at }))
+      .reverse()
+      .slice(0, 30);
+    const clients = Object.entries(leads)
+      .map(([chatId, L]) => ({
+        chatId,
+        name: L.name,
+        number: L.number,
+        stage: L.stage || 'new',
+        details: L.details || {},
+        auto: !!L.auto,
+        manual: !!L.manual,
+        ready: isReady(L.details || {}, config),
+        proceedWith: L.proceedWith || '',
+        updatedAt: L.updatedAt,
+        packs: (L.packs || []).map((p) => ({ at: p.at, deals: p.deals, files: p.files || null })),
+        waitingOnYou: !!waitingOnYou.get(chatId),
+      }))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return {
+      profile: paths.profile,
+      owner: config.ownerName,
+      mode: config.mode,
+      approvalMode: !!config.approval?.enabled,
+      brokerEnabled: !!config.broker?.enabled,
+      startedAt,
+      whatsapp: {
+        status: waStatus,
+        name: client.info?.pushname || null,
+        number: client.info?.wid?.user || null,
+        qr: waStatus === 'waiting-for-scan' && lastQr ? await QRCode.toDataURL(lastQr, { width: 320, margin: 2 }) : null,
+        code: waStatus === 'waiting-for-scan' ? lastCode : null,
+        homebaseChat: config.homebaseChat,
+        homebaseFound: !!homebaseId,
+      },
+      services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5.5' } },
+      queue: { scheduledReplies: Object.keys(schedule).length, searchesRunning: searchRuns.filter((r) => r.status === 'running').length },
+      approvals,
+      needsYou,
+      clients,
+      searches: searchRuns.slice(-40).reverse(),
+      style: { learnedFrom: style.general?.length ?? 0, updatedAt: style.updatedAt },
+    };
+  },
+
+  async chat(chatId) {
+    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp is not connected yet.');
+    if (!/^[\w.-]+@(c\.us|lid|g\.us)$/.test(chatId)) throw new HttpError(400, 'Unknown chat');
+    const chat = await client.getChatById(chatId).catch(() => null);
+    if (!chat) return { name: leads[chatId]?.name || '', messages: [] };
+    const msgs = await chat.fetchMessages({ limit: 40 });
+    return { name: chat.name, messages: msgs.map((m) => ({ fromMe: m.fromMe, text: describe(m), at: fmtTime(m.timestamp) })) };
+  },
+
+  async approve(n, text) {
+    const target = alertsByNo.get(n);
+    if (!target) throw new HttpError(404, `No alert #${n}`);
+    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp is not connected.');
+    await answer(target, text || '✅');
+    return { ok: true };
+  },
+
+  skip(n) {
+    const target = alertsByNo.get(n);
+    if (!target) throw new HttpError(404, `No alert #${n}`);
+    target.handled = true;
+    awaitingApproval.delete(target.chatId);
+    waitingOnYou.delete(target.chatId);
+    clearTimeout(reminders.get(target.chatId));
+    activity.log('approved', `Skipped: nothing sent to ${target.name}`, { chatId: target.chatId });
+    return { ok: true };
+  },
+
+  setMode(mode) {
+    if (!['auto', 'off'].includes(mode)) throw new HttpError(400, 'Mode must be auto or off');
+    config.mode = mode;
+    saveConfig();
+    activity.log('system', mode === 'off' ? '⏸ Paused from the dashboard: no automatic replies' : '▶️ Resumed from the dashboard');
+    return { ok: true };
+  },
+
+  search(chatId) {
+    const L = leads[chatId];
+    if (!L) throw new HttpError(404, 'Unknown client');
+    if (!config.broker?.enabled) throw new HttpError(409, 'The deal search is turned off in the settings (broker.enabled).');
+    if (!isReady(L.details || {}, config)) throw new HttpError(409, `Add their ${(config.broker.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !L.details?.[f]).join(', ')} first.`);
+    if (L.stage === 'searching') throw new HttpError(409, 'A search for this client is already running.');
+    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected to send the deal pack.');
+    queueSearch(chatId);
+    return { ok: true };
+  },
+
+  /** Log a client in by hand (e.g. from a call or Facebook), or edit their details. */
+  async saveClient(input) {
+    const digits = String(input.number || '').replace(/\D/g, '').replace(/^0(?=7\d{9}$)/, '44');
+    const chatId = input.chatId || (digits.length >= 8 ? `${digits}@c.us` : null);
+    if (!chatId) throw new HttpError(400, 'Add their WhatsApp number with the country code, e.g. +44 7700 900123.');
+    const name = String(input.name || '').trim().slice(0, 80);
+    if (!name && !leads[chatId]) throw new HttpError(400, 'Add their name.');
+    const details = Object.fromEntries(LEAD_FIELDS.map((f) => [f, String(input.details?.[f] ?? leads[chatId]?.details?.[f] ?? '').trim().slice(0, 300)]).filter(([, v]) => v));
+    const isNew = !leads[chatId];
+    leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], name: name || leads[chatId].name, number: digits || leads[chatId]?.number, details, auto: true, manual: leads[chatId]?.manual ?? isNew, updatedAt: new Date().toISOString() };
+    saveJson(paths.leads, leads);
+    activity.log('client', `${isNew ? 'Client logged in by hand' : 'Client details edited'}: ${leads[chatId].name} — ${short(details) || 'no criteria yet'}`, { chatId });
+    await syncHomebase(chatId);
+    return { ok: true, chatId };
+  },
+
+  removeClient(chatId) {
+    if (!leads[chatId]) throw new HttpError(404, 'Unknown client');
+    const name = leads[chatId].name;
+    delete leads[chatId];
+    saveJson(paths.leads, leads);
+    activity.log('client', `Client removed from the pipeline: ${name}`, { chatId });
+    return { ok: true };
+  },
+
+  packPath(name) {
+    const file = path.basename(String(name));
+    return file.endsWith('.pdf') ? path.join(paths.packsDir, file) : null;
+  },
+
+  async diagnostics() {
+    activity.log('system', 'Running diagnostics…');
+    const checks = [];
+    const add = (area, name, ok, detail, fix = '', action = '') => checks.push({ area, name, ok, detail, fix, action });
+    const warn = (area, name, detail, fix = '', action = '') => checks.push({ area, name, ok: 'warn', detail, fix, action });
+
+    const major = Number(process.versions.node.split('.')[0]);
+    add('Computer', 'Node.js', major >= 20, `Version ${process.versions.node}`, 'Install Node.js 20 or newer from nodejs.org.');
+    try {
+      const probe = path.join(here, '.write-test');
+      fs.writeFileSync(probe, 'ok');
+      fs.rmSync(probe);
+      add('Computer', 'Bot folder can be written to', true, here);
+    } catch (err) {
+      add('Computer', 'Bot folder can be written to', false, err.message, 'Move the whatsapp-bot folder into your home folder.');
+    }
+    add('Computer', 'Browser for WhatsApp', !!client.pupBrowser?.connected, client.pupBrowser?.connected ? 'Running' : 'Not running', 'Run: npx puppeteer browsers install chrome — then restart the bot.', 'restart-whatsapp');
+
+    const states = { ready: 'Connected', 'waiting-for-scan': 'Waiting for you to scan the QR code', linking: 'Linking…', starting: 'Starting…', disconnected: 'Disconnected' };
+    let waOk = waStatus === 'ready';
+    let waDetail = states[waStatus] || waStatus;
+    if (waOk) {
+      const st = await client.getState().catch(() => null);
+      waOk = st === 'CONNECTED';
+      waDetail = waOk ? `Connected as ${client.info?.pushname} (+${client.info?.wid?.user})` : `WhatsApp says: ${st || 'no answer'}`;
+    }
+    add('WhatsApp', 'Connection', waOk, waDetail, waStatus === 'waiting-for-scan' ? 'Scan the QR code on the Overview tab with WhatsApp Business → Linked devices.' : 'Restart the WhatsApp connection. If it keeps failing, check the phone has internet and the bot is still under Linked devices.', waStatus === 'waiting-for-scan' ? '' : 'restart-whatsapp');
+    if (waStatus === 'ready') {
+      add('WhatsApp', `Homebase chat "${config.homebaseChat}"`, !!homebaseId, homebaseId ? 'Found' : 'Not found — alerts go to your "Message yourself" chat', `Create a WhatsApp group called exactly "${config.homebaseChat}" with this number in it, then restart the WhatsApp connection.`, 'restart-whatsapp');
+    }
+
+    const key = process.env.OPENAI_API_KEY || '';
+    if (!key.startsWith('sk-')) {
+      add('OpenAI (chat replies)', 'API key', false, 'Not set', 'Set it in Terminal (see the README), then restart the bot.');
+    } else {
+      try {
+        const m = await new OpenAI({ timeout: 15_000, maxRetries: 0 }).models.retrieve(config.ai?.model || 'gpt-5.5');
+        add('OpenAI (chat replies)', 'API key and model', true, `Key works · model ${m.id}`);
+      } catch (err) {
+        const status = err?.status;
+        const offline = !status;
+        add('OpenAI (chat replies)', 'API key and model', false, status === 401 ? 'The key was rejected (deleted or mistyped)' : status === 404 ? `Model "${config.ai?.model}" isn't available on your account` : offline ? `Can't reach OpenAI (${err.message})` : err.message, status === 404 ? 'Change "ai.model" in the settings, e.g. to gpt-5-mini.' : offline ? "Check this Mac's internet connection, then run diagnostics again." : status === 429 ? 'Your OpenAI account is out of credit or rate-limited: check billing at platform.openai.com.' : 'Create a new key at platform.openai.com/api-keys and save it again (see the README), then restart the bot.');
+      }
+    }
+
+    await refreshServices();
+    add('Claude (deal search)', 'Claude Code installed', services.claude.installed, services.claude.installed ? services.claude.version : 'Not found', 'Run: npm install -g --prefix ~/.local @anthropic-ai/claude-code');
+    add('Claude (deal search)', 'Signed in to your Claude account', services.claude.loggedIn, services.claude.loggedIn ? 'Signed in' : 'Not signed in', 'In Terminal run `claude`, sign in with your Claude account, then type /exit.');
+    add('Claude (deal search)', 'Deal search switched on', !!config.broker?.enabled, config.broker?.enabled ? `Model: ${config.broker.model || 'default'}` : 'Off', 'Set "broker": { "enabled": true } in config.business.json.');
+    const stuck = searchRuns.filter((r) => r.status === 'running' && Date.now() - Date.parse(r.startedAt) > 35 * 60_000);
+    if (stuck.length) warn('Claude (deal search)', 'Searches stuck', `${stuck.length} search(es) running for over 35 minutes`, 'Clear them and they will be retried on the client\'s next message.', 'clear-stuck-searches');
+    const lastFail = searchRuns.filter((r) => r.status === 'failed').at(-1);
+    if (lastFail && Date.now() - Date.parse(lastFail.finishedAt) < 24 * 3_600_000) warn('Claude (deal search)', 'Recent search failure', `${lastFail.name}: ${lastFail.error}`, /limit/i.test(lastFail.error) ? 'Your Claude weekly limit was reached. It works again after it resets, or set broker.model to "sonnet" to use less.' : 'Check the error. Use "Run search" on the client to try again.');
+
+    if (homebase.enabled) add('Qp Homebase planner', 'Planner app reachable', services.planner.reachable, services.planner.reachable ? services.planner.url : `Can't reach ${services.planner.url}`, 'Start Qp Homebase on this Mac (it normally runs at localhost:4321).');
+    else warn('Qp Homebase planner', 'Planner sync', 'Turned off in the settings');
+
+    add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
+    add('Settings', 'Learned texting style', !!style.guide, style.guide ? `From ${style.general?.length ?? 0} examples (${style.updatedAt ? new Date(style.updatedAt).toLocaleDateString('en-GB') : ''})` : 'Not learned yet', 'Relearn it from your chats.', 'relearn');
+    const overdue = Object.values(schedule).filter((e) => Date.now() - e.dueAt > 5 * 60_000).length;
+    if (overdue) warn('Settings', 'Replies running late', `${overdue} replies are overdue`, 'Restart the WhatsApp connection.', 'restart-whatsapp');
+
+    const failed = checks.filter((c) => c.ok === false).length;
+    activity.log(failed ? 'error' : 'system', failed ? `Diagnostics: ${failed} problem(s) found` : 'Diagnostics: everything is working');
+    return { at: new Date().toISOString(), checks };
+  },
+
+  async fix(action, body = {}) {
+    if (action === 'set-name') {
+      const name = String(body.name || '').trim().slice(0, 60);
+      if (!name) throw new HttpError(400, 'Type your name.');
+      config.ownerName = name;
+      saveConfig();
+      activity.log('system', `Your name is now set to ${name}`);
+      return { ok: true, message: `Saved: ${name}` };
+    }
+    if (action === 'restart-whatsapp') {
+      if (!everLoggedIn) throw new HttpError(409, 'Scan the QR code first.');
+      activity.log('system', 'Restarting the WhatsApp connection…');
+      waStatus = 'starting';
+      client
+        .destroy()
+        .catch(() => {})
+        .then(() => client.initialize())
+        .catch((err) => activity.log('error', `WhatsApp restart failed: ${err.message}`));
+      return { ok: true, message: 'Restarting WhatsApp. Give it about 30 seconds.' };
+    }
+    if (action === 'clear-stuck-searches') {
+      for (const r of searchRuns) if (r.status === 'running') Object.assign(r, { status: 'failed', error: 'Cleared from the dashboard', finishedAt: new Date().toISOString() });
+      for (const L of Object.values(leads)) if (L.stage === 'searching') Object.assign(L, { stage: 'new', searchedKey: null });
+      saveJson(paths.searches, searchRuns);
+      saveJson(paths.leads, leads);
+      searchChain = Promise.resolve();
+      activity.log('system', 'Stuck searches cleared');
+      return { ok: true, message: 'Cleared. They run again on the client\'s next message, or use "Run search".' };
+    }
+    if (action === 'relearn') {
+      if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
+      relearn().catch((err) => activity.log('error', `Relearning failed: ${err.message}`));
+      return { ok: true, message: 'Relearning your style from your chats. This takes a few minutes.' };
+    }
+    throw new HttpError(400, 'Unknown fix');
+  },
+};
+
+const dashboardPort = config.dashboard?.port ?? (paths.profile === 'business' ? 4322 : 4323);
+if (config.dashboard?.enabled !== false) {
+  startDashboard({ port: dashboardPort, page: path.join(here, 'dashboard', 'index.html'), bot: dashboardApi, activity });
+  if (process.platform === 'darwin' && config.dashboard?.openOnStart !== false && !process.env.NO_OPEN) {
+    setTimeout(() => execFile('open', [`http://localhost:${dashboardPort}`], () => {}), 1500);
   }
 }
 

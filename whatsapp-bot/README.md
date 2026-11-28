@@ -94,6 +94,30 @@ npx puppeteer browsers install chrome
 
 If you installed an earlier version, move the old `whatsapp-bot` folder (in your home folder) to the Bin first, then run these again. Your old settings won't carry over.
 
+## Dashboard (monitor everything)
+
+When the bot starts, your browser opens its dashboard. Business number: **http://localhost:4322**. Personal number: **http://localhost:4323**.
+
+It only works on this Mac, and only while the bot is running. It has five tabs:
+
+- **Overview**
+  - Status of WhatsApp, the Qp Homebase group, Claude Code, OpenAI and the Qp Homebase planner.
+  - The WhatsApp QR code when the bot needs linking.
+  - Counts for each stage of the pipeline.
+  - **Approvals:** approve, edit or skip drafts.
+  - **Needs you:** reply to the people the bot flagged.
+  - A live feed of everything the bot does.
+- **Clients & pipeline**
+  - Every investor on a board by stage: getting criteria → searching → pack sent → no deals → wants to proceed.
+  - Open a client to edit their criteria, see the conversation and open their deal packs, both your copy and theirs.
+  - **Run a Claude search** for a client by hand.
+  - **+ Log a client:** add someone who reached you another way, such as a call or Facebook.
+- **Claude searches:** every search, with its status, how long it took, the deals it found, and any errors.
+- **Activity log:** the full history, which you can filter.
+- **Diagnostics:** one button checks WhatsApp, the browser, OpenAI, Claude Code, the planner and your settings. Anything that fails comes with the fix, and a button where one exists: *Restart WhatsApp*, *Clear stuck searches*, *Relearn style* or *Set name*.
+
+The **Pause bot** button at the top stops all automatic replies until you resume.
+
 ## Test it first (practice chat)
 
 ```bash

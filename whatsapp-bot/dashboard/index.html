@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deal Bot Control</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --panel: #ffffff; --ink: #172031; --muted: #627086; --line: #e2e7ee;
+    --brand: #0f6b5c; --brand-ink: #ffffff; --brand-soft: #e3f1ee;
+    --ok: #1f8a4c; --ok-soft: #e4f5ea; --warn: #a86400; --warn-soft: #fdf1dc; --bad: #c2362f; --bad-soft: #fbe6e4;
+    --info: #2f64c1; --info-soft: #e5edfb; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f141b; --panel: #171e28; --ink: #e6ebf2; --muted: #93a0b4; --line: #263142;
+      --brand: #2fb39b; --brand-ink: #06231d; --brand-soft: #143a33;
+      --ok: #4cc27f; --ok-soft: #15301f; --warn: #e0a243; --warn-soft: #33270f; --bad: #f0736b; --bad-soft: #3a1b19;
+      --info: #7aa7f5; --info-soft: #18263f; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .logo { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .logo i { width: 26px; height: 26px; border-radius: 7px; background: var(--brand); color: var(--brand-ink); display: grid; place-items: center; font-style: normal; font-size: 14px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--brand-soft); color: var(--brand); white-space: nowrap; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.bad { background: var(--bad-soft); color: var(--bad); } .pill.info { background: var(--info-soft); color: var(--info); } .pill.muted { background: var(--line); color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .spacer { flex: 1; }
+  nav { max-width: 1280px; margin: 0 auto; padding: 0 16px; display: flex; gap: 4px; overflow-x: auto; }
+  nav button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 9px 12px; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  nav button.on { color: var(--ink); border-color: var(--brand); }
+  nav .count { margin-left: 4px; font-size: 11px; background: var(--bad); color: #fff; border-radius: 999px; padding: 0 6px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+  .grid { display: grid; gap: 12px; }
+  .cards { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .two { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+  .panel > h2 { margin: 0; padding: 12px 14px; font-size: 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .panel > .body { padding: 12px 14px; }
+  .card { padding: 12px 14px; }
+  .card .k { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .card .v { font-size: 15px; font-weight: 600; margin-top: 4px; display: flex; align-items: center; gap: 6px; }
+  .card .s { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-word; }
+  .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .banner.bad { background: var(--bad-soft); color: var(--bad); } .banner.warn { background: var(--warn-soft); color: var(--warn); }
+  .banner b { color: inherit; }
+  button.btn, a.btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 7px 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button.btn:hover, a.btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+  .btn.danger { color: var(--bad); }
+  .btn.small { padding: 4px 9px; font-size: 12px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 700px) { .pipeline { grid-template-columns: repeat(2, 1fr); } }
+  .stage { padding: 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+  .stage .n { font-size: 22px; font-weight: 700; }
+  .stage .l { font-size: 12px; color: var(--muted); }
+  .item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .item .top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .item .top b { font-size: 14px; }
+  .quote { color: var(--muted); border-left: 3px solid var(--line); padding: 2px 0 2px 8px; margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
+  textarea, input, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; width: 100%; }
+  textarea { min-height: 64px; resize: vertical; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 8px 0 4px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .empty { color: var(--muted); padding: 14px; text-align: center; }
+  .log { font-size: 13px; }
+  .log .e { display: grid; grid-template-columns: 62px 22px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--line); align-items: start; }
+  .log .e:last-child { border-bottom: 0; }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
+  .log .x { word-break: break-word; }
+  .log .e.t-error .x { color: var(--bad); }
+  .kanban { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+  .col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-height: 160px; }
+  .col h3 { margin: 0; padding: 10px 12px; font-size: 13px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
+  .col .list { padding: 8px; }
+  .client { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 8px; cursor: pointer; background: var(--panel); text-align: left; width: 100%; font: inherit; color: inherit; }
+  .client:hover { border-color: var(--brand); }
+  .client b { display: block; }
+  .client .c { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .tablewrap { overflow-x: auto; }
+  .drawer { position: fixed; inset: 0; background: rgba(10, 14, 20, .45); display: none; z-index: 10; }
+  .drawer.on { display: block; }
+  .drawer .sheet { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px; }
+  .chat { background: var(--bg); border-radius: 10px; padding: 10px; max-height: 360px; overflow-y: auto; }
+  .msg { max-width: 82%; padding: 6px 9px; border-radius: 9px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+  .msg.them { background: var(--panel); border: 1px solid var(--line); }
+  .msg.me { background: var(--brand-soft); margin-left: auto; }
+  .msg .t { display: block; font-size: 10px; color: var(--muted); margin-top: 2px; }
+  .qr { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .qr img { width: 240px; height: 240px; border-radius: 10px; background: #fff; padding: 6px; }
+  .check { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .check:last-child { border-bottom: 0; }
+  .check .fix { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--panel); padding: 9px 14px; border-radius: 10px; font-weight: 600; display: none; z-index: 20; max-width: calc(100% - 32px); }
+  .formgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  @media (max-width: 600px) { .formgrid { grid-template-columns: 1fr; } }
+  h1.page { font-size: 18px; margin: 4px 0 12px; }
+  .section { display: none; } .section.on { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="logo"><i>Q</i> Deal Bot Control</div>
+    <span class="pill" id="profilePill">—</span>
+    <span class="pill muted" id="waPill"><span class="dot"></span> Starting…</span>
+    <div class="spacer"></div>
+    <span class="small muted" id="updated"></span>
+    <button class="btn" id="diagTop">🩺 Run diagnostics</button>
+    <button class="btn" id="modeBtn">⏸ Pause bot</button>
+  </div>
+  <nav id="tabs">
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="clients">Clients &amp; pipeline</button>
+    <button data-tab="searches">Claude searches</button>
+    <button data-tab="activity">Activity log</button>
+    <button data-tab="diagnostics">Diagnostics</button>
+  </nav>
+</header>
+
+<main>
+  <!-- OVERVIEW -->
+  <section class="section on" id="overview">
+    <div id="problems"></div>
+    <div id="qrBox"></div>
+    <div class="grid cards" id="statusCards"></div>
+    <div style="height:12px"></div>
+    <div class="panel"><h2>Deal sourcing pipeline</h2><div class="body"><div class="pipeline" id="pipeline"></div></div></div>
+    <div style="height:12px"></div>
+    <div class="grid two">
+      <div>
+        <div class="panel"><h2>✋ Waiting for your approval <span class="pill bad" id="apprCount" style="display:none"></span></h2><div class="body" id="approvals"></div></div>
+        <div style="height:12px"></div>
+        <div class="panel"><h2>🔔 Needs you</h2><div class="body" id="needsYou"></div></div>
+      </div>
+      <div class="panel"><h2>Live activity</h2><div class="body log" id="liveLog"></div></div>
+    </div>
+  </section>
+
+  <!-- CLIENTS -->
+  <section class="section" id="clients">
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="page" style="margin:0">Clients &amp; pipeline</h1>
+      <div class="spacer"></div>
+      <input id="clientFilter" placeholder="Search clients…" style="max-width:240px">
+      <button class="btn primary" id="newClient">+ Log a client</button>
+    </div>
+    <div class="kanban" id="kanban"></div>
+  </section>
+
+  <!-- SEARCHES -->
+  <section class="section" id="searches">
+    <h1 class="page">Claude deal searches</h1>
+    <div class="panel"><div class="tablewrap"><table>
+      <thead><tr><th>Status</th><th>Client</th><th>Criteria</th><th>Started</th><th>Time</th><th>Result</th></tr></thead>
+      <tbody id="searchRows"></tbody>
+    </table></div></div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section class="section" id="activity">
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="page" style="margin:0">Activity log</h1>
+      <div class="spacer"></div>
+      <select id="logFilter" style="max-width:220px">
+        <option value="">Everything</option>
+        <option value="in">Messages in</option>
+        <option value="out">Bot replies</option>
+        <option value="draft,approved">Approvals</option>
+        <option value="alert">Alerts</option>
+        <option value="client">Clients</option>
+        <option value="search,pack">Searches &amp; packs</option>
+        <option value="error">Problems</option>
+        <option value="system">System</option>
+      </select>
+    </div>
+    <div class="panel"><div class="body log" id="fullLog"></div></div>
+  </section>
+
+  <!-- DIAGNOSTICS -->
+  <section class="section" id="diagnostics">
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="page" style="margin:0">Diagnostics</h1>
+      <div class="spacer"></div>
+      <button class="btn primary" id="diagRun">🩺 Run diagnostics</button>
+    </div>
+    <p class="muted" style="margin-top:0">Checks WhatsApp, the browser, OpenAI, Claude Code, the Qp Homebase planner and your settings, and tells you how to fix anything that's wrong.</p>
+    <div id="diagOut"><div class="panel"><div class="empty">Press <b>Run diagnostics</b> to check everything.</div></div></div>
+  </section>
+</main>
+
+<div class="drawer" id="drawer"><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ago = (iso) => { if (!iso) return ''; const s = Math.round((Date.now() - Date.parse(iso)) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.round(s / 60)} min ago`; if (s < 86400) return `${Math.round(s / 3600)} h ago`; return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
+const hhmm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const STAGES = [
+  ['new', '📋 Getting criteria', 'Bot is collecting what they want'],
+  ['searching', '🔎 Searching', 'Claude is looking for deals'],
+  ['sent', '📦 Pack sent', 'Waiting for their feedback'],
+  ['nodeals', '⚠️ No deals yet', 'Search found nothing suitable'],
+  ['ready', '🎯 Wants to proceed', 'Over to you'],
+];
+const FIELDS = [['strategy', 'Strategy', 'e.g. HMO, BTL, R2SA, flip'], ['areas', 'Areas', 'e.g. Leeds, Bradford'], ['budget', 'Budget', 'e.g. up to £150k'], ['finance', 'Finance', 'cash or mortgage'], ['timeline', 'Timeline', 'e.g. next 3 months'], ['lookingFor', 'Looking for', 'e.g. 3+ bed terrace'], ['notes', 'Notes', '']];
+const ICON = { in: '💬', out: '🤖', draft: '✋', approved: '✅', alert: '🔔', client: '👤', search: '🔎', pack: '📦', error: '⚠️', system: '⚙️' };
+
+let S = null;
+let logItems = [];
+let currentTab = 'overview';
+let stageFilter = '';
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), 3500); }
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dashboard': '1' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+}
+
+// ---------- tabs ----------
+function show(tab) {
+  currentTab = tab;
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('.section').forEach((s) => s.classList.toggle('on', s.id === tab));
+  try { localStorage.setItem('tab', tab); } catch {}
+}
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
+
+// ---------- state ----------
+async function refresh() {
+  try {
+    S = await api('/api/state');
+    render();
+    $('#updated').textContent = `Updated ${hhmm(new Date().toISOString())}`;
+  } catch (err) {
+    $('#updated').textContent = 'Bot not responding';
+    $('#waPill').className = 'pill bad'; $('#waPill').innerHTML = '<span class="dot"></span> Bot offline';
+    $('#problems').innerHTML = `<div class="banner bad">⚠️ <b>The dashboard can't reach the bot.</b> Is it still running in Terminal? Start it with <code>npm run show -- business</code>.</div>`;
+  }
+}
+
+function waLabel(st) {
+  return { ready: ['ok', 'WhatsApp connected'], 'waiting-for-scan': ['warn', 'Scan the QR code'], linking: ['info', 'Linking…'], starting: ['muted', 'Starting…'], disconnected: ['bad', 'WhatsApp disconnected'] }[st] || ['muted', st];
+}
+
+function render() {
+  const s = S;
+  $('#profilePill').textContent = `${s.profile === 'default' ? 'Personal' : s.profile[0].toUpperCase() + s.profile.slice(1)} number${s.owner ? ' · ' + s.owner : ''}`;
+  const [cls, label] = waLabel(s.whatsapp.status);
+  $('#waPill').className = `pill ${cls}`; $('#waPill').innerHTML = `<span class="dot"></span> ${esc(label)}`;
+  $('#modeBtn').textContent = s.mode === 'off' ? '▶️ Resume bot' : '⏸ Pause bot';
+  $('#modeBtn').className = s.mode === 'off' ? 'btn primary' : 'btn';
+
+  // problems banner
+  const probs = [];
+  if (s.whatsapp.status === 'disconnected') probs.push('WhatsApp is disconnected');
+  if (s.whatsapp.status === 'ready' && !s.whatsapp.homebaseFound) probs.push(`no WhatsApp group called "${s.whatsapp.homebaseChat}" was found`);
+  if (!s.services.openai.keySet) probs.push('the OpenAI key isn\'t set');
+  if (s.services.claude && !s.services.claude.installed) probs.push('Claude Code isn\'t installed');
+  else if (s.services.claude && !s.services.claude.loggedIn) probs.push('Claude Code isn\'t signed in');
+  if (s.services.planner?.enabled && s.services.planner.checkedAt !== null && !s.services.planner.reachable) probs.push('the Qp Homebase planner isn\'t running');
+  if (s.services.planner?.enabled && !s.services.planner.reachable && s.services.checkedAt) {} // already counted
+  const stuck = s.searches.filter((r) => r.status === 'running' && Date.now() - Date.parse(r.startedAt) > 35 * 60000).length;
+  if (stuck) probs.push(`${stuck} search(es) look stuck`);
+  $('#problems').innerHTML = (s.mode === 'off' ? `<div class="banner warn">⏸ <b>The bot is paused.</b> Nothing is sent automatically; messages still show up here. <button class="btn small" onclick="setMode('auto')">Resume</button></div>` : '') +
+    (probs.length ? `<div class="banner bad">⚠️ <b>Something's wrong:</b> ${esc(probs.join('; '))}. <button class="btn small" onclick="runDiag(true)">Run diagnostics</button></div>` : '');
+
+  // QR
+  $('#qrBox').innerHTML = s.whatsapp.qr || s.whatsapp.code ? `<div class="panel" style="margin-bottom:12px"><h2>📱 Link WhatsApp</h2><div class="body qr">
+      ${s.whatsapp.qr ? `<img src="${s.whatsapp.qr}" alt="WhatsApp QR code">` : ''}
+      <div><p style="margin-top:0"><b>On the phone with this number:</b><br>WhatsApp Business → ⋮ / Settings → <b>Linked devices</b> → <b>Link a device</b>, then scan.</p>
+      ${s.whatsapp.code ? `<p>Or type this pairing code: <b style="font-size:20px;letter-spacing:.1em">${esc(s.whatsapp.code)}</b></p>` : ''}
+      <p class="muted small">The code changes about every 20 seconds and updates here by itself. The bot stops after 5 unscanned codes so WhatsApp doesn't block linking.</p></div></div></div>` : '';
+
+  // status cards
+  const c = s.services.claude;
+  const card = (k, ok, v, sub) => `<div class="panel card"><div class="k">${k}</div><div class="v"><span class="pill ${ok === true ? 'ok' : ok === 'warn' ? 'warn' : ok === null ? 'muted' : 'bad'}"><span class="dot"></span>${esc(v)}</span></div><div class="s">${sub}</div></div>`;
+  $('#statusCards').innerHTML = [
+    card('WhatsApp', s.whatsapp.status === 'ready' ? true : s.whatsapp.status === 'disconnected' ? false : 'warn', label, s.whatsapp.number ? `${esc(s.whatsapp.name || '')} · +${esc(s.whatsapp.number)}` : 'Not linked yet'),
+    card('Alerts group', s.whatsapp.status !== 'ready' ? null : s.whatsapp.homebaseFound, s.whatsapp.homebaseFound ? 'Found' : s.whatsapp.status === 'ready' ? 'Not found' : 'Waiting', `"${esc(s.whatsapp.homebaseChat)}"`),
+    card('Claude Code (deal search)', !c ? null : c.installed && c.loggedIn, !c ? 'Checking…' : !c.installed ? 'Not installed' : c.loggedIn ? 'Signed in' : 'Not signed in', c?.version ? esc(c.version) : 'Uses your Claude subscription'),
+    card('OpenAI (chat replies)', s.services.openai.keySet, s.services.openai.keySet ? 'Key set' : 'No key', `Model ${esc(s.services.openai.model)}`),
+    card('Qp Homebase planner', !s.services.planner ? null : !s.services.planner.enabled ? 'warn' : s.services.planner.reachable, !s.services.planner ? 'Checking…' : !s.services.planner.enabled ? 'Sync off' : s.services.planner.reachable ? 'Connected' : 'Not running', esc(s.services.planner?.url || '')),
+    card('Queue', s.queue.searchesRunning ? 'warn' : true, `${s.queue.searchesRunning} search${s.queue.searchesRunning === 1 ? '' : 'es'} running`, `${s.queue.scheduledReplies} repl${s.queue.scheduledReplies === 1 ? 'y' : 'ies'} about to go out · style from ${s.style.learnedFrom} examples`),
+  ].join('');
+
+  // pipeline counts
+  $('#pipeline').innerHTML = STAGES.map(([id, l]) => `<button class="stage" onclick="stageFilter='${id}';show('clients');renderClients()"><div class="n">${s.clients.filter((x) => x.stage === id).length}</div><div class="l">${l}</div></button>`).join('');
+
+  // approvals
+  const ap = s.approvals;
+  $('#apprCount').style.display = ap.length ? '' : 'none'; $('#apprCount').textContent = ap.length;
+  const tabBtn = document.querySelector('#tabs button[data-tab="overview"]');
+  tabBtn.innerHTML = `Overview${ap.length ? `<span class="count">${ap.length}</span>` : ''}`;
+  const focused = document.activeElement && document.activeElement.closest('#approvals');
+  if (!focused) {
+    $('#approvals').innerHTML = ap.length ? ap.map((a) => `<div class="item">
+        <div class="top"><b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+        <div class="quote">${esc(a.latest || '')}</div>
+        <label>${a.draft.length ? 'Draft reply (edit it if you like)' : 'No draft — write the reply'}</label>
+        <textarea id="d${a.n}">${esc(a.draft.join('\n'))}</textarea>
+        <div class="row" style="margin-top:8px">
+          ${a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true)">✅ Approve &amp; send</button>` : ''}
+          <button class="btn" onclick="approve(${a.n}, false)">Send what's in the box</button>
+          <button class="btn danger" onclick="skip(${a.n})">Skip</button>
+        </div></div>`).join('') : '<div class="empty">Nothing waiting. New deal-sourcing chats from new numbers are answered instantly; everything else lands here.</div>';
+  }
+
+  const ny = s.needsYou;
+  if (!(document.activeElement && document.activeElement.closest('#needsYou'))) {
+    $('#needsYou').innerHTML = ny.length ? ny.map((a) => `<div class="item">
+      <div class="top"><b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+      <div class="quote">${esc((a.body || '').replace(/\*/g, ''))}</div>
+      <textarea id="r${a.n}" placeholder="Type your reply to ${esc(a.name)}…"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn primary" onclick="approve(${a.n}, false, 'r')">Send reply</button><button class="btn" onclick="skip(${a.n})">Dealt with it</button></div></div>`).join('') : '<div class="empty">Nothing needs you right now.</div>';
+  }
+
+  renderClients();
+  renderSearches();
+}
+
+// ---------- clients ----------
+function renderClients() {
+  if (!S) return;
+  const q = $('#clientFilter').value.trim().toLowerCase();
+  const list = S.clients.filter((c) => !q || `${c.name} ${c.number} ${Object.values(c.details).join(' ')}`.toLowerCase().includes(q));
+  $('#kanban').innerHTML = STAGES.map(([id, l, hint]) => {
+    const items = list.filter((c) => c.stage === id);
+    return `<div class="col" style="${stageFilter && stageFilter !== id ? 'opacity:.55' : ''}"><h3>${l} <span class="pill muted">${items.length}</span></h3><div class="list">
+      ${items.map((c) => `<button class="client" onclick="openClient('${esc(c.chatId)}')"><b>${esc(c.name)}</b>
+        <div class="c">${esc([c.details.strategy, c.details.areas, c.details.budget].filter(Boolean).join(' · ') || 'No criteria yet')}</div>
+        <div class="c">${c.packs.length ? `📦 ${c.packs.length} pack${c.packs.length > 1 ? 's' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
+    </div></div>`;
+  }).join('');
+}
+$('#clientFilter').addEventListener('input', () => { stageFilter = ''; renderClients(); });
+
+function clientForm(c) {
+  const d = c?.details || {};
+  return `<div class="formgrid">
+    <div><label>Name</label><input id="fName" value="${esc(c?.name || '')}" placeholder="Their name"></div>
+    <div><label>WhatsApp number</label><input id="fNumber" value="${c?.number ? '+' + esc(c.number) : ''}" placeholder="+44 7700 900123" ${c ? 'disabled' : ''}></div>
+    ${FIELDS.map(([k, l, ph]) => `<div ${k === 'notes' ? 'style="grid-column:1/-1"' : ''}><label>${l}</label><input id="f_${k}" value="${esc(d[k] || '')}" placeholder="${esc(ph)}"></div>`).join('')}
+  </div>`;
+}
+
+function openNewClient() {
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">Log a client</h2><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
+    <p class="muted">For investors who reached you another way (a call, Facebook, an event). Once they have a strategy, areas and budget you can run a Claude search and send them a deal pack on WhatsApp.</p>
+    ${clientForm(null)}
+    <div class="row" style="margin-top:14px"><button class="btn primary" onclick="saveClient()">Save client</button></div>`;
+  $('#drawer').classList.add('on');
+}
+$('#newClient').addEventListener('click', openNewClient);
+
+async function saveClient(chatId) {
+  const details = Object.fromEntries(FIELDS.map(([k]) => [k, $('#f_' + k).value]));
+  try {
+    const r = await api('/api/client', { chatId, name: $('#fName').value, number: $('#fNumber').value, details });
+    toast('Client saved'); await refresh(); openClient(r.chatId);
+  } catch (err) { toast(err.message); }
+}
+
+function openClient(chatId) {
+  const c = S.clients.find((x) => x.chatId === chatId);
+  if (!c) return;
+  const stage = STAGES.find(([id]) => id === c.stage) || STAGES[0];
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(c.name)}</h2><span class="pill">${stage[1]}</span><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
+    <p class="muted small">+${esc(c.number || '')} · updated ${ago(c.updatedAt)} ${c.auto ? '· handled automatically' : '· replies need your approval'}${c.proceedWith ? `<br>🎯 Wants: ${esc(c.proceedWith)}` : ''}</p>
+    <div class="row">
+      <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">🔎 Run Claude search &amp; send pack</button>
+      ${!c.ready ? '<span class="small muted">Needs strategy, areas and budget first</span>' : ''}
+    </div>
+    <h3>Criteria</h3>${clientForm(c)}
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="saveClient('${esc(c.chatId)}')">Save changes</button><div class="spacer"></div><button class="btn danger" onclick="removeClient('${esc(c.chatId)}')">Remove from pipeline</button></div>
+    <h3>Deal packs</h3>
+    ${c.packs.length ? c.packs.map((p, i) => `<div class="item"><div class="top"><b>Pack #${i + 1}</b><span class="small muted">${new Date(p.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><div class="spacer"></div>
+      ${p.files ? `<a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.owner)}">Your copy (links)</a><a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.client)}">Client's copy</a>` : ''}</div>
+      ${p.deals.map((d, j) => `<div class="small">${j + 1}. ${esc(d.title)}, ${esc(d.area)} — <b>${esc(d.price)}</b> ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">listing ↗</a>` : ''}</div>`).join('')}</div>`).join('') : '<div class="muted">No packs sent yet.</div>'}
+    <h3>Conversation</h3><div class="chat" id="chatBox"><div class="muted small">Loading…</div></div>`;
+  $('#drawer').classList.add('on');
+  loadChat(c.chatId);
+}
+
+async function openClientChat(chatId, name) {
+  if (S.clients.some((c) => c.chatId === chatId)) return openClient(chatId);
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(name)}</h2><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div><h3>Conversation</h3><div class="chat" id="chatBox"><div class="muted small">Loading…</div></div>`;
+  $('#drawer').classList.add('on');
+  loadChat(chatId);
+}
+
+async function loadChat(chatId) {
+  try {
+    const r = await api('/api/chat?id=' + encodeURIComponent(chatId));
+    const box = $('#chatBox');
+    if (!box) return;
+    box.innerHTML = r.messages.length ? r.messages.map((m) => `<div class="msg ${m.fromMe ? 'me' : 'them'}">${esc(m.text)}<span class="t">${new Date(m.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`).join('') : '<div class="muted small">No messages yet.</div>';
+    box.scrollTop = box.scrollHeight;
+  } catch (err) { const box = $('#chatBox'); if (box) box.innerHTML = `<div class="muted small">${esc(err.message)}</div>`; }
+}
+
+function closeDrawer() { $('#drawer').classList.remove('on'); }
+$('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+async function runSearch(chatId) {
+  if (!confirm('Run a Claude deal search now? When it finishes, the deal pack is sent to this client on WhatsApp.')) return;
+  try { await api('/api/search', { chatId }); toast('Search started — it can take a few minutes'); await refresh(); openClient(chatId); } catch (err) { toast(err.message); }
+}
+async function removeClient(chatId) {
+  if (!confirm('Remove this client from the pipeline? Their WhatsApp chat is not touched.')) return;
+  try { await api('/api/client/remove', { chatId }); closeDrawer(); toast('Removed'); refresh(); } catch (err) { toast(err.message); }
+}
+
+// ---------- approvals ----------
+async function approve(n, asDraft, prefix = 'd') {
+  const box = $('#' + prefix + n);
+  const text = asDraft ? '✅' : (box?.value || '').trim();
+  if (!asDraft && !text) return toast('Type a reply first');
+  try { await api('/api/approve', { n, text }); toast('Sent'); box?.blur(); refresh(); } catch (err) { toast(err.message); }
+}
+async function skip(n) { try { await api('/api/skip', { n }); toast('Done — nothing sent'); refresh(); } catch (err) { toast(err.message); } }
+async function setMode(mode) { try { await api('/api/mode', { mode }); toast(mode === 'off' ? 'Bot paused' : 'Bot resumed'); refresh(); } catch (err) { toast(err.message); } }
+$('#modeBtn').addEventListener('click', () => setMode(S?.mode === 'off' ? 'auto' : 'off'));
+
+// ---------- searches ----------
+function renderSearches() {
+  const rows = S.searches;
+  const badge = { running: ['info', 'Running'], done: ['ok', 'Pack sent'], nodeals: ['warn', 'No deals'], failed: ['bad', 'Failed'] };
+  $('#searchRows').innerHTML = rows.length ? rows.map((r) => {
+    const [cls, label] = badge[r.status] || ['muted', r.status];
+    const crit = Object.entries(r.criteria || {}).filter(([k]) => ['strategy', 'areas', 'budget', 'finance'].includes(k)).map(([, v]) => v).join(' · ');
+    const result = r.status === 'done' ? `${r.deals.length} deals ${r.files ? `· <a href="/packs/${encodeURIComponent(r.files.owner)}" target="_blank">open pack</a>` : ''}<div class="small muted">${r.deals.map((d) => esc(`${d.title}, ${d.area} — ${d.price}`)).join('<br>')}</div>`
+      : r.status === 'failed' ? `<span style="color:var(--bad)">${esc(r.error || '')}</span>`
+      : r.status === 'nodeals' ? `<span class="small">${esc(r.summary || '')}</span>` : '<span class="muted">Claude is searching…</span>';
+    const secs = r.seconds ?? Math.round((Date.now() - Date.parse(r.startedAt)) / 1000);
+    return `<tr><td><span class="pill ${cls}">${label}</span></td><td><a href="#" onclick="openClient('${esc(r.chatId)}');return false">${esc(r.name)}</a></td><td class="small">${esc(crit)}<div class="muted">model: ${esc(r.model)}</div></td><td class="small">${new Date(r.startedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td class="small">${Math.floor(secs / 60)}m ${secs % 60}s</td><td>${result}</td></tr>`;
+  }).join('') : '<tr><td colspan="6" class="empty">No searches yet. They start automatically once a client has given a strategy, areas and budget.</td></tr>';
+}
+
+// ---------- activity ----------
+function logRow(i) { return `<div class="e t-${esc(i.type)}"><span class="t">${hhmm(i.at)}</span><span>${ICON[i.type] || '•'}</span><span class="x">${esc(i.text)}${i.chatId && i.type !== 'system' ? ` <a href="#" class="small" onclick="openClientChat('${esc(i.chatId)}','');return false">chat</a>` : ''}</span></div>`; }
+function renderLogs() {
+  $('#liveLog').innerHTML = logItems.slice(-25).reverse().map(logRow).join('') || '<div class="empty">Nothing yet.</div>';
+  const f = $('#logFilter').value.split(',').filter(Boolean);
+  $('#fullLog').innerHTML = logItems.filter((i) => !f.length || f.includes(i.type)).slice(-300).reverse().map((i) => `<div class="e t-${esc(i.type)}"><span class="t">${new Date(i.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}<br>${hhmm(i.at)}</span><span>${ICON[i.type] || '•'}</span><span class="x">${esc(i.text)}</span></div>`).join('') || '<div class="empty">Nothing yet.</div>';
+}
+$('#logFilter').addEventListener('change', renderLogs);
+async function startLog() {
+  try { logItems = await api('/api/activity'); renderLogs(); } catch {}
+  const es = new EventSource('/api/stream');
+  let t;
+  es.onmessage = (e) => {
+    const item = JSON.parse(e.data);
+    if (logItems.some((x) => x.id === item.id)) return;
+    logItems.push(item); if (logItems.length > 600) logItems = logItems.slice(-600);
+    renderLogs();
+    clearTimeout(t); t = setTimeout(refresh, 400); // something happened: refresh the rest too
+  };
+}
+
+// ---------- diagnostics ----------
+async function runDiag(jump) {
+  if (jump) show('diagnostics');
+  $('#diagOut').innerHTML = '<div class="panel"><div class="empty">Running checks… (up to 30 seconds)</div></div>';
+  $('#diagRun').disabled = true;
+  try {
+    const r = await api('/api/diagnostics', {});
+    const areas = [...new Set(r.checks.map((c) => c.area))];
+    const bad = r.checks.filter((c) => c.ok === false).length, warn = r.checks.filter((c) => c.ok === 'warn').length;
+    $('#diagOut').innerHTML = `<div class="banner ${bad ? 'bad' : warn ? 'warn' : ''}" style="${!bad && !warn ? 'background:var(--ok-soft);color:var(--ok)' : ''}">${bad ? `❌ <b>${bad} problem${bad > 1 ? 's' : ''} found.</b> Follow the fixes below.` : warn ? `⚠️ <b>Working, with ${warn} thing${warn > 1 ? 's' : ''} to look at.</b>` : '✅ <b>Everything is working.</b>'} <span class="small">Checked ${hhmm(r.at)}</span></div>` +
+      areas.map((a) => `<div class="panel" style="margin-bottom:12px"><h2>${esc(a)}</h2><div class="body">${r.checks.filter((c) => c.area === a).map((c) => `<div class="check"><span>${c.ok === true ? '✅' : c.ok === 'warn' ? '⚠️' : '❌'}</span><div><b>${esc(c.name)}</b> <span class="muted">— ${esc(c.detail)}</span>${c.ok !== true && c.fix ? `<div class="fix">👉 ${esc(c.fix)}</div>` : ''}</div><div>${c.ok !== true && c.action ? `<button class="btn small" onclick="fix('${esc(c.action)}')">${{ 'restart-whatsapp': 'Restart WhatsApp', 'clear-stuck-searches': 'Clear stuck searches', relearn: 'Relearn style', 'set-name': 'Set name' }[c.action] || 'Fix'}</button>` : ''}</div></div>`).join('')}</div></div>`).join('');
+  } catch (err) {
+    $('#diagOut').innerHTML = `<div class="banner bad">⚠️ Diagnostics couldn't run: ${esc(err.message)}. Is the bot still running in Terminal?</div>`;
+  } finally { $('#diagRun').disabled = false; }
+}
+async function fix(action) {
+  const body = { action };
+  if (action === 'set-name') { const name = prompt('Your name (as clients know you):', S?.owner && S.owner !== 'Your name' ? S.owner : ''); if (!name) return; body.name = name; }
+  try { const r = await api('/api/fix', body); toast(r.message || 'Done'); refresh(); setTimeout(() => runDiag(false), action === 'set-name' ? 300 : 4000); } catch (err) { toast(err.message); }
+}
+$('#diagRun').addEventListener('click', () => runDiag(false));
+$('#diagTop').addEventListener('click', () => runDiag(true));
+
+// ---------- start ----------
+try { const t = localStorage.getItem('tab'); if (t && document.getElementById(t)) show(t); } catch {}
+refresh();
+startLog();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

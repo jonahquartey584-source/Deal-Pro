@@ -11,3 +11,6 @@ schedule*.json
 leads*.json
 !config.*.example.json
 practice-deal-pack.pdf
+activity*.jsonl
+searches*.json
+packs/
