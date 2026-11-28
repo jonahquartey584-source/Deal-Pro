@@ -10,7 +10,7 @@ import { decide, inList } from './src/rules.js';
 import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
-import { searchDeals, renderPackPdf, criteriaKey, criteriaText, isReady } from './src/broker.js';
+import { searchDeals, renderPackPdf, publishPackLink, criteriaKey, criteriaText, isReady } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
@@ -86,6 +86,7 @@ const reminders = new Map(); // chatId -> timer for "you still need to respond" 
 const handled = loadJson(paths.handled, {}); // chatId -> id of the last incoming message already answered or drafted
 const network = createNetwork(paths.network); // investors and people seeking investment, remembered
 const facebook = createFacebook(paths.facebook); // Facebook groups you post in
+const prospects = loadJson(paths.prospects, {}); // chatId -> { name, status, updatedAt }: chats labelled as Deal Pro prospects
 
 /** The line that ends every Facebook post: your WhatsApp number. */
 function contactLine() {
@@ -450,43 +451,67 @@ _They haven't been told. The bot searches again if they change what they want or
   fs.writeFileSync(path.join(paths.packsDir, files.owner), Buffer.from(ownerPdf, 'base64'));
   finishRun('done', { summary: res.summary, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, url: d.listingUrl })), files });
 
+  // The client gets a pre-NDA web page on Deal Pro (no addresses, links or photos). If that
+  // can't be made (no key set, or Deal Pro unreachable) they get the PDF instead.
+  let link = null;
+  try {
+    link = await publishPackLink(config, packData);
+  } catch (err) {
+    activity.log('error', `Couldn't make the deal pack link (${err.message}), using the PDF instead`, { chatId });
+  }
+
   const recent = await chat.fetchMessages({ limit: 20 });
   const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) }));
   const first = !(L.packs ?? []).length;
-  const note =
+  const what = link ? `a link to a page with ${res.deals.length} deals` : `a PDF deal pack with ${res.deals.length} deals`;
+  let note =
     (await writeAsOwner({
       config,
       styleGuide: style.guide,
       contactName: L.name,
       history,
-      instruction: `You're about to send them a PDF deal pack with ${res.deals.length} deals that match what they asked for (${short(L.details)}). Say so briefly and ask them to have a look and tell you which ones they like${first ? '' : ', since these are new ones'}. Don't list the deals.`,
+      instruction: `You're sending them ${what} that match what they asked for (${short(L.details)}). Say so briefly and ask them to have a look and tell you which ones they like${first ? '' : ', since these are new ones'}. Don't list the deals${link ? ' and don\'t write any link: it is added on its own line after your message' : ''}.`,
     }).catch(() => null)) || `Found ${res.deals.length} deals that match what you're after, have a look and let me know which ones you like 👇`;
+  if (link) note = `${note.replace(/https?:\/\/\S+/g, '').trim()}\n${link}`;
 
-  await botSend(chat, note);
-  botMedia.add(chatId);
-  await client.sendMessage(chatId, new MessageMedia('application/pdf', clientPdf, `Deals for ${L.name}.pdf`), { sendMediaAsDocument: true });
+  const pack = { at: new Date().toISOString(), files, link, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) };
+  const list = res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}\n   ${d.listingUrl}`).join('\n');
+  // New deal-sourcing chats get it straight away; anyone else's pack waits for your approval.
+  const auto = L.auto || !config.approval?.enabled;
+  if (auto) {
+    await botSend(chat, note);
+    if (!link) {
+      botMedia.add(chatId);
+      await client.sendMessage(chatId, new MessageMedia('application/pdf', clientPdf, `Deals for ${L.name}.pdf`), { sendMediaAsDocument: true });
+    }
+    await packSent(chatId, pack);
+  } else {
+    L.stage = 'sent';
+    L.pendingPack = pack;
+    saveJson(paths.leads, leads);
+    await alert(chatId, L.name, `📦 *Deal pack ready for ${L.name}* (${res.deals.length} deals) — approve to send it\n\n${list}\n\n*Draft:*\n${note}`, null, { draft: [note], latest: `Deal pack for ${L.name}`, packFor: chatId, packFile: link ? null : files.client });
+    activity.log('pack', `📦 Deal pack for ${L.name} (${res.deals.length} deals) is waiting for your approval`, { chatId });
+  }
 
-  L.packs = [...(L.packs ?? []), { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) }];
-  activity.log('pack', `📦 Deal pack #${L.packs.length} (${res.deals.length} deals) sent to ${L.name}`, { chatId });
-  await homebase.logActivity(L.contactId, `📦 Deal pack #${L.packs.length} sent on WhatsApp:\n${res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}`).join('\n')}`);
-  L.stage = 'sent';
-  saveJson(paths.leads, leads);
-  await syncHomebase(chatId);
-
-  const list = res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}
-   ${d.listingUrl}`).join('\n');
   await client
     .sendMessage(homebaseId || myId, new MessageMedia('application/pdf', ownerPdf, `Deals for ${L.name} (with links).pdf`), {
       sendMediaAsDocument: true,
-      caption: `${BOT_TAG} 📦 *Deal pack #${L.packs.length} sent to ${L.name}* (${res.deals.length} deals)
-
-${list}
-
-_Your copy has the listing links; theirs doesn't._`,
+      caption: `${BOT_TAG} 📦 *Deal pack for ${L.name}* (${res.deals.length} deals)${auto ? ' — sent' : ' — waiting for your approval'}\n${link ? `Their pre-NDA page: ${link}\n` : ''}\n${list}\n\n_Your copy has the listing links; theirs doesn't._`,
     })
-    .catch(() => tellMe(`📦 *Deal pack #${L.packs.length} sent to ${L.name}*
+    .catch(() => tellMe(`📦 *Deal pack for ${L.name}*${link ? `\n${link}` : ''}\n\n${list}`));
+}
 
-${list}`));
+/** Record a deal pack as sent: pipeline stage, CRM activity, planner. */
+async function packSent(chatId, pack) {
+  const L = leads[chatId];
+  if (!L) return;
+  delete L.pendingPack;
+  L.packs = [...(L.packs ?? []), pack];
+  L.stage = 'sent';
+  saveJson(paths.leads, leads);
+  activity.log('pack', `📦 Deal pack #${L.packs.length} (${pack.deals.length} deals) sent to ${L.name}${pack.link ? ` — ${pack.link}` : ''}`, { chatId });
+  await homebase.logActivity(L.contactId, `📦 Deal pack #${L.packs.length} sent on WhatsApp${pack.link ? ` (${pack.link})` : ''}:\n${pack.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}`).join('\n')}`);
+  await syncHomebase(chatId);
 }
 
 // ---------- your network: investors ↔ people who need investment ----------
@@ -638,6 +663,11 @@ async function chatLabels(chat) {
   labelCache.set(id, { at: Date.now(), names });
   return names;
 }
+async function isProspect(chat) {
+  const want = (config.prospectLabels ?? ['Deal Pro prospect', 'Deal Pro prospects', 'Deal Pro']).map((x) => String(x).trim().toLowerCase());
+  return (await chatLabels(chat)).some((n) => want.includes(n));
+}
+
 async function isSkipped(chat) {
   const skip = (config.skipLabels ?? ['Skip']).map((x) => String(x).trim().toLowerCase());
   return (await chatLabels(chat)).some((n) => skip.includes(n));
@@ -647,20 +677,33 @@ async function isSkipped(chat) {
 // WhatsApp loads messages that came in while the bot was off without announcing each one, and
 // archived chats are easy to miss. So the bot looks through every unread chat (archived too)
 // when it starts and every few minutes, and answers whatever hasn't been answered yet.
+// It also remembers when it was last running, so messages that came in while the Mac was off or
+// the bot was updating are caught even if you've already read them on your phone.
 let sweeping = false;
+const lastAlive = Number(handled.__alive) || 0; // when the bot was last running (before this start)
+let lastSweepAt = 0;
+setInterval(() => {
+  handled.__alive = Date.now();
+  saveJson(paths.handled, handled);
+}, 60_000).unref();
+
 async function sweepUnread(reason = 'check') {
   if (sweeping || waStatus !== 'ready' || config.unread?.enabled === false) return;
   sweeping = true;
+  // On start: everything since the bot was last running (up to 7 days back). Later: since the last check.
+  const week = Date.now() - 7 * 86_400_000;
+  const since = reason === 'start' ? Math.max(week, (lastAlive || Date.now() - 86_400_000) - 5 * 60_000) : Math.max(week, lastSweepAt - 2 * 60_000);
+  const startedSweep = Date.now();
   try {
     const chats = (await client.getChats()).filter(
-      (c) => c.unreadCount > 0 && (!c.isGroup || config.replyToGroups) && ![homebaseId, myId].includes(c.id._serialized) && !/@(newsletter|broadcast)$/.test(c.id._serialized),
+      (c) => (c.unreadCount > 0 || (c.timestamp || 0) * 1000 > since) && (!c.isGroup || config.replyToGroups) && ![homebaseId, myId].includes(c.id._serialized) && !/@(newsletter|broadcast)$/.test(c.id._serialized),
     );
     let queued = 0;
     for (const chat of chats) {
       const chatId = chat.id._serialized;
       if (pending.has(chatId)) continue; // already about to be answered
       if (await isSkipped(chat)) continue; // labelled Skip
-      const msgs = await chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount, 1) + 5, 40) }).catch(() => []);
+      const msgs = await chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount || 0, 1) + 5, 40) }).catch(() => []);
       const last = [...msgs].reverse().find((m) => !m.fromMe && PERSON_TYPES.has(m.type));
       if (!last || msgs.at(-1)?.fromMe) continue; // nothing from them, or you already replied
       if (handled[chatId] === last.id._serialized) continue; // already answered or drafted
@@ -675,10 +718,11 @@ async function sweepUnread(reason = 'check') {
       // Spread them out so a backlog isn't answered all at once.
       scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || chatId, isNew, approvalOnly: veryOld });
       if (textOf(last)) lastFromThem.set(chatId, describe(last));
-      activity.log('in', `${name}${chat.archived ? ' (archived)' : ''}: ${clip(describe(last), 200)} — unread ${ageHours < 1 ? `${Math.round(ageHours * 60)} min` : `${Math.round(ageHours)} h`}${veryOld ? ', old so it becomes a draft for you' : ''}`, { chatId });
+      activity.log('in', `${name}${chat.archived ? ' (archived)' : ''}: ${clip(describe(last), 200)} — ${chat.unreadCount > 0 ? 'unread' : 'missed'} ${ageHours < 1 ? `${Math.round(ageHours * 60)} min` : `${Math.round(ageHours)} h`}${veryOld ? ', old so it becomes a draft for you' : ''}`, { chatId });
       queued++;
     }
-    if (queued || reason === 'start') activity.log('system', `Unread check (${reason}): ${queued} chat${queued === 1 ? '' : 's'} to answer${chats.some((c) => c.archived) ? ', including archived' : ''}`);
+    if (queued || reason === 'start') activity.log('system', `Missed-message check (${reason}${reason === 'start' && lastAlive ? `, bot was last running ${new Date(lastAlive).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}): ${queued} chat${queued === 1 ? '' : 's'} to answer${chats.some((c) => c.archived) ? ', including archived' : ''}`);
+    lastSweepAt = startedSweep;
   } catch (err) {
     console.error('Unread check failed:', err.message);
   } finally {
@@ -686,6 +730,22 @@ async function sweepUnread(reason = 'check') {
   }
 }
 setInterval(() => sweepUnread('every few minutes'), (config.unread?.sweepMinutes ?? 5) * 60_000).unref();
+
+// ---------- Deal Pro prospects ----------
+async function trackProspect(chatId, person, interest) {
+  const before = prospects[chatId]?.status;
+  const status = interest && interest !== 'none' ? interest : before || 'new';
+  prospects[chatId] = { name: person.name, number: person.number, status, updatedAt: new Date().toISOString(), since: prospects[chatId]?.since || new Date().toISOString() };
+  saveJson(paths.prospects, prospects);
+  if (status === before) return;
+  const label = { curious: 'is interested in Deal Pro', trying: 'is trying Deal Pro / signing up', signed_up: 'has signed up to Deal Pro 🎉', not_interested: "isn't interested in Deal Pro right now" }[status];
+  if (!label) return;
+  activity.log('client', `Deal Pro prospect: ${person.name} ${label}`, { chatId });
+  if (status === 'signed_up' || status === 'trying') {
+    await tellMe(`🚀 *${person.name}* ${label}`);
+    await homebase.addTodo(`Check in with ${person.name} about Deal Pro (${status === 'signed_up' ? 'signed up' : 'trying it'})`);
+  }
+}
 
 async function isControlChat(chat) {
   if (chat.id._serialized === homebaseId) return true;
@@ -944,7 +1004,11 @@ async function handleChat(chat, person) {
 
   // With approval on, anyone who isn't a new deal-sourcing number gets a draft for you to approve,
   // whatever else is going on in the chat (nothing is sent without you, so it's always safe).
-  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || person.isNew));
+  // Chats labelled "Deal Pro prospect": the bot works on getting them onto Deal Pro, and handles
+  // them itself unless prospects.auto is false.
+  const prospect = await isProspect(chat);
+  const prospectAuto = prospect && config.prospects?.auto !== false;
+  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || person.isNew || prospectAuto));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (decision.action === 'ignore' || !theirNew.length) return;
   // Each incoming message is answered (or drafted) once, even if the bot restarts.
@@ -975,6 +1039,7 @@ async function handleChat(chat, person) {
       generalExamples: sample(style.general ?? [], 25),
       history,
       dealContext: dealContext(chatId),
+      dealProProspect: prospect,
     });
   } catch (err) {
     console.error('AI request failed:', err.message);
@@ -986,6 +1051,7 @@ async function handleChat(chat, person) {
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
+  if (prospect) await trackProspect(chatId, person, result?.dealProInterest);
 
   // Someone wants a call: you confirm every call yourself, then it goes in the timetable.
   if (result?.callRequest?.wants && config.calls?.enabled !== false) {
@@ -1013,8 +1079,13 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = !person.approvalOnly && (leads[chatId]?.auto || (person.isNew && result?.isDealSourcing));
-    if (!auto) return askApproval(chatId, person, result, recent, latest);
+    const auto = !person.approvalOnly && (leads[chatId]?.auto || prospectAuto || (person.isNew && result?.isDealSourcing));
+    if (!auto) {
+      await askApproval(chatId, person, result, recent, latest);
+      // Their criteria still go to Claude: the deal pack then waits for your approval too.
+      await brokerStep(chat, person, result, recent);
+      return;
+    }
     if (leads[chatId] && !leads[chatId].auto) {
       leads[chatId].auto = true;
       saveJson(paths.leads, leads);
@@ -1111,6 +1182,21 @@ async function answer(target, rawText) {
   for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
   awaitingApproval.delete(target.chatId);
   saveAlerts();
+  // An approved deal pack: send the PDF if there's no link, and record it as sent.
+  if (target.packFor) {
+    if (target.packFile && approved) {
+      try {
+        botMedia.add(target.chatId);
+        const data = fs.readFileSync(path.join(paths.packsDir, target.packFile)).toString('base64');
+        await client.sendMessage(target.chatId, new MessageMedia('application/pdf', data, `Deals for ${target.name}.pdf`), { sendMediaAsDocument: true });
+      } catch (err) {
+        await tellMe(`⚠️ Couldn't send the deal pack PDF to ${target.name}: ${err.message}`);
+      }
+    }
+    const L = leads[target.packFor];
+    if (L?.pendingPack) await packSent(target.packFor, L.pendingPack);
+  }
+
   // An approved call request goes in the timetable (a custom time from the dashboard wins).
   const call = target.callOverride || target.call;
   if (call?.date && call?.time && (approved || target.callOverride)) await bookCall(target, call);
@@ -1338,6 +1424,9 @@ const dashboardApi = {
           .map((m) => ({ ...m, seekerName: network.get(m.seekerId)?.name || '?', investorName: network.get(m.investorId)?.name || '?', need: network.get(m.seekerId) ? needText(network.get(m.seekerId)) : '' })),
         scan: scanState,
       },
+      prospects: Object.entries(prospects)
+        .map(([chatId, p]) => ({ chatId, ...p }))
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
       facebook: {
         contactLine: contactLine(),
         types: Object.fromEntries(Object.entries(GROUP_TYPES).map(([k, v]) => [k, v.label])),

@@ -18,4 +18,5 @@ searches*.json
 style.*.json
 style.json
 facebook*.json
+prospects*.json
 !config.*.example.json

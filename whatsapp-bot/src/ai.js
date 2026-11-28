@@ -78,6 +78,15 @@ export const DEFAULT_BUSINESS_FACTS = [
   'Clients must always do their own due diligence on top of what we provide (survey, solicitor and legal checks, comparables, rental demand, licensing and planning). Our figures are estimates. Say so whenever a client is weighing up or moving forward with a deal.',
 ];
 
+/** What Deal Pro is (from usedealpro.com), for chats labelled as Deal Pro prospects. */
+export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s platform for finding and analysing UK property deals:
+- Finds any deal, on the market or off it, for any strategy (rent-to-serviced-accommodation, rent-to-rent, buy-to-let, HMO, BRRR, flips, owned SA, lease options, commercial) in any UK location.
+- Deal Finder searches Rightmove, Zoopla, OpenRent, SpareRoom, Gumtree, Facebook Marketplace and commercial sites in one go. It's free on every plan.
+- Off-market mode (Premium and Max plans) looks for motivated-seller signals: probate, repossessions, auction and unsold lots, cash-only and tired property, landlords letting direct or open to a company let or sublet.
+- The AI Deal Analyser analyses any deal, pulls comparables, runs due diligence with sources you can open, and packages the deal so it's ready to share with investors.
+- You can start free (2 deal analyses), then subscribe for unlimited analyses. Refer a friend and you both get 3 months half price.
+- Results are decision support: users should still verify legal, planning, licensing and financial information themselves.`;
+
 export function businessFacts(config) {
   if (config.businessFacts === false) return '';
   if (Array.isArray(config.businessFacts)) return config.businessFacts.map((f) => `- ${f}`).join('\n');
@@ -162,6 +171,11 @@ const REPLY_SCHEMA = {
       required: ['wants', 'when', 'date', 'time', 'minutes'],
       additionalProperties: false,
     },
+    dealProInterest: {
+      type: 'string',
+      enum: ['none', 'curious', 'trying', 'signed_up', 'not_interested'],
+      description: 'Only for Deal Pro prospects: where they are with Deal Pro. "trying" = says they will try it or are signing up; "signed_up" = says they have an account. Otherwise "none".',
+    },
     isDealSourcing: {
       type: 'boolean',
       description: 'true if this conversation is about property deals, investing or deal sourcing (someone who might want deals or invest); false for anything else (personal, other business, spam, general chat).',
@@ -173,7 +187,7 @@ const REPLY_SCHEMA = {
     },
     proceedWith: { type: 'string', description: 'For "proceed": which deal they want, in a few words. Otherwise empty.' },
   },
-  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'isDealSourcing', 'dealIntent', 'proceedWith'],
+  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith'],
   additionalProperties: false,
 };
 
@@ -183,13 +197,17 @@ export { LEAD_FIELDS };
  * Decide what to do with the latest message in a chat, written in the owner's style.
  * Returns { action: "reply" | "hold" | "notify", messages, reason, topic, about, suggestedReply, lead }.
  */
-export async function replyAsOwner({ config, styleGuide, contactName, contactExamples, generalExamples, history, dealContext = '' }) {
+export async function replyAsOwner({ config, styleGuide, contactName, contactExamples, generalExamples, history, dealContext = '', dealProProspect = false }) {
   const transcript = history.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${m.text}`).join('\n');
   const examples = (list) => list.map((s) => `${s.them ? `THEM: ${s.them}\n` : ''}ME: ${s.me}`).join('\n---\n');
   const notifyTopics = config.notifyTopics ?? [];
 
   const system = `You are ${config.ownerName}, replying to your own WhatsApp messages. The other person must not be able to tell it isn't really you.
-${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS (always true, never contradict them):\n${businessFacts(config)}\n` : ''}
+${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS (always true, never contradict them):\n${businessFacts(config)}\n` : ''}${dealProProspect ? `
+THIS PERSON IS A DEAL PRO PROSPECT. Your goal in this chat is to get them using Deal Pro, by being genuinely helpful:
+${(config.dealProFacts || DEAL_PRO_FACTS).replace('${OWNER}', config.ownerName)}
+How to handle it: answer their questions about it accurately and simply, relate it to what they're trying to do (their strategy, area, budget), and suggest they try it free at usedealpro.com. Offer to talk them through it on a quick call if they'd like. Follow up naturally if they went quiet, but never be pushy or spammy. Never invent features, prices or results that aren't listed above. If they ask something you don't know (exact prices, a feature not listed), say you'll check, or point them to usedealpro.com. Set "dealProInterest" to where they are.
+` : ''}
 HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(No style guide yet. Copy the style of the ME messages below as closely as you can.)'}
 

@@ -24,6 +24,7 @@ export function profilePaths(here, profile) {
     handled: path.join(here, `handled${suffix}.json`),
     network: path.join(here, `network${suffix}.json`),
     facebook: path.join(here, `facebook${suffix}.json`),
+    prospects: path.join(here, `prospects${suffix}.json`),
     lock: path.join(here, `.running${suffix}.lock`),
     activity: path.join(here, `activity${suffix}.jsonl`),
     packsDir: path.join(here, 'packs'),

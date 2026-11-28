@@ -158,6 +158,9 @@
       <button class="btn primary" id="newClient">+ Log a client</button>
     </div>
     <div class="kanban" id="kanban"></div>
+    <div class="panel" style="margin-top:12px"><h2>🚀 Deal Pro prospects <span class="pill muted" id="prosCount"></span></h2>
+      <p class="small muted" style="margin:10px 14px 0">Chats you label <b>Deal Pro prospect</b> in WhatsApp Business. The bot helps them and works on getting them using Deal Pro.</p>
+      <div class="tablewrap"><table><thead><tr><th>Name</th><th>Status</th><th>Last update</th><th></th></tr></thead><tbody id="prospects"></tbody></table></div></div>
   </section>
 
   <!-- NETWORK -->
@@ -384,6 +387,7 @@ function render() {
   }
 
   renderClients();
+  renderProspects();
   renderSearches();
   renderNetwork();
   renderFacebook();
@@ -569,6 +573,12 @@ function renderClients() {
   }).join('');
 }
 $('#clientFilter').addEventListener('input', () => { stageFilter = ''; renderClients(); });
+const PROS = { new: ['muted', 'New'], curious: ['info', 'Interested'], trying: ['warn', 'Trying it'], signed_up: ['ok', 'Signed up 🎉'], not_interested: ['muted', 'Not interested'] };
+function renderProspects() {
+  const list = S.prospects || [];
+  $('#prosCount').textContent = list.length;
+  $('#prospects').innerHTML = list.length ? list.map((p) => { const [c, l] = PROS[p.status] || ['muted', p.status]; return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${p.number ? '+' + esc(p.number) : ''}</div></td><td><span class="pill ${c}">${l}</span></td><td class="small">${ago(p.updatedAt)}</td><td><button class="btn small" onclick="openClientChat('${esc(p.chatId)}','${esc(p.name)}')">View chat</button></td></tr>`; }).join('') : '<tr><td colspan="4" class="empty">No prospects yet. Label chats "Deal Pro prospect" in WhatsApp Business and they show here once they message.</td></tr>';
+}
 
 function clientForm(c) {
   const d = c?.details || {};

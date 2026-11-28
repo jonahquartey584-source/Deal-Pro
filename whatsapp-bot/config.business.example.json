@@ -46,6 +46,10 @@
   "skipLabels": ["Skip"],
   "_skipLabels_help": "Chats with any of these WhatsApp Business labels are ignored completely: no reply, no draft.",
 
+  "prospectLabels": ["Deal Pro prospect", "Deal Pro prospects", "Deal Pro"],
+  "prospects": { "auto": true },
+  "_prospects_help": "Chats with one of these WhatsApp Business labels are Deal Pro prospects: the bot helps them and works on getting them using Deal Pro (usedealpro.com). auto: true = it replies to them itself; false = drafts for your approval.",
+
   "calls": { "enabled": true },
   "_calls_help": "When someone wants a call, the bot never confirms it itself: you get a 📞 approval with a draft reply. Approve it and the call is added to your Qp Homebase timetable.",
 
@@ -77,9 +81,11 @@
     "includeLinksForClient": false,
     "model": "",
     "claudePath": "claude",
-    "searchTimeoutMinutes": 25
+    "searchTimeoutMinutes": 25,
+    "packLink": true,
+    "packSite": "https://usedealpro.com"
   },
-  "_broker_help": "Once an investor has given their strategy, areas and budget, Claude (your Claude subscription, through Claude Code on this Mac) searches live listings and the bot sends them a PDF deal pack. If they want something different or ask for more, it searches again. When they want to go ahead, the bot steps back and alerts you. The client's pack has no listing links (pre-NDA); your copy in Qp Homebase does. brand = the name at the top of the pack.",
+  "_broker_help": "packLink: clients get a pre-NDA web page on Deal Pro (usedealpro.com/deals/…) instead of a PDF; it needs DEALPRO_BOT_KEY set on this Mac (see README). Once an investor has given their strategy, areas and budget, Claude (your Claude subscription, through Claude Code on this Mac) searches live listings and the bot sends them a PDF deal pack. If they want something different or ask for more, it searches again. When they want to go ahead, the bot steps back and alerts you. The client's pack has no listing links (pre-NDA); your copy in Qp Homebase does. brand = the name at the top of the pack.",
 
   "qpHomebase": {
     "enabled": true,

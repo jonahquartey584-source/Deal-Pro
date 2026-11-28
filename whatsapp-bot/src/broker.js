@@ -15,8 +15,8 @@ const DEAL_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'e.g. "3 bed terraced house" — no street number' },
-          area: { type: 'string', description: 'Town and postcode district, e.g. "Leeds LS9"' },
+          title: { type: 'string', description: 'e.g. "3 bed terraced house". Never a street name, house number or building name.' },
+          area: { type: 'string', description: 'Town and postcode district only, e.g. "Leeds LS9". Never a street or full postcode.' },
           price: { type: 'string', description: 'Asking price or monthly rent as advertised, e.g. "£95,000" or "£850 pcm"' },
           strategy: { type: 'string', description: 'The strategy this suits, e.g. "HMO", "BTL", "R2SA"' },
           keyFigures: {
@@ -181,4 +181,43 @@ export async function renderPackPdf(browser, data) {
   } finally {
     await page.close().catch(() => {});
   }
+}
+
+/**
+ * Publish the deal pack as a pre-NDA web page on Deal Pro (usedealpro.com/deals/…) and return its link.
+ * Pre-NDA: no listing links, photos, addresses, street names, agents or websites, just what the
+ * deal is and the numbers. Needs DEALPRO_BOT_KEY (the same secret as DEAL_LISTS_BOT_KEY on Netlify).
+ * Returns null if no key is set, so the bot falls back to the PDF.
+ */
+export async function publishPackLink(config, { clientName, ownerName, details, summary, deals }) {
+  const key = process.env.DEALPRO_BOT_KEY || '';
+  if (!key || config.broker?.packLink === false) return null;
+  const site = (config.broker?.packSite || 'https://usedealpro.com').replace(/\/+$/, '');
+  const cards = deals.map((d) => ({
+    head: `${d.title} · ${d.area}`,
+    lines: [
+      ['💷', d.price],
+      ['🏷️', `Strategy: ${d.strategy}`],
+      ...(d.keyFigures || []).slice(0, 5).map((f) => ['📊', `${f.label}: ${f.value}`]),
+      ['✅', d.whyItFits],
+      ...(d.watchOut ? [['⚠️', `Check: ${d.watchOut}`]] : []),
+    ].filter((l) => l[1]),
+  }));
+  const res = await fetch(`${site}/api/deal-lists`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      list: {
+        title: `Deals for ${clientName}`,
+        intro: `${summary}\n\nWhat you asked for: ${criteriaText(details).replace(/\n/g, ' · ')}`,
+        foot: `Prepared by ${ownerName}. Pre-NDA summary: full addresses and details are shared once you'd like to proceed. Please do your own due diligence (survey, solicitor and legal checks, comparables, rental demand, licensing and planning); figures marked (est.) are estimates. We don't carry out viewings. Want to find deals yourself? Deal Pro finds any deal, anywhere, for any strategy.`,
+        preNDA: true,
+        cards,
+      },
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Deal Pro answered ${res.status}`);
+  return `${site}${data.url}`;
 }

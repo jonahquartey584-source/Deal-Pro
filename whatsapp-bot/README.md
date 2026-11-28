@@ -42,6 +42,28 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
+**Deal packs as a pre-NDA web page**
+
+- **What clients get:** a link to a page on **usedealpro.com/deals/…** showing each deal's type, area (town and postcode district only), price, strategy, key figures, why it fits and what to check. It also carries the due-diligence and no-viewings notes and Deal Pro branding.
+- **Pre-NDA:** the page never contains addresses, street names, listing links, photos, agents or websites. Deal Pro strips them even if they were sent.
+- **Your copy:** the PDF with the listing links still goes to the Qp Homebase group.
+- **Setup:** this needs `DEALPRO_BOT_KEY` set on your Mac (the same secret as `DEAL_LISTS_BOT_KEY` on Netlify). Without it, clients get the PDF as before.
+
+**Every client's criteria go to Claude**
+
+As soon as any client (new number or saved contact) has given a strategy, areas and budget, the search goes to Claude.
+
+- **New deal-sourcing numbers** get their deal pack straight away.
+- **Saved contacts:** their pack waits for your approval (📦 *Deal pack ready for…*).
+
+**Deal Pro prospects**
+
+Label a chat **Deal Pro prospect** in WhatsApp Business. The bot then helps that person and works on getting them using Deal Pro, which finds any deal, anywhere, for any strategy. It explains what Deal Pro does using only what's on usedealpro.com, relates it to what they're trying to do, suggests trying it free, offers a walkthrough call, and follows up without being pushy.
+
+- **Statuses:** Interested / Trying it / Signed up 🎉 / Not interested, shown on the dashboard's **Clients** tab.
+- **Alerts:** you get told when someone's trying it or has signed up.
+- **Replying:** set `"prospects": { "auto": false }` if you'd rather approve every reply to prospects.
+
 **Chats labelled "Skip" are ignored**
 
 In WhatsApp Business, label a chat **Skip** (open the chat → ⋮ / contact name → *Label chat*). The bot then leaves it alone completely: no reply and no draft, even when the chat is unread. Remove the label and the bot handles that chat again. To use other label names too, set `"skipLabels"` in `config.business.json`.
@@ -80,9 +102,9 @@ When a client brings a problem or question, the bot tries to actually solve it, 
 - **It tells you when to introduce them.** If the investor says they're interested, you get 🤝 *"[Investor] is interested — introduce them"*, plus a to-do. You make the introduction; names and numbers are never shared without you.
 - **Each pair is only suggested once.** You can *Dismiss* a match, *Mark introduced*, or *Find other investors*.
 
-**Unread and archived chats are answered too**
+**Missed, unread and archived messages are answered too**
 
-When the bot starts, and every 5 minutes after that, it goes through every **unread chat, including archived ones**, and deals with anything not yet answered:
+The bot remembers when it was last running. When it starts, it goes through every chat that had a message while it was off or updating, **even ones you've already read on your phone**, plus every unread chat, including archived ones. It repeats this check every 5 minutes. Anything not yet answered is dealt with:
 
 - **New deal-sourcing numbers** get a reply automatically.
 - **Everyone else** becomes a draft for you to approve.
