@@ -596,6 +596,49 @@ async function scanNetwork() {
   for (const s of network.seekers()) queueMatch(s.id);
 }
 
+// ---------- unread and archived chats ----------
+// WhatsApp loads messages that came in while the bot was off without announcing each one, and
+// archived chats are easy to miss. So the bot looks through every unread chat (archived too)
+// when it starts and every few minutes, and answers whatever hasn't been answered yet.
+let sweeping = false;
+async function sweepUnread(reason = 'check') {
+  if (sweeping || waStatus !== 'ready' || config.unread?.enabled === false) return;
+  sweeping = true;
+  try {
+    const chats = (await client.getChats()).filter(
+      (c) => c.unreadCount > 0 && (!c.isGroup || config.replyToGroups) && ![homebaseId, myId].includes(c.id._serialized) && !/@(newsletter|broadcast)$/.test(c.id._serialized),
+    );
+    let queued = 0;
+    for (const chat of chats) {
+      const chatId = chat.id._serialized;
+      if (pending.has(chatId)) continue; // already about to be answered
+      const msgs = await chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount, 1) + 5, 40) }).catch(() => []);
+      const last = [...msgs].reverse().find((m) => !m.fromMe && PERSON_TYPES.has(m.type));
+      if (!last || msgs.at(-1)?.fromMe) continue; // nothing from them, or you already replied
+      if (handled[chatId] === last.id._serialized) continue; // already answered or drafted
+      const contact = await chat.getContact().catch(() => null);
+      const name = contact?.name || contact?.pushname || chat.name || contact?.number || 'Someone';
+      const ageHours = (Date.now() / 1000 - last.timestamp) / 3600;
+      const veryOld = ageHours > (config.unread?.autoMaxAgeHours ?? 72);
+      const isNew = !contact?.isMyContact;
+      let delay;
+      if (config.approval?.enabled) delay = rand((isNew || leads[chatId]?.auto) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
+      else delay = rand(config.replyDelaySeconds ?? [10, 40]);
+      // Spread them out so a backlog isn't answered all at once.
+      scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || chatId, isNew, approvalOnly: veryOld });
+      if (textOf(last)) lastFromThem.set(chatId, describe(last));
+      activity.log('in', `${name}${chat.archived ? ' (archived)' : ''}: ${clip(describe(last), 200)} — unread ${ageHours < 1 ? `${Math.round(ageHours * 60)} min` : `${Math.round(ageHours)} h`}${veryOld ? ', old so it becomes a draft for you' : ''}`, { chatId });
+      queued++;
+    }
+    if (queued || reason === 'start') activity.log('system', `Unread check (${reason}): ${queued} chat${queued === 1 ? '' : 's'} to answer${chats.some((c) => c.archived) ? ', including archived' : ''}`);
+  } catch (err) {
+    console.error('Unread check failed:', err.message);
+  } finally {
+    sweeping = false;
+  }
+}
+setInterval(() => sweepUnread('every few minutes'), (config.unread?.sweepMinutes ?? 5) * 60_000).unref();
+
 async function isControlChat(chat) {
   if (chat.id._serialized === homebaseId) return true;
   if (chat.isGroup) return false;
@@ -744,6 +787,9 @@ client.on('ready', async () => {
   if (!style.guide || ageDays > (config.learn?.relearnEveryDays ?? 7)) {
     relearn().catch((err) => console.error('Learning failed:', err.message));
   }
+
+  // Answer anything left unread while the bot was off, archived chats included.
+  setTimeout(() => sweepUnread('start'), 20_000);
 });
 
 // Incoming messages from other people.
@@ -761,13 +807,11 @@ client.on('message', (msg) => {
   if (!PERSON_TYPES.has(msg.type)) return;
   // Messages that arrived while the bot was off are delivered when it starts: never auto-answer
   // old ones. With approval on they become drafts for you; otherwise they're just noted.
-  const ageMin = msg.timestamp ? (Date.now() / 1000 - msg.timestamp) / 60 : 0;
-  if (ageMin > (config.ignoreOlderThanMinutes ?? 15)) {
-    if (config.approval?.enabled) return onIncoming(msg, { approvalOnly: true, old: Math.round(ageMin) }).catch((err) => console.error('Error handling message:', err));
-    activity.log('system', `Skipped an old message (${Math.round(ageMin)} min old) from ${msg._data?.notifyName || msg.from.replace(/@.*/, '')} — answer it yourself if needed`, { chatId: msg.from });
-    return;
-  }
-  onIncoming(msg).catch((err) => console.error('Error handling message:', err));
+  // Messages that arrived while the bot was off are answered too. Very old ones (older than
+  // unread.autoMaxAgeHours) only ever become drafts for you, never an automatic reply.
+  const ageHours = msg.timestamp ? (Date.now() / 1000 - msg.timestamp) / 3600 : 0;
+  const veryOld = ageHours > (config.unread?.autoMaxAgeHours ?? 72);
+  onIncoming(msg, veryOld ? { approvalOnly: true } : {}).catch((err) => console.error('Error handling message:', err));
 });
 
 // Everything you send: commands, answers in homebase, and your own replies (so the bot steps back and learns).

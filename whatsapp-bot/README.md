@@ -57,6 +57,15 @@ When a client brings a problem or question, the bot tries to actually solve it, 
 - **It tells you when to introduce them.** If the investor says they're interested, you get 🤝 *"[Investor] is interested — introduce them"*, plus a to-do. You make the introduction; names and numbers are never shared without you.
 - **Each pair is only suggested once.** You can *Dismiss* a match, *Mark introduced*, or *Find other investors*.
 
+**Unread and archived chats are answered too**
+
+When the bot starts, and every 5 minutes after that, it goes through every **unread chat, including archived ones**, and deals with anything not yet answered:
+
+- **New deal-sourcing numbers** get a reply automatically.
+- **Everyone else** becomes a draft for you to approve.
+- **Anything older than 3 days** only ever becomes a draft, never an automatic reply.
+- **The dashboard log** marks archived chats as (archived).
+
 **No duplicate messages**
 
 - **One copy only:** only one copy of the bot can run per number. A second copy refuses to start.

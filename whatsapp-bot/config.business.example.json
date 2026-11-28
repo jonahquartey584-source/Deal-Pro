@@ -48,6 +48,13 @@
 
   "duplicateWindowHours": 6,
 
+  "unread": {
+    "enabled": true,
+    "sweepMinutes": 5,
+    "autoMaxAgeHours": 72
+  },
+  "_unread_help": "The bot goes through every unread chat (archived chats too) when it starts and every few minutes, and answers whatever hasn't been answered: new deal-sourcing numbers automatically, everyone else as a draft for you. Anything older than autoMaxAgeHours only ever becomes a draft.",
+
   "broker": {
     "enabled": true,
     "requiredFields": ["strategy", "areas", "budget"],
