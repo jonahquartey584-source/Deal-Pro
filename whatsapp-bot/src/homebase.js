@@ -46,7 +46,8 @@ export function createHomebase(config, log = console) {
       warned = false;
       return out;
     } catch (err) {
-      lastStatus = { ...lastStatus, connected: false, error: err.message };
+      const cause = err.cause?.code || err.cause?.message;
+      lastStatus = { ...lastStatus, connected: false, error: `${err.message}${cause ? ` (${cause})` : ''} — while trying to ${what}` };
       ids = null; // look the dashboard up again next time (it may have been renamed or deleted)
       if (!warned) log.error(`Qp Homebase: couldn't ${what} (${err.message}). Is the planner running at ${base()}?`);
       warned = true;
