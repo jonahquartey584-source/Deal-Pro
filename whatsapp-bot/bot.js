@@ -178,6 +178,9 @@ async function botSend(chat, rawText) {
   return true;
 }
 
+/** Reply to everyone automatically (saved contacts too). Off with "approval": { "autoForEveryone": false }. */
+const everyoneAuto = () => config.approval?.autoForEveryone !== false;
+
 /** One answer (however many message bubbles) counts once towards the hourly limit. */
 function countReply(chatId) {
   const log = (replyLog.get(chatId) ?? []).filter((t) => Date.now() - t < 3_600_000);
@@ -477,7 +480,7 @@ _They haven't been told. The bot searches again if they change what they want or
   const pack = { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) };
   const list = res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}\n   ${d.listingUrl}`).join('\n');
   // New deal-sourcing chats get it straight away; anyone else's pack waits for your approval.
-  const auto = L.auto || !config.approval?.enabled;
+  const auto = !config.approval?.enabled || (L.auto && !L.savedContact);
   if (auto) {
     await botSend(chat, note);
     botMedia.add(chatId);
@@ -711,7 +714,7 @@ async function sweepUnread(reason = 'check') {
       const veryOld = ageHours > (config.unread?.autoMaxAgeHours ?? 72);
       const isNew = !contact?.isMyContact;
       let delay;
-      if (config.approval?.enabled) delay = rand((isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
+      if (config.approval?.enabled) delay = rand((everyoneAuto() || isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
       else delay = rand(config.replyDelaySeconds ?? [10, 40]);
       // Spread them out so a backlog isn't answered all at once.
       scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || chatId, isNew, approvalOnly: veryOld });
@@ -946,7 +949,7 @@ async function onIncoming(msg, opts = {}) {
   const isNew = !contact.isMyContact;
   let delay;
   if (config.approval?.enabled) {
-    const instant = !opts.approvalOnly && (isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]);
+    const instant = !opts.approvalOnly && (everyoneAuto() || isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]);
     delay = rand(instant ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
   } else {
     delay = config.replyAfterMinutes ? config.replyAfterMinutes * 60_000 : rand(config.replyDelaySeconds ?? [10, 40]);
@@ -1006,7 +1009,7 @@ async function handleChat(chat, person) {
   // them itself unless prospects.auto is false.
   const prospect = await isProspect(chat);
   const prospectAuto = prospect && config.prospects?.auto !== false;
-  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
+  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(everyoneAuto() || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (decision.action === 'ignore' || !theirNew.length) return;
   // Each incoming message is answered (or drafted) once, even if the bot restarts.
@@ -1048,6 +1051,10 @@ async function handleChat(chat, person) {
   }
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
+  if (leads[chatId] && leads[chatId].savedContact === undefined) {
+    leads[chatId].savedContact = !person.isNew; // their deal packs wait for your approval
+    saveJson(paths.leads, leads);
+  }
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
   if (prospect) await trackProspect(chatId, person, result?.dealProInterest);
 
@@ -1077,7 +1084,7 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = !person.approvalOnly && (leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing));
+    const auto = !person.approvalOnly && (everyoneAuto() || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing));
     if (!auto) {
       await askApproval(chatId, person, result, recent, latest);
       // Their criteria still go to Claude: the deal pack then waits for your approval too.

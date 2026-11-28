@@ -25,7 +25,8 @@ Each number runs as its own **profile**, with its own login, settings and learne
 
 This is how the bot handles steps 2–8 of your business system:
 
-1. **Instant replies for new investors only.** If a **new number** (someone not saved in your contacts) messages about deals, the bot answers within seconds and handles the whole conversation by itself.
+1. **Everyone gets a reply automatically** (set `"autoForEveryone": false` in `approval` to go back to approving saved contacts). Calls, joint ventures, Qp Digital, holds, deal packs for saved contacts and messages over 3 days old still come to you first.
+   - **Previously: instant replies for new investors only.** If a **new number** (someone not saved in your contacts) messages about deals, the bot answers within seconds and handles the whole conversation by itself.
    - **Every other message goes to Qp Homebase first.** That covers saved contacts and anything that isn't deal sourcing. The bot drafts a reply and posts it with a picture of the chat (✋ *Approve reply to …*), and nothing is sent until you approve.
    - **To approve:** swipe-reply ✅ to the draft (or `!send N`) to send it as written.
    - **To change it:** swipe-reply with your own words to send those instead.

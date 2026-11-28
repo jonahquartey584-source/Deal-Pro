@@ -12,7 +12,8 @@
     "enabled": true,
     "instantDelaySeconds": [3, 8],
     "draftDelaySeconds": [5, 15],
-    "othersInHomebaseCanApprove": true
+    "othersInHomebaseCanApprove": true,
+    "autoForEveryone": true
   },
   "_approval_help": "New numbers (people not saved in your contacts) who message about deals get an instant automatic reply, and that conversation carries on automatically through the deal sourcing pipeline. Every other message is drafted and sent to Qp Homebase, and only goes out when you reply ✅ to the draft (or reply with your own words). Messages that arrived while the bot was off also become drafts. You can approve from the dashboard or by swiping ✅ in Qp Homebase from any number in that group (othersInHomebaseCanApprove). Set enabled to false to make everything automatic.",
 
