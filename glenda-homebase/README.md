@@ -21,35 +21,41 @@ the phone like a normal app. Nothing goes to the internet except Jay's chats
 
 No news and no email.
 
-## How it runs
+## Set up on the Mac (once)
 
-Glenda only uses her **Samsung phone**, so this edition needs no computer. It's
-a static web app (the `public` folder) hosted free online, so it works with
-every computer off.
-After the first open the whole app lives on her phone and her data is saved on
-the phone itself, so it works anywhere, even offline. Nothing is sent anywhere
-except Jay's chats to OpenAI (only if a key is added).
+1. Install [Node.js](https://nodejs.org) (LTS).
+2. Put this folder in your home folder (not Downloads/Desktop/Documents), then in Terminal:
 
-Backups: Settings → **Download backup** saves a file she can keep in Google
-Drive or send to herself on WhatsApp. **Restore from file** brings it back on a
-new phone.
+```bash
+cd ~/glenda-homebase && bash scripts/install-mac.sh
+```
+
+It opens at **http://localhost:4500** and starts by itself every time the Mac logs in.
 
 ## Put it on her Samsung
 
-1. Open the app's link in **Chrome** on her phone.
-2. Tap **⋮ → Add to Home screen → Install**.
-3. Open it from the new icon.
+1. Install **Tailscale** on the Mac and on her Samsung (Play Store) and sign in to **the same account** on both (yours).
+2. On the Mac:
 
-Updates: push changes; her phone picks them up the next time she
-opens the app.
+```bash
+bash ~/glenda-homebase/scripts/phone.sh
+```
+
+3. Open the address it prints in **Chrome** on her phone, tap **⋮ → Add to Home screen → Install**.
+
+**The MacBook does not need to be on.** After the first open, the whole app
+lives on her phone and her data is saved on the phone itself, so it works
+anywhere, even offline. Whenever the MacBook is on (and Tailscale is connected
+on her phone), the phone backs her data up to it (`data/homebase.json`, plus a
+daily copy in `data/backups/`). The Mac only needs to be on to install an update.
+It runs on port 4500 and Tailscale port 10000, so it never clashes with Ruby's
+Homebase (4400/8443) on the same Mac.
 
 ## The moving background
 
-Liquid-chrome loops made in OpenArt with Veo 3.1, the same model, prompt and
-start-equals-end-frame loop method as Qp Homebase's background, generated in
-pink & black, pink & white, green & black and green & white, filmed vertically
-for phones and crossfaded so the loop has no seam:
-`public/media/{pink-dark,pink-light,green-dark,green-light}.mp4`, with a still
+The same liquid-chrome loop as Ruby's pink & white theme (OpenArt, Veo 3.1),
+plus a light blue copy recoloured from it:
+`public/media/{blue-light,pink-light}.mp4`, with a still
 `.jpg` of each that shows instantly. If the phone is in power saving mode and
 blocks video, the still frame stays. It can be turned off in Settings to save
 battery.

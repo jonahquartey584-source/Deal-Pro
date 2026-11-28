@@ -2,8 +2,8 @@
   "name": "glenda-homebase",
   "version": "1.0.0",
   "private": true,
-  "description": "Qp Homebase \"Glenda Edition\": a private personal app hosted online, used on her phone.",
+  "description": "Qp Homebase \"Glenda Edition\": a private personal app that runs on your own computer.",
   "type": "module",
-  "scripts": { "start": "npx --yes serve -l 4400 public" },
+  "scripts": { "start": "node server.mjs", "test": "node --test test/*.test.mjs" },
   "engines": { "node": ">=18" }
 }

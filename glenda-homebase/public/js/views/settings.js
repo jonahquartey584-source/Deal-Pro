@@ -1,4 +1,4 @@
-import { S, save, esc, toast, themeDots, THEMES, applyTheme, importData, rerender, today, VERSION, icon } from "../app.js";
+import { S, save, esc, toast, themeDots, THEMES, applyTheme, importData, rerender, today, VERSION, backupStatus, icon } from "../app.js";
 import { lockConfig, LOCKABLE, hasProtection, isUnlocked, faceIdAvailable, setupFaceId, unlockWithFaceId, unlockWithPin, setPin, setSections, removeProtection } from "../lock.js";
 
 export const title = "Settings";
@@ -27,8 +27,8 @@ export function render(el) {
     <button class="btn" id="jayTest" style="margin-top:10px">▶ Hear Jay</button>
   </div>
   <div class="card"><h2>Your data</h2>
-    <p class="small muted" style="margin-top:0">Everything is saved on this phone only, so the app works anywhere, even with no internet. Tap <b>Download backup</b> now and then and keep the file safe (for example in Google Drive or on WhatsApp to yourself). If the phone is lost or replaced, open the app on the new one and use <b>Restore from file</b>.</p>
-    <p class="small" id="bstat" style="margin:6px 0 12px"></p>
+    <p class="small muted" style="margin-top:0">Everything is saved on this phone, so the app works anywhere, even with no internet and the MacBook off. Whenever the MacBook is on, a backup copy is saved there automatically.</p>
+    <div class="row" style="gap:10px;margin:6px 0 12px"><span id="bdot" style="width:10px;height:10px;border-radius:50%;flex:none"></span><span class="small" id="bstat"></span></div>
     <div class="row wrap"><button class="btn" id="export">Download backup</button><label class="btn">Restore from file<input type="file" id="import" accept="application/json" hidden></label></div></div>
   <p class="small muted center">Qp Homebase &quot;Glenda Edition&quot; · v${VERSION}</p>`;
 
@@ -68,14 +68,14 @@ export function render(el) {
     };
   });
   renderPrivacy(el.querySelector("#privBody"));
-  let lastBk = null; try { lastBk = localStorage.getItem("rh-last-backup"); } catch {}
-  el.querySelector("#bstat").textContent = lastBk ? `Last backup downloaded ${new Date(lastBk).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}` : "No backup downloaded yet";
+  const b = backupStatus();
+  const when = b.backedUpAt ? new Date(b.backedUpAt).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null;
+  el.querySelector("#bdot").style.background = b.macReachable ? "var(--good)" : "var(--muted)";
+  el.querySelector("#bstat").textContent = b.macReachable ? (b.pending ? "MacBook connected · backing up…" : `Backed up to the MacBook · ${when}`) : (when ? `MacBook not reachable right now · last backup ${when}` : "MacBook not reachable right now · will back up when it's on");
   el.querySelector("#export").onclick = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: "application/json" }));
     a.download = `glenda-homebase-backup-${today()}.json`; a.click();
-    try { localStorage.setItem("rh-last-backup", new Date().toISOString()); } catch {}
-    el.querySelector("#bstat").textContent = "Backup downloaded today";
   };
   el.querySelector("#import").onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;

@@ -51,9 +51,9 @@ function merge(base, d) {
 export let S = defaults();
 
 // ---------- storage: her phone is the home of her data ----------
-// Everything is saved on the device (IndexedDB), so the app works anywhere and
-// with no internet. Glenda's edition is hosted online with no server behind it,
-// so there's no computer to back up to: backups are downloaded from Settings.
+// Everything is saved on the device (IndexedDB), so the app works with the Mac
+// off and with no internet. When the Mac is reachable, the phone copies her
+// data to it as a backup (and picks up anything changed on the Mac).
 const DB = "glenda-homebase";
 function idb() {
   return new Promise((res, rej) => {
@@ -96,7 +96,13 @@ async function load() {
   if (local?.data) {
     S = merge(defaults(), local.data);
     meta = { savedAt: local.savedAt || null, backedUpSavedAt: local.backedUpSavedAt || null, backedUpAt: local.backedUpAt || null, serverSavedAt: local.serverSavedAt || null };
+    syncWithMac(); // in the background: the app opens straight away
   } else {
+    // first time on this phone: bring over anything already saved on the Mac
+    try {
+      const j = await api("GET", "/api/state", null, 4000); macReachable = true;
+      if (j.data) { S = merge(defaults(), j.data); meta = { savedAt: j.savedAt, backedUpSavedAt: j.savedAt, backedUpAt: new Date().toISOString(), serverSavedAt: j.savedAt }; }
+    } catch { macReachable = false; }
     await persist();
   }
   try { navigator.storage?.persist?.(); } catch {} // ask the phone to never clear it
@@ -105,12 +111,31 @@ async function load() {
 export function save() {
   meta.savedAt = new Date().toISOString();
   clearTimeout(writeTimer); writeTimer = setTimeout(persist, 150);
+  clearTimeout(backupTimer); backupTimer = setTimeout(syncWithMac, 2000);
 }
 export function flushNow() { clearTimeout(writeTimer); return persist(); }
 
+async function syncWithMac() {
+  if (syncing) return; syncing = true;
+  try {
+    if (meta.savedAt && meta.savedAt !== meta.backedUpSavedAt) {
+      const savedAt = meta.savedAt;
+      const r = await api("PUT", "/api/state", { data: S, force: true });
+      meta.backedUpSavedAt = savedAt; meta.serverSavedAt = r.savedAt || meta.serverSavedAt;
+    } else {
+      const j = await api("GET", "/api/state");
+      // changed on the Mac (e.g. in its browser) since this phone last synced? take it
+      if (j.data && j.savedAt && j.savedAt !== meta.serverSavedAt && meta.savedAt === meta.backedUpSavedAt) {
+        S = merge(defaults(), j.data); meta.savedAt = meta.backedUpSavedAt = meta.serverSavedAt = j.savedAt; rerender();
+      } else if (j.savedAt) meta.serverSavedAt = j.savedAt;
+    }
+    macReachable = true; meta.backedUpAt = new Date().toISOString(); await persist();
+  } catch { macReachable = false; }
+  finally { syncing = false; }
+}
 export function replaceData(data) { S = merge(defaults(), data); save(); }
 export function importData(data) { S = merge(defaults(), data); save(); flushNow(); }
-const refresh = () => {};
+const refresh = () => syncWithMac();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { flushNow(); } });
 window.addEventListener("pagehide", () => flushNow());
 

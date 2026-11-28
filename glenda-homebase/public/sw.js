@@ -1,6 +1,6 @@
 // Glenda Homebase service worker: the app opens instantly from the phone's own
-// storage, then refreshes itself in the background. Videos stream normally
-// (with Range requests).
+// storage, then refreshes itself in the background. Your data (/api/) always
+// goes to the home computer; videos stream normally (with Range requests).
 const VERSION = "glenda-1.1.0";
 const SHELL = [
   "./", "index.html", "style.css", "manifest.webmanifest",
@@ -24,7 +24,7 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET" || url.origin !== location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.endsWith(".mp4") || req.headers.has("range")) return; // network as normal
   if (req.mode === "navigate") {
-    // opening the app: newest version online if it answers within 2 s, otherwise the copy on the phone
+    // opening the app: newest version from the MacBook if it answers within 2 s, otherwise the copy on the phone
     e.respondWith(caches.open(VERSION).then(async (cache) => {
       const net = fetch(req, { cache: "no-cache" }).then((res) => { if (res.ok) cache.put("index.html", res.clone()); return res; });
       const timeout = new Promise((r) => setTimeout(r, 2000));
