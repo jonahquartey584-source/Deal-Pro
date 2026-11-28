@@ -43,6 +43,12 @@
   ],
   "_businessFacts_help": "Standing facts the bot always sticks to on this number. Edit, add or remove lines. If this is missing, the same facts are used by default.",
 
+  "skipLabels": ["Skip"],
+  "_skipLabels_help": "Chats with any of these WhatsApp Business labels are ignored completely: no reply, no draft.",
+
+  "calls": { "enabled": true },
+  "_calls_help": "When someone wants a call, the bot never confirms it itself: you get a 📞 approval with a draft reply. Approve it and the call is added to your Qp Homebase timetable.",
+
   "problemSolver": true,
   "_problemSolver_help": "The bot tries to actually solve clients' problems (finance, refurbs, licensing, planning, legal steps, numbers, strategy) like an experienced UK property professional, in your texting style. It still holds anything that commits you.",
 

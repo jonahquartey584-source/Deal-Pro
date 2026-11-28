@@ -353,16 +353,20 @@ function render() {
   const tabBtn = document.querySelector('#tabs button[data-tab="overview"]');
   tabBtn.innerHTML = `Overview${ap.length ? `<span class="count">${ap.length}</span>` : ''}`;
   // Only redraw when the list actually changes, so a click or your edits are never lost mid-redraw.
-  const apKey = JSON.stringify(ap.map((a) => [a.n, a.draft]));
+  const apKey = JSON.stringify(ap.map((a) => [a.n, a.draft, a.call]));
   if (apKey !== lastApKey) {
     lastApKey = apKey;
     $('#approvals').innerHTML = ap.length ? ap.map((a) => `<div class="item">
-        <div class="top"><b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+        <div class="top">${a.call ? '<span class="pill info">📞 Wants a call</span>' : ''}<b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
         <div class="quote">${esc(a.latest || '')}</div>
+        ${a.call ? `<div class="row" style="margin:6px 0">${a.call.when ? `<span class="small muted">They said: “${esc(a.call.when)}”</span>` : ''}
+          <label style="margin:0">Date</label><input type="date" id="cd${a.n}" value="${esc(a.call.date || '')}" style="width:auto">
+          <label style="margin:0">Time</label><input type="time" id="ct${a.n}" value="${esc(a.call.time || '')}" style="width:auto">
+          <label style="margin:0">Mins</label><input type="number" id="cm${a.n}" value="${a.call.minutes || 30}" min="10" max="240" style="width:70px"></div>` : ''}
         <label>${a.draft.length ? 'Draft reply (edit it if you like)' : 'No draft — write the reply'}</label>
         <textarea id="d${a.n}">${esc(a.draft.join('\n'))}</textarea>
         <div class="row" style="margin-top:8px">
-          ${a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true, 'd', this)">✅ Approve &amp; send</button>` : ''}
+          ${a.call ? `<button class="btn primary" onclick="confirmCall(${a.n}, this)">✅ Confirm call &amp; add to timetable</button>` : a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true, 'd', this)">✅ Approve &amp; send</button>` : ''}
           <button class="btn" onclick="approve(${a.n}, false, 'd', this)">Send what's in the box</button>
           <button class="btn danger" onclick="skip(${a.n}, this)">Skip</button>
         </div></div>`).join('') : '<div class="empty">Nothing waiting. New deal-sourcing chats from new numbers are answered instantly; everything else lands here.</div>';
@@ -664,6 +668,21 @@ async function approve(n, asDraft, prefix = 'd', btn) {
     item?.querySelectorAll('button').forEach((b) => (b.disabled = false));
     if (btn) btn.textContent = 'Try again';
   }
+}
+async function confirmCall(n, btn) {
+  const date = $('#cd' + n)?.value, time = $('#ct' + n)?.value, minutes = $('#cm' + n)?.value;
+  if (!date || !time) return toast('Pick the date and time of the call first');
+  const box = $('#d' + n);
+  const text = (box?.value || '').trim();
+  if (!text) return toast('Write the reply that confirms the call');
+  const item = btn?.closest('.item');
+  item?.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  btn.textContent = 'Booking…';
+  try {
+    const draft = S?.approvals.find((a) => a.n === n)?.draft.join('\n');
+    await api('/api/approve', { n, text: draft === text ? '✅' : text, call: { date, time, minutes } });
+    toast('Sent and added to your timetable'); item.style.opacity = '.4'; lastApKey = null; refresh();
+  } catch (err) { toast(err.message); item?.querySelectorAll('button').forEach((b) => (b.disabled = false)); btn.textContent = 'Try again'; }
 }
 async function skip(n, btn) {
   const item = btn?.closest('.item');

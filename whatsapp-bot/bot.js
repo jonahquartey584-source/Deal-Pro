@@ -208,7 +208,7 @@ async function alert(chatId, name, body, picture, extra = {}) {
 
 /** Business number, approval mode: post a drafted reply to Qp Homebase and send nothing until you approve it. */
 const awaitingApproval = new Set(); // chats with a draft waiting for you (so the planner gets one to-do, not many)
-async function askApproval(chatId, person, result, recent, latest, note = '') {
+async function askApproval(chatId, person, result, recent, latest, note = '', extra = {}) {
   const draft = result?.action === 'reply' ? result.messages.map((m) => m.trim()).filter(Boolean) : [];
   const open = [...alertsByNo.values()].find((t) => t.chatId === chatId && t.draft && !t.handled);
   if (open && open.latest === clip(latest, 600)) return; // the same message is already waiting for you
@@ -220,14 +220,34 @@ async function askApproval(chatId, person, result, recent, latest, note = '') {
   await alert(
     chatId,
     person.name,
-    `✋ *Approve reply to ${person.name}*\n\n"${clip(latest, 300)}"\n\n${draft.length ? `*Draft:*\n${draft.join('\n')}` : '*No draft* — this one needs you.'}${why}`,
+    `${extra.call ? `📞 *${person.name} wants a call*${extra.call.date ? `: ${callLabel(extra.call)}` : ' (no time yet)'}` : `✋ *Approve reply to ${person.name}*`}\n\n"${clip(latest, 300)}"\n\n${draft.length ? `*Draft:*\n${draft.join('\n')}` : '*No draft* — this one needs you.'}${why}${extra.call?.date && extra.call?.time ? `\n\n_Approve (✅) to send this and add the call to your timetable._` : ''}`,
     picture,
-    { draft, latest: clip(latest, 600) },
+    { draft, latest: clip(latest, 600), ...extra },
   );
   activity.log('draft', `✋ Draft for ${person.name} is waiting for your approval`, { chatId });
   if (!awaitingApproval.has(chatId)) {
     awaitingApproval.add(chatId);
     await homebase.addTodo(`Approve reply to ${person.name} (WhatsApp)`);
+  }
+}
+
+/** "Sat 30 Nov, 14:00" */
+const callLabel = (c) =>
+  c.date
+    ? `${new Date(`${c.date}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}${c.time ? `, ${c.time}` : ''}${c.when ? ` (“${c.when}”)` : ''}`
+    : c.when || 'time to agree';
+
+/** Add an approved call to the Qp Homebase timetable. */
+async function bookCall(target, call) {
+  const L = leads[target.chatId];
+  const number = L?.number || network.get(target.chatId)?.number || target.chatId.replace(/@.*/, '');
+  const id = await homebase.addCall({ title: `📞 Call with ${target.name}`, date: call.date, start: call.time, minutes: call.minutes || 30, notes: `WhatsApp: +${String(number).replace(/\D/g, '')}${L ? `\n${criteriaText(L.details)}` : ''}` });
+  if (id) {
+    activity.log('client', `📅 Call with ${target.name} added to your timetable: ${callLabel(call)}`, { chatId: target.chatId });
+    await homebase.logActivity(L?.contactId, `📞 Call booked for ${callLabel(call)}`, 'call');
+    await tellMe(`📅 Added to your timetable: call with *${target.name}*, ${callLabel(call)}.`);
+  } else {
+    await tellMe(`⚠️ Couldn't add the call with ${target.name} to your timetable (is Qp Homebase running?). It's ${callLabel(call)} — add it yourself.`);
   }
 }
 
@@ -606,6 +626,23 @@ async function scanNetwork() {
   for (const s of network.seekers()) queueMatch(s.id);
 }
 
+// ---------- WhatsApp Business labels ----------
+// Chats you label "Skip" (WhatsApp Business → chat → Label) are left alone completely.
+const labelCache = new Map(); // chatId -> { at, names }
+async function chatLabels(chat) {
+  const id = chat.id._serialized;
+  const hit = labelCache.get(id);
+  if (hit && Date.now() - hit.at < 60_000) return hit.names;
+  const labels = await chat.getLabels().catch(() => []);
+  const names = labels.map((l) => String(l.name || '').trim().toLowerCase());
+  labelCache.set(id, { at: Date.now(), names });
+  return names;
+}
+async function isSkipped(chat) {
+  const skip = (config.skipLabels ?? ['Skip']).map((x) => String(x).trim().toLowerCase());
+  return (await chatLabels(chat)).some((n) => skip.includes(n));
+}
+
 // ---------- unread and archived chats ----------
 // WhatsApp loads messages that came in while the bot was off without announcing each one, and
 // archived chats are easy to miss. So the bot looks through every unread chat (archived too)
@@ -622,6 +659,7 @@ async function sweepUnread(reason = 'check') {
     for (const chat of chats) {
       const chatId = chat.id._serialized;
       if (pending.has(chatId)) continue; // already about to be answered
+      if (await isSkipped(chat)) continue; // labelled Skip
       const msgs = await chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount, 1) + 5, 40) }).catch(() => []);
       const last = [...msgs].reverse().find((m) => !m.fromMe && PERSON_TYPES.has(m.type));
       if (!last || msgs.at(-1)?.fromMe) continue; // nothing from them, or you already replied
@@ -880,6 +918,15 @@ function scheduleReply(chatId, entry) {
 
 async function handleChat(chat, person) {
   const chatId = chat.id._serialized;
+  if (await isSkipped(chat)) {
+    console.log(`${person.name}: labelled Skip, ignoring`);
+    if (!handled[`skiplog:${chatId}`]) {
+      handled[`skiplog:${chatId}`] = true;
+      saveJson(paths.handled, handled);
+      activity.log('system', `${person.name} is labelled Skip in WhatsApp Business, so the bot ignores them`, { chatId });
+    }
+    return;
+  }
   const decision = decide({
     config,
     person,
@@ -939,6 +986,14 @@ async function handleChat(chat, person) {
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
+
+  // Someone wants a call: you confirm every call yourself, then it goes in the timetable.
+  if (result?.callRequest?.wants && config.calls?.enabled !== false) {
+    const c = result.callRequest;
+    const call = { when: c.when, date: /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? c.date : '', time: /^\d{2}:\d{2}$/.test(c.time) ? c.time : '', minutes: c.minutes || 30 };
+    activity.log('client', `📞 ${person.name} wants a call${call.date ? `: ${callLabel(call)}` : ''} — waiting for you to confirm`, { chatId });
+    return askApproval(chatId, person, result.action === 'reply' ? result : { ...result, action: 'reply', messages: result.messages?.length ? result.messages : [] }, recent, latest, '', { call });
+  }
 
   if (result?.action === 'notify' && approvalOnly) {
     return askApproval(chatId, person, result.suggestedReply ? { ...result, action: 'reply', messages: [result.suggestedReply] } : result, recent, latest, `${result.topic}: ${result.about}`);
@@ -1056,6 +1111,10 @@ async function answer(target, rawText) {
   for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
   awaitingApproval.delete(target.chatId);
   saveAlerts();
+  // An approved call request goes in the timetable (a custom time from the dashboard wins).
+  const call = target.callOverride || target.call;
+  if (call?.date && call?.time && (approved || target.callOverride)) await bookCall(target, call);
+  else if (target.call && !approved) await tellMe(`Sent your reply to ${target.name}. The call wasn't added to the timetable: use the dashboard's "Confirm call" if you agreed a time.`);
   if (target.matchId) {
     const m = network.updateMatch(target.matchId, { status: 'offered', offeredAt: new Date().toISOString() });
     if (m) activity.log('client', `🤝 Opportunity offered to ${target.name} (for ${network.get(m.seekerId)?.name || 'a contact'})`, { chatId: target.chatId });
@@ -1219,7 +1278,7 @@ const dashboardApi = {
   async state() {
     const approvals = [...alertsByNo.values()]
       .filter((t) => t.draft && !t.handled)
-      .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, draft: t.draft, latest: t.latest, at: t.at }))
+      .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, draft: t.draft, latest: t.latest, at: t.at, call: t.call || null }))
       .reverse();
     // The latest open alert per person (reminders repeat, so show each person once).
     const seen = new Set();
@@ -1377,8 +1436,12 @@ const dashboardApi = {
     return { name: chat.name, messages: msgs.map((m) => ({ fromMe: m.fromMe, text: describe(m), at: fmtTime(m.timestamp) })) };
   },
 
-  async approve(n, text) {
+  async approve(n, text, call) {
     const target = alertsByNo.get(n);
+    if (call && target?.call) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(call.date || '') || !/^\d{2}:\d{2}$/.test(call.time || '')) throw new HttpError(400, 'Pick a date and time for the call.');
+      target.callOverride = { ...target.call, date: call.date, time: call.time, minutes: Number(call.minutes) || target.call.minutes || 30 };
+    }
     if (!target) throw new HttpError(404, `No alert #${n}`);
     if (target.handled) throw new HttpError(409, target.superseded ? `${target.name} has sent more since — use the newer draft.` : target.answeredDirectly ? `You already replied to ${target.name} yourself.` : 'That one has already been dealt with.');
     if (waStatus !== 'ready') throw new HttpError(409, "WhatsApp isn't connected right now, so nothing was sent. Run diagnostics.");

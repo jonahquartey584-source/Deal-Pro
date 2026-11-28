@@ -149,6 +149,19 @@ const REPLY_SCHEMA = {
       enum: ['none', 'yes', 'no'],
       description: 'Only if you recently offered them an investment opportunity (see WHERE THINGS STAND): "yes" if they want to hear more or be introduced, "no" if they turned it down, otherwise "none".',
     },
+    callRequest: {
+      type: 'object',
+      description: 'Whether they want to book a phone/video call or meeting with the owner, and when (from the whole conversation).',
+      properties: {
+        wants: { type: 'boolean' },
+        when: { type: 'string', description: 'The time they suggested, in their words, e.g. "Saturday afternoon". Empty if none.' },
+        date: { type: 'string', description: 'That date as YYYY-MM-DD (UK time), worked out from TODAY. Empty if no specific day.' },
+        time: { type: 'string', description: 'Start time as HH:MM 24-hour. Empty if no specific time.' },
+        minutes: { type: 'integer', description: 'Length in minutes (30 if not said).' },
+      },
+      required: ['wants', 'when', 'date', 'time', 'minutes'],
+      additionalProperties: false,
+    },
     isDealSourcing: {
       type: 'boolean',
       description: 'true if this conversation is about property deals, investing or deal sourcing (someone who might want deals or invest); false for anything else (personal, other business, spam, general chat).',
@@ -160,7 +173,7 @@ const REPLY_SCHEMA = {
     },
     proceedWith: { type: 'string', description: 'For "proceed": which deal they want, in a few words. Otherwise empty.' },
   },
-  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'isDealSourcing', 'dealIntent', 'proceedWith'],
+  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'isDealSourcing', 'dealIntent', 'proceedWith'],
   additionalProperties: false,
 };
 
@@ -198,6 +211,9 @@ ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: ans
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
 BE A PROBLEM SOLVER. When they bring a problem or a question, try to actually solve it, like an experienced UK property professional would: finance and mortgages, bridging, refurbishment costs and timelines, HMO licensing and Article 4, planning, leases, stamp duty, yields and numbers, finding tenants or buyers, legal steps, strategy. Give clear, practical, correct next steps in ${config.ownerName}'s texting style (short, not an essay). Ask a quick question if you need one detail to help properly. Never invent facts, figures or specific companies; say what to check. If what they need is a person (an investor, funding, a JV partner, a buyer), say you might know someone and you'll check: never name anyone or share anyone's details.` : ''}
+
+CALLS: if they want a call or meeting, fill in "callRequest" (work out the date from TODAY below). ${config.ownerName} confirms every call personally, so your reply (action "reply") is a DRAFT ${config.ownerName} approves: if they gave a day and time, confirm it naturally ("Saturday at 2pm works, speak then"); if not, ask what day and time suit them. Never confirm a call without it being approved.
+TODAY: ${new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} (UK time).
 
 Always fill in "lead" with what this person has told you across the whole conversation about the property they want, and "role", "investorProfile" and "seeking" with what they've told you about investing or needing investment.${dealContext ? `\n\nWHERE THINGS STAND WITH THIS PERSON:\n${dealContext}` : ''}`;
 

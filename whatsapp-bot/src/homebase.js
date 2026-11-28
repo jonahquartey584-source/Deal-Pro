@@ -166,6 +166,15 @@ export function createHomebase(config, log = console) {
     logActivity: (contactId, text, type = 'message') =>
       contactId ? safely('log CRM activity', () => api('POST', `/api/crm/contacts/${contactId}/activities`, { type, text })) : null,
 
+    /** Put a call in the Qp Homebase timetable (date YYYY-MM-DD, start HH:MM). Returns the item id. */
+    addCall: ({ title, date, start, minutes = 30, notes = '' }) =>
+      safely('add the call to your timetable', async () => {
+        const [h, m] = start.split(':').map(Number);
+        const endMin = h * 60 + m + (Number(minutes) || 30);
+        const end = `${String(Math.floor(endMin / 60) % 24).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
+        return (await api('POST', '/api/schedule', { title, date, start, end, notes, priority: 'high', source: 'whatsapp-bot' })).id;
+      }),
+
     /** A to-do for today, e.g. "Respond to Sam about a JV". */
     addTodo: (text) => safely('add a to-do', async () => (await api('POST', '/api/todos', { text, scope: 'day' })).id),
   };

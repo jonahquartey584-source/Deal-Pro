@@ -100,6 +100,7 @@ for (;;) {
   const lead = r.lead || {};
   const known = LEAD_FIELDS.filter((f) => lead[f]).map((f) => `${f}: ${lead[f]}`);
   if (lead.isLead && known.length) console.log(`   📋 Deal sourcing task would show → ${known.join(' · ')}`);
+  if (r.callRequest?.wants) console.log(`   📞 Wants a call${r.callRequest.date ? `: ${r.callRequest.date} ${r.callRequest.time}` : ' (no time yet)'} — the real bot sends you this for approval, then adds it to your timetable.`);
   if (r.dealIntent === 'proceed') console.log(`   🎯 They want to go ahead (${r.proceedWith}) — the real bot would step back and alert you.`);
 
   // When the criteria are complete (or changed, or they ask for more), run the real deal search.

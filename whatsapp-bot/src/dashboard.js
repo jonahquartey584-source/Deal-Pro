@@ -80,7 +80,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
       if (req.method === 'POST') {
         const body = await readBody(req);
         const routes = {
-          '/api/approve': () => bot.approve(Number(body.n), String(body.text ?? '✅')),
+          '/api/approve': () => bot.approve(Number(body.n), String(body.text ?? '✅'), body.call && typeof body.call === 'object' ? body.call : null),
           '/api/skip': () => bot.skip(Number(body.n)),
           '/api/mode': () => bot.setMode(String(body.mode)),
           '/api/search': () => bot.search(String(body.chatId)),

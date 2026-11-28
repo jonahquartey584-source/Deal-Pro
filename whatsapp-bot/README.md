@@ -42,6 +42,18 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
+**Chats labelled "Skip" are ignored**
+
+In WhatsApp Business, label a chat **Skip** (open the chat → ⋮ / contact name → *Label chat*). The bot then leaves it alone completely: no reply and no draft, even when the chat is unread. Remove the label and the bot handles that chat again. To use other label names too, set `"skipLabels"` in `config.business.json`.
+
+**Call bookings: you confirm, then they go in your timetable**
+
+When someone wants a call, the bot **never confirms it itself**. You get **📞 [Name] wants a call: Sat 29 Nov, 14:00**, with a draft reply such as "Saturday at 2pm works, speak then".
+
+- **To confirm:** swipe-reply **✅** in Qp Homebase, or on the dashboard check the date and time and press **Confirm call & add to timetable**. The reply is sent and the call goes into your **Qp Homebase timetable**, with their number and criteria in the notes. It's also logged on their CRM contact.
+- **To suggest another time:** send your own reply instead. The call is only added to the timetable once a time is confirmed.
+- **If they didn't give a time:** the draft asks what day and time suit them.
+
 **What the bot always knows about your business**
 
 These facts are built in on the business number:
