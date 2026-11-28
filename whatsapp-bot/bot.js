@@ -252,13 +252,16 @@ const callLabel = (c) =>
 async function bookCall(target, call) {
   const L = leads[target.chatId];
   const number = L?.number || network.get(target.chatId)?.number || target.chatId.replace(/@.*/, '');
-  const id = await homebase.addCall({ title: `📞 Call with ${target.name}`, date: call.date, start: call.time, minutes: call.minutes || 30, notes: `WhatsApp: +${String(number).replace(/\D/g, '')}${L ? `\n${criteriaText(L.details)}` : ''}` });
+  const id = await homebase.addCall({ contactId: L?.contactId, name: target.name, phone: number, date: call.date, start: call.time, minutes: call.minutes || 30, notes: L ? criteriaText(L.details) : '' });
   if (id) {
-    activity.log('client', `📅 Call with ${target.name} added to your timetable: ${callLabel(call)}`, { chatId: target.chatId });
-    await homebase.logActivity(L?.contactId, `📞 Call booked for ${callLabel(call)}`, 'call');
-    await tellMe(`📅 Added to your timetable: call with *${target.name}*, ${callLabel(call)}.`);
+    if (L && !L.contactId) {
+      L.contactId = id;
+      saveJson(paths.leads, leads);
+    }
+    activity.log('client', `📅 Call with ${target.name} booked: ${callLabel(call)} (follow-up in the Qp Homebase CRM)`, { chatId: target.chatId });
+    await tellMe(`📅 Call with *${target.name}* booked for ${callLabel(call)}. It's a follow-up in your Qp Homebase CRM, so it shows on My day.`);
   } else {
-    await tellMe(`⚠️ Couldn't add the call with ${target.name} to your timetable (is Qp Homebase running?). It's ${callLabel(call)} — add it yourself.`);
+    await tellMe(`📅 Call with *${target.name}* is ${callLabel(call)}. I couldn't add it to the Qp Homebase CRM (is it running?), so put it in your calendar yourself.`);
   }
 }
 
@@ -1673,7 +1676,7 @@ const dashboardApi = {
     if (lastFail && Date.now() - Date.parse(lastFail.finishedAt) < 24 * 3_600_000) warn('Claude (deal search)', 'Recent search failure', `${lastFail.name}: ${lastFail.error}`, /limit/i.test(lastFail.error) ? 'Your Claude weekly limit was reached. It works again after it resets, or set broker.model to "sonnet" to use less.' : 'Check the error. Use "Run search" on the client to try again.');
 
     if (homebase.enabled) {
-      add('Qp Homebase planner', 'Planner app reachable', services.planner.reachable, services.planner.reachable ? services.planner.url : `Can't reach ${services.planner.url}${services.planner.error ? ` — ${services.planner.error}` : ''}`, 'Start Qp Homebase on this Mac (it normally runs at 127.0.0.1:4321). If it is running, the error above says why the bot can\'t use it.');
+      add('Qp Homebase planner', 'Planner app reachable (CRM)', services.planner.reachable, services.planner.reachable ? services.planner.url : `Can't reach ${services.planner.url}${services.planner.error ? ` — ${services.planner.error}` : ''}`, 'Start Qp Homebase on this Mac (it normally runs at 127.0.0.1:4321). If it is running, the error above says why the bot can\'t use it.');
       if (services.planner.reachable) add('Qp Homebase planner', `"${services.planner.dashboard}" CRM dashboard`, services.planner.linked, services.planner.linked ? 'Connected: investors go to its CRM pipeline, plan steps and activity' : 'Not connected', `In Qp Homebase, make sure the CRM dashboard is called "${services.planner.dashboard}" (or set "qpHomebase": { "dashboard": "…" } in the settings to its exact name).`);
     }
     else warn('Qp Homebase planner', 'Planner sync', 'Turned off in the settings');

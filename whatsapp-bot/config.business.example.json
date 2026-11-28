@@ -52,7 +52,7 @@
   "_prospects_help": "Chats with one of these WhatsApp Business labels are Deal Pro prospects: the bot helps them and works on getting them using Deal Pro (usedealpro.com). auto: true = it replies to them itself; false = drafts for your approval.",
 
   "calls": { "enabled": true },
-  "_calls_help": "When someone wants a call, the bot never confirms it itself: you get a 📞 approval with a draft reply. Approve it and the call is added to your Qp Homebase timetable.",
+  "_calls_help": "When someone wants a call, the bot never confirms it itself: you get a 📞 approval with a draft reply. Approve it and the call becomes a follow-up in your Qp Homebase CRM (shows on My day).",
 
   "problemSolver": true,
   "_problemSolver_help": "The bot tries to actually solve clients' problems (finance, refurbs, licensing, planning, legal steps, numbers, strategy) like an experienced UK property professional, in your texting style. It still holds anything that commits you.",

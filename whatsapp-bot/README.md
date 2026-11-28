@@ -82,11 +82,11 @@ Label a chat **Deal Pro prospect** in WhatsApp Business. The bot then helps that
 
 In WhatsApp Business, label a chat **Skip** (open the chat → ⋮ / contact name → *Label chat*). The bot then leaves it alone completely: no reply and no draft, even when the chat is unread. Remove the label and the bot handles that chat again. To use other label names too, set `"skipLabels"` in `config.business.json`.
 
-**Call bookings: you confirm, then they go in your timetable**
+**Call bookings: you confirm, then they go in your CRM**
 
 When someone wants a call, the bot **never confirms it itself**. You get **📞 [Name] wants a call: Sat 29 Nov, 14:00**, with a draft reply such as "Saturday at 2pm works, speak then".
 
-- **To confirm:** swipe-reply **✅** in Qp Homebase, or on the dashboard check the date and time and press **Confirm call & add to timetable**. The reply is sent and the call goes into your **Qp Homebase timetable**, with their number and criteria in the notes. It's also logged on their CRM contact.
+- **To confirm:** swipe-reply **✅** in Qp Homebase, or on the dashboard check the date and time and press **Confirm call & add to timetable**. The reply is sent and the call becomes a **follow-up in your Qp Homebase CRM** on that day, so it shows on My day, with a "call booked" activity on their contact.
 - **To suggest another time:** send your own reply instead. The call is only added to the timetable once a time is confirmed.
 - **If they didn't give a time:** the draft asks what day and time suit them.
 
@@ -135,20 +135,17 @@ The bot remembers when it was last running. When it starts, it goes through ever
 - **One answer per message:** each incoming message is answered or drafted once, even across restarts.
 - **No repeats:** the bot never sends the same text to the same person twice within 6 hours.
 
-**Connected to the "Deal sourcing" dashboard in Qp Homebase's CRM** (the planner app at `localhost:4321`, on the same Mac)
+**Connected to the "Deal sourcing" dashboard in Qp Homebase's CRM** (the planner app on this Mac)
 
-In Qp Homebase, a CRM dashboard joins a plan and a CRM business that have the same name. The bot finds the dashboard called **Deal sourcing**, with any capitals, and works with both halves. If one half is missing, it creates it with the same name so they join.
+Qp Homebase only lets other programs update its **CRM**; to-dos, tasks, plans and the timetable are its own. So the bot keeps to the CRM:
 
-- **CRM pipeline:** every investor is a contact on that dashboard.
-  - Their stage moves forward on its own: lead → contacted (pack sent) → proposal (wants to go ahead).
-  - It never undoes a stage you set yourself, such as won or lost.
-  - Each step sets a follow-up date, so the dashboard shows who's due or overdue.
-  - Set `dealValue` (e.g. your sourcing fee) to see a pipeline value.
-- **Activity feed:** every step is logged on the contact: new investor and their criteria, deal pack sent (with the deals), no deals found, wants to move forward.
-- **Next steps:** every investor is also a step in the plan, showing where they are (📋 → 🔎 → 📦 → 🎯).
-- **To-dos:** today's list gets anything you have to answer yourself.
-- **If your dashboard has another name:** set `"qpHomebase": { "dashboard": "…" }` in `config.business.json` to its exact name.
-- **If the planner isn't open:** the bot carries on, and the bot's own dashboard and diagnostics tell you it's not connected.
+- **Contacts:** every investor is a contact under the **Deal sourcing** dashboard (found by name, any capitals).
+- **Stages:** these only move forward: lead → contacted (pack sent) → proposal (wants to go ahead). Won and lost stay as you set them.
+- **Follow-ups:** each step sets a follow-up date, so who's due or overdue shows on that dashboard and on **My day**.
+- **Booked calls:** these become a CRM follow-up on that day, with a "call booked" activity.
+- **Activity:** every step is logged on the contact.
+- **To-dos and plan steps:** the bot doesn't add any. Those reminders still arrive in your Qp Homebase WhatsApp group.
+- **If the planner isn't running:** the bot carries on, and the dashboard shows the exact reason it can't reach it.
 
 You can change the business details, the topics it leaves to you, and the reply delay in `config.business.json`.
 

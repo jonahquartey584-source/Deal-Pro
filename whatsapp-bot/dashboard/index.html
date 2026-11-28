@@ -3,74 +3,72 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deal Bot Control</title>
+<title>Deal Bot</title>
 <style>
   :root {
-    --bg: #f4f6f8; --panel: #ffffff; --ink: #172031; --muted: #627086; --line: #e2e7ee;
-    --brand: #0f6b5c; --brand-ink: #ffffff; --brand-soft: #e3f1ee;
-    --ok: #1f8a4c; --ok-soft: #e4f5ea; --warn: #a86400; --warn-soft: #fdf1dc; --bad: #c2362f; --bad-soft: #fbe6e4;
-    --info: #2f64c1; --info-soft: #e5edfb; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f141b; --panel: #171e28; --ink: #e6ebf2; --muted: #93a0b4; --line: #263142;
-      --brand: #2fb39b; --brand-ink: #06231d; --brand-soft: #143a33;
-      --ok: #4cc27f; --ok-soft: #15301f; --warn: #e0a243; --warn-soft: #33270f; --bad: #f0736b; --bad-soft: #3a1b19;
-      --info: #7aa7f5; --info-soft: #18263f; --shadow: none;
-    }
+    color-scheme: dark;
+    --bg: #000000; --panel: #0e0e10; --panel2: #161618; --ink: #f5f5f7; --muted: #8e8e93; --line: #232326;
+    --brand: #b3121b; --brand-hi: #d4161f; --brand-ink: #ffffff; --brand-soft: rgba(179, 18, 27, .16);
+    --ok: #32d74b; --ok-soft: rgba(50, 215, 75, .12); --warn: #ffb340; --warn-soft: rgba(255, 179, 64, .12); --bad: #ff5a52; --bad-soft: rgba(179, 18, 27, .22);
+    --info: #c7c7cc; --info-soft: rgba(255, 255, 255, .08); --shadow: none;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-  header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; letter-spacing: -.01em; }
+  ::selection { background: var(--brand); color: #fff; }
+  header { position: sticky; top: 0; z-index: 5; background: rgba(0, 0, 0, .78); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
   .bar { max-width: 1280px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .logo { font-weight: 700; font-size: 16px; display: flex; align-items: center; gap: 8px; }
-  .logo i { width: 26px; height: 26px; border-radius: 7px; background: var(--brand); color: var(--brand-ink); display: grid; place-items: center; font-style: normal; font-size: 14px; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--brand-soft); color: var(--brand); white-space: nowrap; }
+  .title { font-weight: 600; font-size: 17px; letter-spacing: -.02em; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--panel2); color: var(--ink); white-space: nowrap; }
   .pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.bad { background: var(--bad-soft); color: var(--bad); } .pill.info { background: var(--info-soft); color: var(--info); } .pill.muted { background: var(--line); color: var(--muted); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .spacer { flex: 1; }
-  nav { max-width: 1280px; margin: 0 auto; padding: 0 16px; display: flex; gap: 4px; overflow-x: auto; }
-  nav button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 9px 12px; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  nav button.on { color: var(--ink); border-color: var(--brand); }
-  nav .count { margin-left: 4px; font-size: 11px; background: var(--bad); color: #fff; border-radius: 999px; padding: 0 6px; }
+  nav { max-width: 1280px; margin: 0 auto 10px; padding: 0 16px; display: flex; gap: 2px; overflow-x: auto; }
+  nav button { background: none; border: 0; border-radius: 8px; padding: 6px 12px; color: var(--muted); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background .15s, color .15s; }
+  nav button:hover { color: var(--ink); }
+  nav button.on { color: var(--ink); background: var(--panel2); }
+  nav .count { margin-left: 6px; font-size: 11px; background: var(--brand); color: #fff; border-radius: 999px; padding: 0 6px; }
   main { max-width: 1280px; margin: 0 auto; padding: 16px; }
   .grid { display: grid; gap: 12px; }
   .cards { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
   .two { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   @media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
-  .panel > h2 { margin: 0; padding: 12px 14px; font-size: 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
-  .panel > .body { padding: 12px 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  .panel > h2 { margin: 0; padding: 14px 16px 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; }
+  .panel > .body { padding: 6px 16px 14px; }
   .card { padding: 12px 14px; }
-  .card .k { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .card .k { color: var(--muted); font-size: 12px; font-weight: 500; }
   .card .v { font-size: 15px; font-weight: 600; margin-top: 4px; display: flex; align-items: center; gap: 6px; }
   .card .s { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-word; }
-  .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .banner.bad { background: var(--bad-soft); color: var(--bad); } .banner.warn { background: var(--warn-soft); color: var(--warn); }
+  .banner { padding: 12px 16px; border-radius: 12px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px solid transparent; }
+  .banner.bad { background: var(--bad-soft); color: #ffb3ae; border-color: rgba(179, 18, 27, .45); } .banner.warn { background: var(--warn-soft); color: var(--warn); }
   .banner b { color: inherit; }
-  button.btn, a.btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 7px 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
-  button.btn:hover, a.btn:hover { border-color: var(--muted); }
-  .btn.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+  button.btn, a.btn { font: inherit; font-weight: 500; border-radius: 999px; padding: 7px 14px; border: 0; background: var(--panel2); color: var(--ink); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; transition: background .15s; }
+  button.btn:hover, a.btn:hover { background: #222225; }
+  .btn.primary { background: var(--brand); color: var(--brand-ink); }
+  .btn.primary:hover { background: var(--brand-hi); }
   .btn.danger { color: var(--bad); }
-  .btn.small { padding: 4px 9px; font-size: 12px; }
+  .btn.small { padding: 4px 11px; font-size: 12px; }
   .btn:disabled { opacity: .5; cursor: default; }
   .pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
   @media (max-width: 700px) { .pipeline { grid-template-columns: repeat(2, 1fr); } }
-  .stage { padding: 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+  .stage { padding: 12px; border-radius: 12px; background: var(--panel2); border: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
   .stage .n { font-size: 22px; font-weight: 700; }
   .stage .l { font-size: 12px; color: var(--muted); }
-  .item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+  .item { background: var(--panel2); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
   .item .top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
   .item .top b { font-size: 14px; }
   .quote { color: var(--muted); border-left: 3px solid var(--line); padding: 2px 0 2px 8px; margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
-  textarea, input, select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; width: 100%; }
+  textarea, input, select { font: inherit; color: var(--ink); background: #1c1c1e; border: 1px solid transparent; border-radius: 10px; padding: 8px 10px; width: 100%; outline: none; }
+  textarea:focus, input:focus, select:focus { border-color: var(--brand); }
   textarea { min-height: 64px; resize: vertical; }
   label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 8px 0 4px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .muted { color: var(--muted); } .small { font-size: 12px; }
   .empty { color: var(--muted); padding: 14px; text-align: center; }
   .log { font-size: 13px; }
-  .log .e { display: grid; grid-template-columns: 62px 22px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--line); align-items: start; }
+  .log .e { display: grid; grid-template-columns: 52px 14px minmax(0, 1fr); gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .log .ic { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-top: 7px; }
+  .log .t-in .ic { background: #f5f5f7; } .log .t-out .ic, .log .t-pack .ic, .log .t-approved .ic { background: var(--ok); } .log .t-draft .ic, .log .t-alert .ic { background: var(--warn); } .log .t-error .ic { background: var(--brand-hi); } .log .t-client .ic, .log .t-search .ic { background: var(--brand); }
   .log .e:last-child { border-bottom: 0; }
   .log .t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
   .log .x { word-break: break-word; }
@@ -79,8 +77,8 @@
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-height: 160px; }
   .col h3 { margin: 0; padding: 10px 12px; font-size: 13px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
   .col .list { padding: 8px; }
-  .client { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; margin-bottom: 8px; cursor: pointer; background: var(--panel); text-align: left; width: 100%; font: inherit; color: inherit; }
-  .client:hover { border-color: var(--brand); }
+  .client { border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; background: var(--panel2); text-align: left; width: 100%; font: inherit; color: inherit; }
+  .client:hover { border-color: rgba(179, 18, 27, .6); }
   .client b { display: block; }
   .client .c { color: var(--muted); font-size: 12px; margin-top: 2px; }
   table { width: 100%; border-collapse: collapse; }
@@ -97,7 +95,8 @@
   .msg .t { display: block; font-size: 10px; color: var(--muted); margin-top: 2px; }
   .qr { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
   .qr img { width: 240px; height: 240px; border-radius: 10px; background: #fff; padding: 6px; }
-  .check { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .check { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .sd { width: 9px; height: 9px; border-radius: 50%; margin-top: 6px; } .sd.ok { background: var(--ok); } .sd.warn { background: var(--warn); } .sd.bad { background: var(--brand-hi); box-shadow: 0 0 0 3px var(--brand-soft); }
   .check:last-child { border-bottom: 0; }
   .check .fix { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--panel); padding: 9px 14px; border-radius: 10px; font-weight: 600; display: none; z-index: 20; max-width: calc(100% - 32px); }
@@ -110,14 +109,14 @@
 <body>
 <header>
   <div class="bar">
-    <div class="logo"><i>Q</i> Deal Bot Control</div>
+    <div class="title">Deal Bot</div>
     <span class="pill" id="profilePill">—</span>
     <span class="pill muted" id="versionPill" title="Bot version">v—</span>
     <span class="pill muted" id="waPill"><span class="dot"></span> Starting…</span>
     <div class="spacer"></div>
     <span class="small muted" id="updated"></span>
-    <button class="btn" id="diagTop">🩺 Run diagnostics</button>
-    <button class="btn" id="modeBtn">⏸ Pause bot</button>
+    <button class="btn" id="diagTop">Run Diagnostics</button>
+    <button class="btn" id="modeBtn">Pause</button>
   </div>
   <nav id="tabs">
     <button data-tab="overview" class="on">Overview</button>
@@ -141,9 +140,9 @@
     <div style="height:12px"></div>
     <div class="grid two">
       <div>
-        <div class="panel"><h2>✋ Waiting for your approval <span class="pill bad" id="apprCount" style="display:none"></span></h2><div class="body" id="approvals"></div></div>
+        <div class="panel"><h2>Waiting for Approval <span class="pill bad" id="apprCount" style="display:none"></span></h2><div class="body" id="approvals"></div></div>
         <div style="height:12px"></div>
-        <div class="panel"><h2>🔔 Needs you</h2><div class="body" id="needsYou"></div></div>
+        <div class="panel"><h2>Needs You</h2><div class="body" id="needsYou"></div></div>
       </div>
       <div class="panel"><h2>Live activity</h2><div class="body log" id="liveLog"></div></div>
     </div>
@@ -158,7 +157,7 @@
       <button class="btn primary" id="newClient">+ Log a client</button>
     </div>
     <div class="kanban" id="kanban"></div>
-    <div class="panel" style="margin-top:12px"><h2>🚀 Deal Pro prospects <span class="pill muted" id="prosCount"></span></h2>
+    <div class="panel" style="margin-top:12px"><h2>Deal Pro Prospects <span class="pill muted" id="prosCount"></span></h2>
       <p class="small muted" style="margin:10px 14px 0">Chats you label <b>Deal Pro prospect</b> in WhatsApp Business. The bot helps them and works on getting them using Deal Pro.</p>
       <div class="tablewrap"><table><thead><tr><th>Name</th><th>Status</th><th>Last update</th><th></th></tr></thead><tbody id="prospects"></tbody></table></div></div>
   </section>
@@ -169,15 +168,15 @@
       <h1 class="page" style="margin:0">Network &amp; matches</h1>
       <div class="spacer"></div>
       <span class="small muted" id="scanInfo"></span>
-      <button class="btn" id="scanBtn">🔍 Scan my chats</button>
+      <button class="btn" id="scanBtn">Scan My Chats</button>
       <button class="btn primary" id="addPerson">+ Add person</button>
     </div>
     <p class="muted" style="margin-top:0">The bot remembers your <b>investors</b> and people <b>looking for investment</b> from every conversation. When someone needs an investor, it checks your investors and drafts an anonymous message to the best fits. Those drafts wait for your approval on the Overview. Names and numbers are never shared without you.</p>
-    <div class="panel"><h2>🤝 Matches</h2><div class="body" id="matches"></div></div>
+    <div class="panel"><h2>Matches</h2><div class="body" id="matches"></div></div>
     <div style="height:12px"></div>
     <div class="grid two">
-      <div class="panel"><h2>💷 Investors <span class="pill muted" id="invCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Invests in</th><th></th></tr></thead><tbody id="investors"></tbody></table></div></div>
-      <div class="panel"><h2>🧭 Looking for investment <span class="pill muted" id="seekCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Needs</th><th></th></tr></thead><tbody id="seekers"></tbody></table></div></div>
+      <div class="panel"><h2>Investors <span class="pill muted" id="invCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Invests in</th><th></th></tr></thead><tbody id="investors"></tbody></table></div></div>
+      <div class="panel"><h2>Looking for Investment <span class="pill muted" id="seekCount"></span></h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Needs</th><th></th></tr></thead><tbody id="seekers"></tbody></table></div></div>
     </div>
   </section>
 
@@ -188,8 +187,8 @@
       <div class="spacer"></div>
       <label style="margin:0" for="fbCount">Groups this session</label>
       <input id="fbCount" type="number" min="1" max="50" value="5" style="width:70px">
-      <button class="btn" id="fbWriteAll">✍️ Write posts</button>
-      <button class="btn" id="fbRunBtn">▶️ Start posting run</button>
+      <button class="btn" id="fbWriteAll">Write Posts</button>
+      <button class="btn" id="fbRunBtn">Start Posting Run</button>
       <button class="btn primary" id="fbAdd">+ Add group</button>
     </div>
     <p class="muted" style="margin-top:0">For each group, the bot writes a fresh post in your voice saying you have leads to great property deals of every strategy and location, adapted to the kind of group and its rules, with your number at the bottom. Press <b>Copy &amp; open group</b>, paste, post, then <b>Mark as posted</b>. Facebook bans automated posting in groups, so you press Post yourself. That's what keeps your account safe.</p>
@@ -200,7 +199,7 @@
     </div></div>
     <div id="fbRun"></div>
     <div id="fbGroups"></div>
-    <div class="panel" style="margin-top:12px"><h2>🔎 Find more property groups to join</h2><div class="body"><p class="muted small" style="margin-top:0">Opens a Facebook group search. Join groups where people look for deals, read their rules, then add them here.</p><div class="row" id="fbSearches"></div></div></div>
+    <div class="panel" style="margin-top:12px"><h2>Find More Property Groups</h2><div class="body"><p class="muted small" style="margin-top:0">Opens a Facebook group search. Join groups where people look for deals, read their rules, then add them here.</p><div class="row" id="fbSearches"></div></div></div>
   </section>
 
   <!-- SEARCHES -->
@@ -237,7 +236,7 @@
     <div class="row" style="margin-bottom:12px">
       <h1 class="page" style="margin:0">Diagnostics</h1>
       <div class="spacer"></div>
-      <button class="btn primary" id="diagRun">🩺 Run diagnostics</button>
+      <button class="btn primary" id="diagRun">Run Diagnostics</button>
     </div>
     <p class="muted" style="margin-top:0">Checks WhatsApp, the browser, OpenAI, Claude Code, the Qp Homebase planner and your settings, and tells you how to fix anything that's wrong.</p>
     <div id="diagOut"><div class="panel"><div class="empty">Press <b>Run diagnostics</b> to check everything.</div></div></div>
@@ -253,14 +252,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const ago = (iso) => { if (!iso) return ''; const s = Math.round((Date.now() - Date.parse(iso)) / 1000); if (s < 60) return 'just now'; if (s < 3600) return `${Math.round(s / 60)} min ago`; if (s < 86400) return `${Math.round(s / 3600)} h ago`; return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
 const hhmm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const STAGES = [
-  ['new', '📋 Getting criteria', 'Bot is collecting what they want'],
-  ['searching', '🔎 Searching', 'Claude is looking for deals'],
-  ['sent', '📦 Pack sent', 'Waiting for their feedback'],
-  ['nodeals', '⚠️ No deals yet', 'Search found nothing suitable'],
-  ['ready', '🎯 Wants to proceed', 'Over to you'],
+  ['new', 'Getting criteria', 'Bot is collecting what they want'],
+  ['searching', 'Searching', 'Claude is looking for deals'],
+  ['sent', 'Pack sent', 'Waiting for their feedback'],
+  ['nodeals', 'No deals yet', 'Search found nothing suitable'],
+  ['ready', 'Wants to proceed', 'Over to you'],
 ];
 const FIELDS = [['strategy', 'Strategy', 'e.g. HMO, BTL, R2SA, flip'], ['areas', 'Areas', 'e.g. Leeds, Bradford'], ['budget', 'Budget', 'e.g. up to £150k'], ['finance', 'Finance', 'cash or mortgage'], ['timeline', 'Timeline', 'e.g. next 3 months'], ['lookingFor', 'Looking for', 'e.g. 3+ bed terrace'], ['notes', 'Notes', '']];
-const ICON = { in: '💬', out: '🤖', draft: '✋', approved: '✅', alert: '🔔', client: '👤', search: '🔎', pack: '📦', error: '⚠️', system: '⚙️' };
 
 let S = null;
 let logItems = [];
@@ -295,7 +293,7 @@ async function refresh() {
   } catch (err) {
     $('#updated').textContent = 'Bot not responding';
     $('#waPill').className = 'pill bad'; $('#waPill').innerHTML = '<span class="dot"></span> Bot offline';
-    $('#problems').innerHTML = `<div class="banner bad">⚠️ <b>The dashboard can't reach the bot.</b> Is it still running in Terminal? Start it with <code>npm run show -- business</code>.</div>`;
+    $('#problems').innerHTML = `<div class="banner bad"><b>The dashboard can't reach the bot.</b> Is it still running in Terminal? Start it with <code>npm run show -- business</code>.</div>`;
   }
 }
 
@@ -311,7 +309,7 @@ function render() {
   $('#versionPill').textContent = `v${s.version}`;
   $('#versionPill').className = s.updateAvailable ? 'pill warn' : 'pill muted';
   $('#versionPill').title = s.updateAvailable ? `Version ${s.latestVersion} is available` : s.latestVersion ? 'Up to date' : 'Bot version';
-  $('#modeBtn').textContent = s.mode === 'off' ? '▶️ Resume bot' : '⏸ Pause bot';
+  $('#modeBtn').textContent = s.mode === 'off' ? 'Resume' : 'Pause';
   $('#modeBtn').className = s.mode === 'off' ? 'btn primary' : 'btn';
 
   // problems banner
@@ -325,11 +323,11 @@ function render() {
   if (s.services.planner?.enabled && !s.services.planner.reachable && s.services.checkedAt) {} // already counted
   const stuck = s.searches.filter((r) => r.status === 'running' && Date.now() - Date.parse(r.startedAt) > 35 * 60000).length;
   if (stuck) probs.push(`${stuck} search(es) look stuck`);
-  $('#problems').innerHTML = (s.updateAvailable ? `<div class="banner warn">⬆️ <b>Update available: version ${esc(s.latestVersion)}</b> (you're on ${esc(s.version)}). In a new Terminal tab run <code>cd ~/whatsapp-bot && npm run update</code>, then restart the bot.</div>` : '') + (s.mode === 'off' ? `<div class="banner warn">⏸ <b>The bot is paused.</b> Nothing is sent automatically; messages still show up here. <button class="btn small" onclick="setMode('auto')">Resume</button></div>` : '') +
-    (probs.length ? `<div class="banner bad">⚠️ <b>Something's wrong:</b> ${esc(probs.join('; '))}. <button class="btn small" onclick="runDiag(true)">Run diagnostics</button></div>` : '');
+  $('#problems').innerHTML = (s.updateAvailable ? `<div class="banner warn"><b>Update available: version ${esc(s.latestVersion)}</b> (you're on ${esc(s.version)}). In a new Terminal tab run <code>cd ~/whatsapp-bot && npm run update</code>, then restart the bot.</div>` : '') + (s.mode === 'off' ? `<div class="banner warn"><b>The bot is paused.</b> Nothing is sent automatically; messages still show up here. <button class="btn small" onclick="setMode('auto')">Resume</button></div>` : '') +
+    (probs.length ? `<div class="banner bad"><b>Something's wrong.</b> ${esc(probs.join('; '))}. <button class="btn small" onclick="runDiag(true)">Run diagnostics</button></div>` : '');
 
   // QR
-  $('#qrBox').innerHTML = s.whatsapp.qr || s.whatsapp.code ? `<div class="panel" style="margin-bottom:12px"><h2>📱 Link WhatsApp</h2><div class="body qr">
+  $('#qrBox').innerHTML = s.whatsapp.qr || s.whatsapp.code ? `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body qr">
       ${s.whatsapp.qr ? `<img src="${s.whatsapp.qr}" alt="WhatsApp QR code">` : ''}
       <div><p style="margin-top:0"><b>On the phone with this number:</b><br>WhatsApp Business → ⋮ / Settings → <b>Linked devices</b> → <b>Link a device</b>, then scan.</p>
       ${s.whatsapp.code ? `<p>Or type this pairing code: <b style="font-size:20px;letter-spacing:.1em">${esc(s.whatsapp.code)}</b></p>` : ''}
@@ -360,7 +358,7 @@ function render() {
   if (apKey !== lastApKey) {
     lastApKey = apKey;
     $('#approvals').innerHTML = ap.length ? ap.map((a) => `<div class="item">
-        <div class="top">${a.call ? '<span class="pill info">📞 Wants a call</span>' : ''}<b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+        <div class="top">${a.call ? '<span class="pill info">Wants a call</span>' : ''}<b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
         <div class="quote">${esc(a.latest || '')}</div>
         ${a.call ? `<div class="row" style="margin:6px 0">${a.call.when ? `<span class="small muted">They said: “${esc(a.call.when)}”</span>` : ''}
           <label style="margin:0">Date</label><input type="date" id="cd${a.n}" value="${esc(a.call.date || '')}" style="width:auto">
@@ -369,7 +367,7 @@ function render() {
         <label>${a.draft.length ? 'Draft reply (edit it if you like)' : 'No draft — write the reply'}</label>
         <textarea id="d${a.n}">${esc(a.draft.join('\n'))}</textarea>
         <div class="row" style="margin-top:8px">
-          ${a.call ? `<button class="btn primary" onclick="confirmCall(${a.n}, this)">✅ Confirm call &amp; add to timetable</button>` : a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true, 'd', this)">✅ Approve &amp; send</button>` : ''}
+          ${a.call ? `<button class="btn primary" onclick="confirmCall(${a.n}, this)">Confirm Call</button>` : a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true, 'd', this)">Approve &amp; Send</button>` : ''}
           <button class="btn" onclick="approve(${a.n}, false, 'd', this)">Send what's in the box</button>
           <button class="btn danger" onclick="skip(${a.n}, this)">Skip</button>
         </div></div>`).join('') : '<div class="empty">Nothing waiting. New deal-sourcing chats from new numbers are answered instantly; everything else lands here.</div>';
@@ -414,17 +412,17 @@ function renderFacebook() {
       ${g.rules ? `<div class="small muted" style="margin-top:4px">Rules: ${esc(g.rules)}</div>` : ''}
       ${fbDrafts[g.id] !== undefined ? `<textarea id="fbt_${g.id}" style="min-height:170px;margin-top:10px" oninput="fbDrafts['${g.id}']=this.value">${esc(fbDrafts[g.id])}</textarea>
         <div class="row" style="margin-top:8px">
-          <button class="btn primary" onclick="fbCopyOpen('${g.id}')">📋 Copy &amp; open group</button>
-          <button class="btn" onclick="fbPosted('${g.id}')">✅ Mark as posted</button>
-          <button class="btn" onclick="fbWrite('${g.id}', this)">↻ Write another</button>
+          <button class="btn primary" onclick="fbCopyOpen('${g.id}')">Copy &amp; Open Group</button>
+          <button class="btn" onclick="fbPosted('${g.id}')">Mark as Posted</button>
+          <button class="btn" onclick="fbWrite('${g.id}', this)">Write Another</button>
           <button class="btn" onclick="delete fbDrafts['${g.id}'];fbKey=null;renderFacebook()">Close</button>
-        </div>` : `<div class="row" style="margin-top:10px"><button class="btn ${g.dueIn <= 0 ? 'primary' : ''}" onclick="fbWrite('${g.id}', this)">✍️ Write post</button>${g.url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(g.url)}">Open group ↗</a>` : ''}</div>`}
+        </div>` : `<div class="row" style="margin-top:10px"><button class="btn ${g.dueIn <= 0 ? 'primary' : ''}" onclick="fbWrite('${g.id}', this)">Write Post</button>${g.url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(g.url)}">Open group ↗</a>` : ''}</div>`}
     </div></div>`).join('') : '<div class="panel"><div class="empty">No groups yet. Press <b>+ Add group</b> for each Facebook group you post in. Use the searches below to find more.</div></div>';
 }
 async function fbWrite(id, btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Writing…'; }
   try { const r = await api('/api/fb/write', { id }); fbDrafts[id] = r.text; fbKey = null; renderFacebook(); }
-  catch (err) { toast(err.message); if (btn) { btn.disabled = false; btn.textContent = '✍️ Write post'; } }
+  catch (err) { toast(err.message); if (btn) { btn.disabled = false; btn.textContent = 'Write Post'; } }
 }
 async function fbCopyOpen(id) {
   const g = S.facebook.groups.find((x) => x.id === id);
@@ -468,7 +466,7 @@ $('#fbWriteAll').addEventListener('click', async () => {
     btn.textContent = `Writing ${++done}/${due.length}…`;
     try { fbDrafts[g.id] = (await api('/api/fb/write', { id: g.id })).text; } catch (err) { toast(`${g.name}: ${err.message}`); }
   }
-  btn.disabled = false; btn.textContent = '✍️ Write posts'; fbKey = null; renderFacebook();
+  btn.disabled = false; btn.textContent = 'Write Posts'; fbKey = null; renderFacebook();
   toast(`${Object.keys(fbDrafts).length} posts ready — press Start posting run`);
 });
 let fbQueue = [];
@@ -476,11 +474,11 @@ function fbRunRender() {
   const id = fbQueue[0];
   const g = id && S.facebook.groups.find((x) => x.id === id);
   if (!g) { $('#fbRun').innerHTML = ''; return; }
-  $('#fbRun').innerHTML = `<div class="panel" style="margin-bottom:12px;border-color:var(--brand)"><h2>▶️ Posting run — ${esc(g.name)} <span class="pill muted">${fbQueue.length} left</span><div class="spacer"></div><button class="btn small" onclick="fbQueue=[];fbRunRender()">Stop</button></h2><div class="body">
+  $('#fbRun').innerHTML = `<div class="panel" style="margin-bottom:12px;border-color:var(--brand)"><h2>Posting run — ${esc(g.name)} <span class="pill muted">${fbQueue.length} left</span><div class="spacer"></div><button class="btn small" onclick="fbQueue=[];fbRunRender()">Stop</button></h2><div class="body">
     <textarea id="fbRunText" style="min-height:170px" oninput="fbDrafts['${g.id}']=this.value">${esc(fbDrafts[g.id] || '')}</textarea>
     <div class="row" style="margin-top:8px">
-      <button class="btn primary" onclick="fbCopyOpen('${g.id}')">1 · 📋 Copy &amp; open group</button>
-      <button class="btn primary" onclick="fbRunNext(true)">2 · ✅ Posted — next</button>
+      <button class="btn primary" onclick="fbCopyOpen('${g.id}')">1 · Copy &amp; Open Group</button>
+      <button class="btn primary" onclick="fbRunNext(true)">2 · Posted, Next</button>
       <button class="btn" onclick="fbRunNext(false)">Skip this group</button>
     </div><p class="small muted" style="margin-bottom:0">Paste in the group (Cmd + V), check it, press Post, then come back and press <b>Posted — next</b>.</p></div></div>`;
   $('#fbRun').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -493,7 +491,7 @@ async function fbRunNext(posted) {
 }
 $('#fbRunBtn').addEventListener('click', () => {
   fbQueue = S.facebook.groups.filter((g) => fbDrafts[g.id] !== undefined).map((g) => g.id);
-  if (!fbQueue.length) return toast('Write the posts first (✍️ Write posts).');
+  if (!fbQueue.length) return toast('Write the posts first (Write Posts).');
   fbRunRender();
 });
 $('#fbContactSave').addEventListener('click', async () => { try { await api('/api/fb/contact', { line: $('#fbContact').value }); toast('Saved'); refresh(); } catch (err) { toast(err.message); } });
@@ -523,7 +521,7 @@ function renderNetwork() {
     return `<div class="item"><div class="top"><span class="pill ${cls}">${label}</span><b>${esc(m.seekerName)}</b> needs → <b>${esc(m.investorName)}</b> <span class="small muted">${m.score}/100 · ${ago(m.updatedAt || m.at)}</span></div>
       <div class="small">${esc(m.need)}</div><div class="small muted">Why: ${esc(m.reason || '')}</div>
       <div class="row" style="margin-top:8px">
-        ${m.status === 'suggested' ? '<span class="small muted">The message to the investor is in ✋ Waiting for your approval (Overview).</span>' : ''}
+        ${m.status === 'suggested' ? '<span class="small muted">The message to the investor is in Waiting for Approval (Overview).</span>' : ''}
         ${['offered', 'interested'].includes(m.status) ? `<button class="btn small primary" onclick="matchAct('${m.id}','introduced')">Mark introduced</button>` : ''}
         ${!['introduced'].includes(m.status) ? `<button class="btn small" onclick="matchAct('${m.id}','dismiss')">Dismiss</button>` : ''}
         <button class="btn small" onclick="matchAct('${m.id}','rematch')">Find other investors</button>
@@ -541,8 +539,8 @@ function openPerson(id) {
       <div><label>They are…</label><select id="p_role">${[['investor', 'An investor'], ['seeking_investment', 'Looking for investment'], ['both', 'Both'], ['other', 'Neither / not sure']].map(([v, l]) => `<option value="${v}" ${p?.role === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label>One-line summary</label><input id="p_summary" value="${esc(p?.summary || '')}"></div>
     </div>
-    <h3>💷 As an investor</h3><div class="formgrid">${INV.map((f) => field('investor', f)).join('')}</div>
-    <h3>🧭 What they need investment for</h3><div class="formgrid">${SEEK.map((f) => field('seeking', f)).join('')}</div>
+    <h3>As an investor</h3><div class="formgrid">${INV.map((f) => field('investor', f)).join('')}</div>
+    <h3>What they need investment for</h3><div class="formgrid">${SEEK.map((f) => field('seeking', f)).join('')}</div>
     <div class="row" style="margin-top:14px"><button class="btn primary" onclick="savePerson(${p ? `'${esc(p.id)}'` : ''})">Save</button><div class="spacer"></div>${p ? `<button class="btn danger" onclick="removePerson('${esc(p.id)}')">Remove</button>` : ''}</div>`;
   $('#drawer').classList.add('on');
 }
@@ -613,7 +611,7 @@ function openClient(chatId) {
   $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(c.name)}</h2><span class="pill">${stage[1]}</span><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
     <p class="muted small">+${esc(c.number || '')} · updated ${ago(c.updatedAt)} ${c.auto ? '· handled automatically' : '· replies need your approval'}${c.proceedWith ? `<br>🎯 Wants: ${esc(c.proceedWith)}` : ''}</p>
     <div class="row">
-      <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">🔎 Run Claude search &amp; send pack</button>
+      <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">Run Claude Search</button>
       ${!c.ready ? '<span class="small muted">Needs strategy, areas and budget first</span>' : ''}
     </div>
     <h3>Criteria</h3>${clientForm(c)}
@@ -691,7 +689,7 @@ async function confirmCall(n, btn) {
   try {
     const draft = S?.approvals.find((a) => a.n === n)?.draft.join('\n');
     await api('/api/approve', { n, text: draft === text ? '✅' : text, call: { date, time, minutes } });
-    toast('Sent and added to your timetable'); item.style.opacity = '.4'; lastApKey = null; refresh();
+    toast('Sent, and added to your CRM follow-ups'); item.style.opacity = '.4'; lastApKey = null; refresh();
   } catch (err) { toast(err.message); item?.querySelectorAll('button').forEach((b) => (b.disabled = false)); btn.textContent = 'Try again'; }
 }
 async function skip(n, btn) {
@@ -719,11 +717,11 @@ function renderSearches() {
 }
 
 // ---------- activity ----------
-function logRow(i) { return `<div class="e t-${esc(i.type)}"><span class="t">${hhmm(i.at)}</span><span>${ICON[i.type] || '•'}</span><span class="x">${esc(i.text)}${i.chatId && i.type !== 'system' ? ` <a href="#" class="small" onclick="openClientChat('${esc(i.chatId)}','');return false">chat</a>` : ''}</span></div>`; }
+function logRow(i) { return `<div class="e t-${esc(i.type)}"><span class="t">${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}${i.chatId && i.type !== 'system' ? ` <a href="#" class="small" onclick="openClientChat('${esc(i.chatId)}','');return false">chat</a>` : ''}</span></div>`; }
 function renderLogs() {
   $('#liveLog').innerHTML = logItems.slice(-25).reverse().map(logRow).join('') || '<div class="empty">Nothing yet.</div>';
   const f = $('#logFilter').value.split(',').filter(Boolean);
-  $('#fullLog').innerHTML = logItems.filter((i) => !f.length || f.includes(i.type)).slice(-300).reverse().map((i) => `<div class="e t-${esc(i.type)}"><span class="t">${new Date(i.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}<br>${hhmm(i.at)}</span><span>${ICON[i.type] || '•'}</span><span class="x">${esc(i.text)}</span></div>`).join('') || '<div class="empty">Nothing yet.</div>';
+  $('#fullLog').innerHTML = logItems.filter((i) => !f.length || f.includes(i.type)).slice(-300).reverse().map((i) => `<div class="e t-${esc(i.type)}"><span class="t">${new Date(i.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}<br>${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}</span></div>`).join('') || '<div class="empty">Nothing yet.</div>';
 }
 $('#logFilter').addEventListener('change', renderLogs);
 async function startLog() {
@@ -748,8 +746,8 @@ async function runDiag(jump) {
     const r = await api('/api/diagnostics', {});
     const areas = [...new Set(r.checks.map((c) => c.area))];
     const bad = r.checks.filter((c) => c.ok === false).length, warn = r.checks.filter((c) => c.ok === 'warn').length;
-    $('#diagOut').innerHTML = `<div class="banner ${bad ? 'bad' : warn ? 'warn' : ''}" style="${!bad && !warn ? 'background:var(--ok-soft);color:var(--ok)' : ''}">${bad ? `❌ <b>${bad} problem${bad > 1 ? 's' : ''} found.</b> Follow the fixes below.` : warn ? `⚠️ <b>Working, with ${warn} thing${warn > 1 ? 's' : ''} to look at.</b>` : '✅ <b>Everything is working.</b>'} <span class="small">Checked ${hhmm(r.at)}</span></div>` +
-      areas.map((a) => `<div class="panel" style="margin-bottom:12px"><h2>${esc(a)}</h2><div class="body">${r.checks.filter((c) => c.area === a).map((c) => `<div class="check"><span>${c.ok === true ? '✅' : c.ok === 'warn' ? '⚠️' : '❌'}</span><div><b>${esc(c.name)}</b> <span class="muted">— ${esc(c.detail)}</span>${c.ok !== true && c.fix ? `<div class="fix">👉 ${esc(c.fix)}</div>` : ''}</div><div>${c.ok !== true && c.action ? `<button class="btn small" onclick="fix('${esc(c.action)}')">${{ 'restart-whatsapp': 'Restart WhatsApp', 'clear-stuck-searches': 'Clear stuck searches', relearn: 'Relearn style', 'set-name': 'Set name' }[c.action] || 'Fix'}</button>` : ''}</div></div>`).join('')}</div></div>`).join('');
+    $('#diagOut').innerHTML = `<div class="banner ${bad ? 'bad' : warn ? 'warn' : ''}" style="${!bad && !warn ? 'background:var(--ok-soft);color:var(--ok)' : ''}">${bad ? `<b>${bad} problem${bad > 1 ? 's' : ''} found.</b> Follow the fixes below.` : warn ? `<b>Working, with ${warn} thing${warn > 1 ? 's' : ''} to look at.</b>` : '<b>Everything is working.</b>'} <span class="small">Checked ${hhmm(r.at)}</span></div>` +
+      areas.map((a) => `<div class="panel" style="margin-bottom:12px"><h2>${esc(a)}</h2><div class="body">${r.checks.filter((c) => c.area === a).map((c) => `<div class="check"><span class="sd ${c.ok === true ? 'ok' : c.ok === 'warn' ? 'warn' : 'bad'}"></span><div><b>${esc(c.name)}</b> <span class="muted">— ${esc(c.detail)}</span>${c.ok !== true && c.fix ? `<div class="fix">${esc(c.fix)}</div>` : ''}</div><div>${c.ok !== true && c.action ? `<button class="btn small" onclick="fix('${esc(c.action)}')">${{ 'restart-whatsapp': 'Restart WhatsApp', 'clear-stuck-searches': 'Clear stuck searches', relearn: 'Relearn style', 'set-name': 'Set name' }[c.action] || 'Fix'}</button>` : ''}</div></div>`).join('')}</div></div>`).join('');
   } catch (err) {
     $('#diagOut').innerHTML = `<div class="banner bad">⚠️ Diagnostics couldn't run: ${esc(err.message)}. Is the bot still running in Terminal?</div>`;
   } finally { $('#diagRun').disabled = false; }

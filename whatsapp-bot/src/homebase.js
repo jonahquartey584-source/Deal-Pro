@@ -7,8 +7,9 @@
 //     (lead → contacted → proposal) so a stage you set by hand (won, lost) is never undone,
 //     and a follow-up date is set at each step so the dashboard shows who is due or overdue
 //   - each step (criteria received, pack sent, wants to proceed…) is logged as contact activity
-//   - every investor is also a step in the plan, so the dashboard's "next steps" show them
-//   - anything you have to answer yourself becomes a to-do for today
+// Qp Homebase only lets other programs change the CRM (to-dos, tasks, plans and the timetable
+// are the app's own), so the bot keeps to the CRM: booked calls become CRM follow-ups on that
+// day (they show on My day) with a "call booked" activity.
 // If the planner isn't running, every call quietly does nothing and the bot keeps working.
 
 const STAGE = { new: 'lead', searching: 'lead', nodeals: 'lead', sent: 'contacted', ready: 'proposal' };
@@ -55,37 +56,25 @@ export function createHomebase(config, log = console) {
     }
   }
 
-  /** Find the "Deal sourcing" dashboard and make sure it has both a plan and a CRM business. */
+  /** Find the "Deal sourcing" dashboard's CRM business (creating it if needed, with the dashboard's name). */
   async function resolve() {
     const name = dashboardName();
-    if (ids && key(ids.name) === key(name)) {
-      return ids;
-    }
+    if (ids && key(ids.name) === key(name)) return ids;
     let dash = null;
     try {
       const { dashboards } = await api('GET', '/api/crm/dashboards');
       dash = dashboards.find((d) => key(d.name) === key(name)) || null;
     } catch (err) {
-      if (err.status !== 404) throw err; // an older Qp Homebase without dashboards: fall back below
+      if (err.status !== 404) throw err; // an older Qp Homebase without dashboards
     }
-    let planId = dash?.planId || null;
-    let businessId = dash?.businessId || null;
     const title = dash?.name || name;
-
-    if (!planId) {
-      const { plans } = await api('GET', '/api/plans');
-      planId =
-        plans.find((p) => key(p.title) === key(title))?.id ||
-        (await api('POST', '/api/plans', { title, emoji: '🏘️', business: true, goal: 'Find deals for every investor who messages on WhatsApp, send them a deal pack, and get them to move forward.', steps: [] })).id;
-    }
+    let businessId = dash?.businessId || null;
     if (!businessId) {
       const { businesses } = await api('GET', '/api/crm');
       businessId = businesses.find((b) => key(b.name) === key(title))?.id || (await api('POST', '/api/crm/businesses', { name: title, emoji: '🏘️' })).id;
     }
-    // Make sure the plan always shows as a business dashboard.
-    await api('PATCH', `/api/plans/${planId}`, { business: true }).catch(() => {});
-    ids = { name: title, planId, businessId };
-    lastStatus = { connected: true, dashboard: title, planId, businessId, error: null };
+    ids = { name: title, planId: dash?.planId || null, businessId };
+    lastStatus = { connected: true, dashboard: title, planId: ids.planId, businessId, error: null };
     return ids;
   }
 
@@ -111,29 +100,8 @@ export function createHomebase(config, log = console) {
         return lastStatus;
       }),
 
-    /** Add or update this investor's step in the Deal sourcing plan. Returns the step id. */
-    upsertStep: (lead, text, { done = false } = {}) =>
-      safely('update the Deal sourcing plan', async () => {
-        const { planId } = await resolve();
-        let plan;
-        try {
-          plan = await api('GET', `/api/plans`).then((r) => r.plans.find((p) => p.id === planId));
-        } catch {
-          plan = null;
-        }
-        if (!plan) {
-          ids = null; // the plan was deleted: find or make it again
-          return null;
-        }
-        const steps = plan.steps.map((s) => ({ id: s.id, text: s.text, done: s.done, due: s.due }));
-        const i = lead.stepId ? steps.findIndex((s) => s.id === lead.stepId) : -1;
-        const due = today(FOLLOW_UP_DAYS[lead.stage || 'new'] ?? 1);
-        if (i >= 0) steps[i] = { ...steps[i], text, done, due: done ? steps[i].due : due };
-        else steps.push({ text, done, due });
-        const updated = await api('PATCH', `/api/plans/${planId}`, { steps });
-        const step = i >= 0 ? updated.steps.find((s) => s.id === lead.stepId) : updated.steps[updated.steps.length - 1];
-        return step?.id ?? null;
-      }),
+    /** Plans belong to Qp Homebase itself (other programs can't change them), so this does nothing. */
+    upsertStep: async () => null,
 
     /** Add or update this investor's CRM contact on the Deal sourcing dashboard. Returns the contact id. */
     upsertContact: (lead, { name, phone, notes, stage }) =>
@@ -169,16 +137,27 @@ export function createHomebase(config, log = console) {
     logActivity: (contactId, text, type = 'message') =>
       contactId ? safely('log CRM activity', () => api('POST', `/api/crm/contacts/${contactId}/activities`, { type, text })) : null,
 
-    /** Put a call in the Qp Homebase timetable (date YYYY-MM-DD, start HH:MM). Returns the item id. */
-    addCall: ({ title, date, start, minutes = 30, notes = '' }) =>
-      safely('add the call to your timetable', async () => {
-        const [h, m] = start.split(':').map(Number);
-        const endMin = h * 60 + m + (Number(minutes) || 30);
-        const end = `${String(Math.floor(endMin / 60) % 24).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
-        return (await api('POST', '/api/schedule', { title, date, start, end, notes, priority: 'high', source: 'whatsapp-bot' })).id;
+    /**
+     * A booked call: the contact's CRM follow-up is set to that day (it shows on My day) and a
+     * "call booked" activity is logged. Creates the contact if needed. Returns the contact id.
+     */
+    addCall: ({ contactId, name, phone, date, start, minutes = 30, notes = '' }) =>
+      safely('add the call to the CRM', async () => {
+        const { businessId } = await resolve();
+        let id = contactId;
+        if (id) {
+          try {
+            await api('PATCH', `/api/crm/contacts/${id}`, { followUp: date });
+          } catch {
+            id = null; // deleted in the planner
+          }
+        }
+        if (!id) id = (await api('POST', '/api/crm/contacts', { name, phone: phone ? `+${String(phone).replace(/\D/g, '')}` : '', businessId, stage: 'contacted', source: 'WhatsApp', tags: ['whatsapp-bot'], followUp: date, notes })).id;
+        await api('POST', `/api/crm/contacts/${id}/activities`, { type: 'call', text: `📞 Call booked: ${date} at ${start} (${minutes} min)${notes ? `\n${notes}` : ''}`, followUp: date });
+        return id;
       }),
 
-    /** A to-do for today, e.g. "Respond to Sam about a JV". */
-    addTodo: (text) => safely('add a to-do', async () => (await api('POST', '/api/todos', { text, scope: 'day' })).id),
+    /** To-dos belong to Qp Homebase itself (other programs can't add them), so this does nothing. */
+    addTodo: async () => null,
   };
 }
