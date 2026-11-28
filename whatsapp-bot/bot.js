@@ -16,7 +16,7 @@ import { createActivity } from './src/activity.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
 import OpenAI from 'openai';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { renderChatPng } from './src/snapshot.js';
 import { loadStyle, saveStyle, collectSamples, addSample, textOf, sample } from './src/style.js';
 import { profilePaths, readProfileArg, currentUserAgent, saveAndOpenQr, removeQrImage, normalisePhone } from './src/login.js';
@@ -29,7 +29,10 @@ try {
   const other = Number(fs.readFileSync(paths.lock, 'utf8'));
   if (other && other !== process.pid) {
     process.kill(other, 0); // throws if that copy is no longer running
-    console.error(`\nThe bot for this number is already running (process ${other}). Use that one, or stop it first (Ctrl + C in its window).\n`);
+    // Make sure that process really is this bot (process numbers get reused after a restart).
+    const cmd = execFileSync('ps', ['-p', String(other), '-o', 'command='], { encoding: 'utf8' }).trim();
+    if (!/bot\.js/.test(cmd)) throw new Error('stale lock');
+    console.error(`\nThe bot for this number is already running (process ${other}). Use that one, or stop it first: Ctrl + C in its window, or run:  kill ${other}\n`);
     process.exit(1);
   }
 } catch {
@@ -999,7 +1002,8 @@ async function handleChat(chat, person) {
 
   const recent = await chat.fetchMessages({ limit: 25 });
   const theirNew = [];
-  for (let i = recent.length - 1; i >= 0 && !recent[i].fromMe; i--) theirNew.unshift(describe(recent[i]));
+  // Their messages since your last reply (call logs and WhatsApp notices don't count).
+  for (let i = recent.length - 1; i >= 0 && !recent[i].fromMe; i--) if (PERSON_TYPES.has(recent[i].type)) theirNew.unshift(describe(recent[i]));
   const latest = theirNew.join('\n') || '(no new text)';
   console.log(`${person.name}: ${clip(latest, 80)}  →  ${decision.action} (${decision.reason})`);
 
@@ -1354,7 +1358,10 @@ const BOT_VERSION = (() => {
 let latestVersion = null;
 async function checkLatest() {
   try {
-    const res = await fetch(`https://raw.githubusercontent.com/jonahquartey584-source/Deal-Pro/claude/keen-cerf-1ok1pd/whatsapp-bot/package.json?t=${Date.now()}`, { signal: AbortSignal.timeout(10_000) });
+    const shaRes = await fetch('https://api.github.com/repos/jonahquartey584-source/Deal-Pro/commits/claude%2Fkeen-cerf-1ok1pd', { headers: { Accept: 'application/vnd.github.sha' }, signal: AbortSignal.timeout(10_000) });
+    const sha = shaRes.ok ? (await shaRes.text()).trim() : '';
+    const ref = /^[0-9a-f]{40}$/.test(sha) ? sha : 'claude/keen-cerf-1ok1pd';
+    const res = await fetch(`https://raw.githubusercontent.com/jonahquartey584-source/Deal-Pro/${ref}/whatsapp-bot/package.json`, { signal: AbortSignal.timeout(10_000) });
     if (res.ok) latestVersion = (await res.json()).version || null;
   } catch {
     // offline: try again later

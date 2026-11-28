@@ -8,7 +8,21 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASE = 'https://raw.githubusercontent.com/jonahquartey584-source/Deal-Pro/claude/keen-cerf-1ok1pd/whatsapp-bot';
+const REPO = 'jonahquartey584-source/Deal-Pro';
+const BRANCH = 'claude/keen-cerf-1ok1pd';
+let BASE = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/whatsapp-bot`;
+
+// GitHub caches files by branch name for a few minutes, so look up the exact latest commit
+// and download from that (always the newest files).
+async function pinLatestCommit() {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/commits/${encodeURIComponent(BRANCH)}`, { headers: { Accept: 'application/vnd.github.sha' }, signal: AbortSignal.timeout(15_000) });
+    const sha = (await res.text()).trim();
+    if (res.ok && /^[0-9a-f]{40}$/.test(sha)) BASE = `https://raw.githubusercontent.com/${REPO}/${sha}/whatsapp-bot`;
+  } catch {
+    // fall back to the branch name
+  }
+}
 
 async function get(file) {
   const res = await fetch(`${BASE}/${file}?t=${Date.now()}`, { cache: 'no-store' });
@@ -25,6 +39,7 @@ const current = (() => {
 })();
 
 try {
+  await pinLatestCommit();
   const latest = JSON.parse((await get('package.json')).toString()).version;
   const files = (await get('FILES')).toString().split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   if (!files.includes('bot.js')) throw new Error('the file list looks wrong, nothing was changed');
