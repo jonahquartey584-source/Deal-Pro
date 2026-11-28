@@ -49,10 +49,10 @@
   "qpHomebase": {
     "enabled": true,
     "url": "http://localhost:4321",
-    "plan": "Deal sourcing",
-    "crmBusiness": "Deal sourcing"
+    "dashboard": "Deal sourcing",
+    "dealValue": 0
   },
-  "_qpHomebase_help": "Keeps the Qp Homebase planner app in step: each investor becomes a step in the 'Deal sourcing' plan and a CRM contact (lead → contacted → proposal), and anything you need to answer becomes a to-do for today.",
+  "_qpHomebase_help": "Connects to the CRM dashboard with this exact name in Qp Homebase (its plan + CRM business). Each investor becomes a CRM contact there (stage only moves forward: lead → contacted → proposal; won/lost stay as you set them), with follow-up dates and activity for each step, plus a step in the plan. Anything you need to answer becomes a to-do for today. dealValue: optional £ value per investor (e.g. your sourcing fee) so the dashboard shows a pipeline value.",
 
   "leadTasks": {
     "enabled": true,

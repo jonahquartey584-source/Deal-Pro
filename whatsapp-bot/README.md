@@ -42,12 +42,20 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
-**Kept in step with the Qp Homebase planner app** (`localhost:4321`, on the same Mac):
+**Connected to the "Deal sourcing" dashboard in Qp Homebase's CRM** (the planner app at `localhost:4321`, on the same Mac)
 
-- **Deal sourcing plan:** each investor becomes a step in the plan. The step updates as things move: 📋 criteria → 🔎 searching → 📦 pack sent → 🎯 wants to proceed.
-- **CRM:** each investor becomes a contact under the business "Deal sourcing". Their stage moves lead → contacted → proposal, and their criteria and the packs sent are in the notes.
-- **To-dos:** today's list gets anything you have to answer yourself, such as JV and Qp Digital messages, holds, and clients ready to go ahead.
-- **If the planner isn't open:** the bot carries on and the planner simply isn't updated.
+In Qp Homebase, a CRM dashboard joins a plan and a CRM business that have the same name. The bot finds the dashboard called **Deal sourcing**, with any capitals, and works with both halves. If one half is missing, it creates it with the same name so they join.
+
+- **CRM pipeline:** every investor is a contact on that dashboard.
+  - Their stage moves forward on its own: lead → contacted (pack sent) → proposal (wants to go ahead).
+  - It never undoes a stage you set yourself, such as won or lost.
+  - Each step sets a follow-up date, so the dashboard shows who's due or overdue.
+  - Set `dealValue` (e.g. your sourcing fee) to see a pipeline value.
+- **Activity feed:** every step is logged on the contact: new investor and their criteria, deal pack sent (with the deals), no deals found, wants to move forward.
+- **Next steps:** every investor is also a step in the plan, showing where they are (📋 → 🔎 → 📦 → 🎯).
+- **To-dos:** today's list gets anything you have to answer yourself.
+- **If your dashboard has another name:** set `"qpHomebase": { "dashboard": "…" }` in `config.business.json` to its exact name.
+- **If the planner isn't open:** the bot carries on, and the bot's own dashboard and diagnostics tell you it's not connected.
 
 You can change the business details, the topics it leaves to you, and the reply delay in `config.business.json`.
 

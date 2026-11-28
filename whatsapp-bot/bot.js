@@ -215,6 +215,7 @@ async function trackLead(chatId, person, lead) {
   leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
   saveJson(paths.leads, leads);
   await syncHomebase(chatId);
+  await homebase.logActivity(leads[chatId].contactId, `${isNew ? 'New investor from WhatsApp' : 'Updated criteria'}:\n${criteriaText(details)}`);
   activity.log('client', `${isNew ? 'New client' : 'Client updated'}: ${person.name} — ${short(details) || 'criteria so far: ' + Object.values(details).join(', ')}`, { chatId });
   const labels = { lookingFor: 'Looking for', strategy: 'Strategy', areas: 'Areas', budget: 'Budget', timeline: 'Timeline', finance: 'Finance', notes: 'Notes' };
   const lines = Object.entries(details).map(([k, v]) => `• *${labels[k]}:* ${v}`).join('\n');
@@ -276,6 +277,7 @@ async function brokerStep(chat, person, result, recent) {
     waitingOnYou.set(chatId, true);
     await syncHomebase(chatId);
     await homebase.addTodo(`Call ${L.name} — wants to proceed with ${L.proceedWith}`);
+    await homebase.logActivity(L.contactId, `🎯 Wants to move forward with ${L.proceedWith}`);
     activity.log('client', `🎯 ${L.name} wants to move forward with ${L.proceedWith}`, { chatId });
     const picture = await chatPicture(person, recent, 'Ready to move forward');
     await alert(chatId, person.name, `🎯 *${person.name} wants to move forward* with ${L.proceedWith}.
@@ -335,6 +337,7 @@ ${criteriaText(L.details)}`);
     saveJson(paths.leads, leads);
     await syncHomebase(chatId);
     await homebase.addTodo(`Find deals for ${L.name} (${short(L.details)}) — the search found none`);
+    await homebase.logActivity(L.contactId, `Claude search found no live deals yet: ${clip(res.summary, 500)}`, 'note');
     await tellMe(`⚠️ No live deals found for *${L.name}* yet.
 ${res.summary}
 
@@ -372,6 +375,7 @@ _They haven't been told. The bot searches again if they change what they want or
 
   L.packs = [...(L.packs ?? []), { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) }];
   activity.log('pack', `📦 Deal pack #${L.packs.length} (${res.deals.length} deals) sent to ${L.name}`, { chatId });
+  await homebase.logActivity(L.contactId, `📦 Deal pack #${L.packs.length} sent on WhatsApp:\n${res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}`).join('\n')}`);
   L.stage = 'sent';
   saveJson(paths.leads, leads);
   await syncHomebase(chatId);
@@ -863,16 +867,12 @@ async function refreshServices() {
   } catch {
     // not signed in, or an older Claude Code
   }
-  let planner = false;
-  try {
-    planner = (await fetch(`${(config.qpHomebase?.url || 'http://localhost:4321').replace(/\/+$/, '')}/api/health`, { signal: AbortSignal.timeout(4000) })).ok;
-  } catch {
-    planner = false;
-  }
+  const hb = homebase.enabled ? await homebase.check() : null;
+  const planner = !!hb;
   services = {
     checkedAt: new Date().toISOString(),
     claude: { installed: !ver.err, version: ver.out.trim(), loggedIn },
-    planner: { enabled: homebase.enabled, reachable: planner, url: config.qpHomebase?.url || 'http://localhost:4321' },
+    planner: { enabled: homebase.enabled, reachable: planner, url: homebase.url(), dashboard: homebase.dashboardName, linked: !!(hb?.planId && hb?.businessId) },
   };
 }
 refreshServices();
@@ -1064,7 +1064,10 @@ const dashboardApi = {
     const lastFail = searchRuns.filter((r) => r.status === 'failed').at(-1);
     if (lastFail && Date.now() - Date.parse(lastFail.finishedAt) < 24 * 3_600_000) warn('Claude (deal search)', 'Recent search failure', `${lastFail.name}: ${lastFail.error}`, /limit/i.test(lastFail.error) ? 'Your Claude weekly limit was reached. It works again after it resets, or set broker.model to "sonnet" to use less.' : 'Check the error. Use "Run search" on the client to try again.');
 
-    if (homebase.enabled) add('Qp Homebase planner', 'Planner app reachable', services.planner.reachable, services.planner.reachable ? services.planner.url : `Can't reach ${services.planner.url}`, 'Start Qp Homebase on this Mac (it normally runs at localhost:4321).');
+    if (homebase.enabled) {
+      add('Qp Homebase planner', 'Planner app reachable', services.planner.reachable, services.planner.reachable ? services.planner.url : `Can't reach ${services.planner.url}`, 'Start Qp Homebase on this Mac (it normally runs at localhost:4321).');
+      if (services.planner.reachable) add('Qp Homebase planner', `"${services.planner.dashboard}" CRM dashboard`, services.planner.linked, services.planner.linked ? 'Connected: investors go to its CRM pipeline, plan steps and activity' : 'Not connected', `In Qp Homebase, make sure the CRM dashboard is called "${services.planner.dashboard}" (or set "qpHomebase": { "dashboard": "…" } in the settings to its exact name).`);
+    }
     else warn('Qp Homebase planner', 'Planner sync', 'Turned off in the settings');
 
     add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
