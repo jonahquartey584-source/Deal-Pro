@@ -20,6 +20,7 @@ export function profilePaths(here, profile) {
     schedule: path.join(here, `schedule${suffix}.json`),
     leads: path.join(here, `leads${suffix}.json`),
     searches: path.join(here, `searches${suffix}.json`),
+    alerts: path.join(here, `alerts${suffix}.json`),
     activity: path.join(here, `activity${suffix}.jsonl`),
     packsDir: path.join(here, 'packs'),
     authDir: path.join(here, '.wwebjs_auth'),

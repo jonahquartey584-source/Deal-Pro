@@ -220,6 +220,8 @@ let S = null;
 let logItems = [];
 let currentTab = 'overview';
 let stageFilter = '';
+let lastApKey = null;
+let lastNyKey = null;
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = 'none'), 3500); }
 async function api(path, body) {
@@ -304,27 +306,31 @@ function render() {
   $('#apprCount').style.display = ap.length ? '' : 'none'; $('#apprCount').textContent = ap.length;
   const tabBtn = document.querySelector('#tabs button[data-tab="overview"]');
   tabBtn.innerHTML = `Overview${ap.length ? `<span class="count">${ap.length}</span>` : ''}`;
-  const focused = document.activeElement && document.activeElement.closest('#approvals');
-  if (!focused) {
+  // Only redraw when the list actually changes, so a click or your edits are never lost mid-redraw.
+  const apKey = JSON.stringify(ap.map((a) => [a.n, a.draft]));
+  if (apKey !== lastApKey) {
+    lastApKey = apKey;
     $('#approvals').innerHTML = ap.length ? ap.map((a) => `<div class="item">
         <div class="top"><b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
         <div class="quote">${esc(a.latest || '')}</div>
         <label>${a.draft.length ? 'Draft reply (edit it if you like)' : 'No draft — write the reply'}</label>
         <textarea id="d${a.n}">${esc(a.draft.join('\n'))}</textarea>
         <div class="row" style="margin-top:8px">
-          ${a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true)">✅ Approve &amp; send</button>` : ''}
-          <button class="btn" onclick="approve(${a.n}, false)">Send what's in the box</button>
-          <button class="btn danger" onclick="skip(${a.n})">Skip</button>
+          ${a.draft.length ? `<button class="btn primary" onclick="approve(${a.n}, true, 'd', this)">✅ Approve &amp; send</button>` : ''}
+          <button class="btn" onclick="approve(${a.n}, false, 'd', this)">Send what's in the box</button>
+          <button class="btn danger" onclick="skip(${a.n}, this)">Skip</button>
         </div></div>`).join('') : '<div class="empty">Nothing waiting. New deal-sourcing chats from new numbers are answered instantly; everything else lands here.</div>';
   }
 
   const ny = s.needsYou;
-  if (!(document.activeElement && document.activeElement.closest('#needsYou'))) {
+  const nyKey = JSON.stringify(ny.map((a) => a.n));
+  if (nyKey !== lastNyKey) {
+    lastNyKey = nyKey;
     $('#needsYou').innerHTML = ny.length ? ny.map((a) => `<div class="item">
       <div class="top"><b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
       <div class="quote">${esc((a.body || '').replace(/\*/g, ''))}</div>
       <textarea id="r${a.n}" placeholder="Type your reply to ${esc(a.name)}…"></textarea>
-      <div class="row" style="margin-top:8px"><button class="btn primary" onclick="approve(${a.n}, false, 'r')">Send reply</button><button class="btn" onclick="skip(${a.n})">Dealt with it</button></div></div>`).join('') : '<div class="empty">Nothing needs you right now.</div>';
+      <div class="row" style="margin-top:8px"><button class="btn primary" onclick="approve(${a.n}, false, 'r', this)">Send reply</button><button class="btn" onclick="skip(${a.n}, this)">Dealt with it</button></div></div>`).join('') : '<div class="empty">Nothing needs you right now.</div>';
   }
 
   renderClients();
@@ -425,13 +431,33 @@ async function removeClient(chatId) {
 }
 
 // ---------- approvals ----------
-async function approve(n, asDraft, prefix = 'd') {
+async function approve(n, asDraft, prefix = 'd', btn) {
   const box = $('#' + prefix + n);
-  const text = asDraft ? '✅' : (box?.value || '').trim();
-  if (!asDraft && !text) return toast('Type a reply first');
-  try { await api('/api/approve', { n, text }); toast('Sent'); box?.blur(); refresh(); } catch (err) { toast(err.message); }
+  // If you edited the draft, send your edited version.
+  const edited = prefix === 'd' && box && S?.approvals.find((a) => a.n === n)?.draft.join('\n') !== box.value.trim();
+  const text = asDraft && !edited ? '✅' : (box?.value || '').trim();
+  if (!text) return toast('Type a reply first');
+  const item = btn?.closest('.item');
+  item?.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  if (btn) btn.textContent = 'Sending…';
+  try {
+    await api('/api/approve', { n, text });
+    toast(`Sent to ${S?.approvals.find((a) => a.n === n)?.name || S?.needsYou.find((a) => a.n === n)?.name || 'them'}`);
+    if (item) item.style.opacity = '.4';
+    lastApKey = lastNyKey = null;
+    refresh();
+  } catch (err) {
+    toast(err.message);
+    item?.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    if (btn) btn.textContent = 'Try again';
+  }
 }
-async function skip(n) { try { await api('/api/skip', { n }); toast('Done — nothing sent'); refresh(); } catch (err) { toast(err.message); } }
+async function skip(n, btn) {
+  const item = btn?.closest('.item');
+  item?.querySelectorAll('button').forEach((b) => (b.disabled = true));
+  try { await api('/api/skip', { n }); toast('Done — nothing sent'); lastApKey = lastNyKey = null; refresh(); }
+  catch (err) { toast(err.message); item?.querySelectorAll('button').forEach((b) => (b.disabled = false)); }
+}
 async function setMode(mode) { try { await api('/api/mode', { mode }); toast(mode === 'off' ? 'Bot paused' : 'Bot resumed'); refresh(); } catch (err) { toast(err.message); } }
 $('#modeBtn').addEventListener('click', () => setMode(S?.mode === 'off' ? 'auto' : 'off'));
 

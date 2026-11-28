@@ -72,9 +72,17 @@ let waStatus = 'starting'; // starting | waiting-for-scan | linking | ready | di
 let lastQr = null;
 let lastCode = null;
 fs.mkdirSync(paths.packsDir, { recursive: true });
-const alerts = new Map(); // alert message id -> { chatId, name }
-const alertsByNo = new Map(); // alert number -> { chatId, name }
+const alerts = new Map(); // alert message id -> target (so a swipe-reply in Qp Homebase finds it)
+const alertsByNo = new Map(); // alert number -> { chatId, name, draft?, handled?, … }
 let alertNo = 1;
+// Alerts and drafts are saved, so they can still be approved after the bot restarts.
+for (const t of loadJson(paths.alerts, [])) {
+  if (t.handled && Date.now() - Date.parse(t.at) > 7 * 86_400_000) continue;
+  alertsByNo.set(t.n, t);
+  if (t.msgId) alerts.set(t.msgId, t);
+  alertNo = Math.max(alertNo, t.n + 1);
+}
+const saveAlerts = () => saveJson(paths.alerts, [...alertsByNo.values()].slice(-500));
 const inbox = []; // messages since the last digest
 let saveTimer;
 
@@ -142,19 +150,22 @@ async function alert(chatId, name, body, picture, extra = {}) {
   }
   sent ??= await tellMe(text);
   const target = { chatId, name, n, at: new Date().toISOString(), body, ...extra };
+  if (sent?.id?._serialized) target.msgId = sent.id._serialized;
   if (!extra.draft) activity.log('alert', body.split('\n')[0].replace(/\*/g, ''), { chatId, n });
   alertsByNo.set(n, target);
-  if (sent?.id?._serialized) alerts.set(sent.id._serialized, target);
+  if (target.msgId) alerts.set(target.msgId, target);
+  saveAlerts();
   return n;
 }
 
 /** Business number, approval mode: post a drafted reply to Qp Homebase and send nothing until you approve it. */
 const awaitingApproval = new Set(); // chats with a draft waiting for you (so the planner gets one to-do, not many)
-async function askApproval(chatId, person, result, recent, latest) {
+async function askApproval(chatId, person, result, recent, latest, note = '') {
   const draft = result?.action === 'reply' ? result.messages.map((m) => m.trim()).filter(Boolean) : [];
   // A newer message replaces any older draft for this chat, so a stale reply can't be sent.
   for (const t of alertsByNo.values()) if (t.chatId === chatId && t.draft && !t.handled) Object.assign(t, { handled: true, superseded: true });
-  const why = result?.action === 'hold' ? `\n_(${result.reason || 'needs you'})_` : '';
+  saveAlerts();
+  const why = result?.action === 'hold' ? `\n_(${result.reason || 'needs you'})_` : result?.action === 'notify' ? `\n_(${result.topic}: ${result.about})_` : note ? `\n_(${note})_` : '';
   const picture = await chatPicture(person, recent, 'Waiting for your approval');
   await alert(
     chatId,
@@ -553,10 +564,17 @@ const PERSON_TYPES = new Set(['chat', 'image', 'video', 'ptt', 'audio', 'documen
 client.on('message', (msg) => {
   if (msg.fromMe || msg.isStatus || msg.from === 'status@broadcast') return;
   if (/@(newsletter|broadcast)$/.test(msg.from)) return; // channels and broadcast lists
+  // You (from another number) approving or answering in the Qp Homebase group.
+  if (homebaseId && msg.from === homebaseId) {
+    if (config.approval?.othersInHomebaseCanApprove !== false) onControl(msg).catch((err) => console.error('Error handling homebase reply:', err));
+    return;
+  }
   if (!PERSON_TYPES.has(msg.type)) return;
-  // Messages that arrived while the bot was off are delivered when it starts: don't answer old ones.
+  // Messages that arrived while the bot was off are delivered when it starts: never auto-answer
+  // old ones. With approval on they become drafts for you; otherwise they're just noted.
   const ageMin = msg.timestamp ? (Date.now() / 1000 - msg.timestamp) / 60 : 0;
   if (ageMin > (config.ignoreOlderThanMinutes ?? 15)) {
+    if (config.approval?.enabled) return onIncoming(msg, { approvalOnly: true, old: Math.round(ageMin) }).catch((err) => console.error('Error handling message:', err));
     activity.log('system', `Skipped an old message (${Math.round(ageMin)} min old) from ${msg._data?.notifyName || msg.from.replace(/@.*/, '')} — answer it yourself if needed`, { chatId: msg.from });
     return;
   }
@@ -569,7 +587,7 @@ client.on('message_create', (msg) => {
   onMine(msg).catch((err) => console.error('Error handling your message:', err));
 });
 
-async function onIncoming(msg) {
+async function onIncoming(msg, opts = {}) {
   const chat = await msg.getChat();
   const chatId = chat.id._serialized;
   if (chatId === homebaseId) return;
@@ -589,12 +607,12 @@ async function onIncoming(msg) {
   const isNew = !contact.isMyContact;
   let delay;
   if (config.approval?.enabled) {
-    const instant = isNew || leads[chatId]?.auto;
+    const instant = !opts.approvalOnly && (isNew || leads[chatId]?.auto);
     delay = rand(instant ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
   } else {
     delay = config.replyAfterMinutes ? config.replyAfterMinutes * 60_000 : rand(config.replyDelaySeconds ?? [10, 40]);
   }
-  scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || msg.from, isNew });
+  scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || msg.from, isNew, approvalOnly: !!opts.approvalOnly || !!schedule[chatId]?.approvalOnly });
 }
 
 function scheduleReply(chatId, entry) {
@@ -609,7 +627,7 @@ function scheduleReply(chatId, entry) {
       saveJson(paths.schedule, schedule);
       try {
         const chat = await client.getChatById(chatId);
-        await handleChat(chat, { name: entry.name, number: entry.number, isNew: entry.isNew });
+        await handleChat(chat, { name: entry.name, number: entry.number, isNew: entry.isNew, approvalOnly: entry.approvalOnly });
       } catch (err) {
         console.error('Error replying:', err);
       }
@@ -634,6 +652,10 @@ async function handleChat(chat, person) {
   const latest = theirNew.join('\n') || '(no new text)';
   console.log(`${person.name}: ${clip(latest, 80)}  →  ${decision.action} (${decision.reason})`);
 
+  // With approval on, anyone who isn't a new deal-sourcing number gets a draft for you to approve,
+  // whatever else is going on in the chat (nothing is sent without you, so it's always safe).
+  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || person.isNew));
+  if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (decision.action === 'ignore' || !theirNew.length) return;
   if (decision.action === 'forward') {
     if (config.notifyMe !== false) await alert(chatId, person.name, `*${person.name}*: ${clip(latest)}\n_(${decision.reason})_`, await chatPicture(person, recent, decision.reason));
@@ -656,12 +678,16 @@ async function handleChat(chat, person) {
   } catch (err) {
     console.error('AI request failed:', err.message);
     activity.log('error', `AI reply for ${person.name} failed: ${err.message}`, { chatId });
+    if (approvalOnly) return askApproval(chatId, person, null, recent, latest, `couldn't write a draft: ${err.message}`);
     await alert(chatId, person.name, `*${person.name}*: ${clip(latest)}\n_(couldn't auto-reply: ${err.message})_`);
     return;
   }
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
 
+  if (result?.action === 'notify' && approvalOnly) {
+    return askApproval(chatId, person, result.suggestedReply ? { ...result, action: 'reply', messages: [result.suggestedReply] } : result, recent, latest, `${result.topic}: ${result.about}`);
+  }
   if (result?.action === 'notify') {
     // A topic you always answer yourself (e.g. joint ventures, Qp Digital): no reply, just tell you.
     const topic = (config.notifyTopics ?? []).find((t) => t.name.toLowerCase() === (result.topic || '').toLowerCase());
@@ -677,7 +703,7 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = leads[chatId]?.auto || (person.isNew && result?.isDealSourcing);
+    const auto = !person.approvalOnly && (leads[chatId]?.auto || (person.isNew && result?.isDealSourcing));
     if (!auto) return askApproval(chatId, person, result, recent, latest);
     if (leads[chatId] && !leads[chatId].auto) {
       leads[chatId].auto = true;
@@ -707,21 +733,25 @@ async function handleChat(chat, person) {
   await brokerStep(chat, person, result, recent);
 }
 
+/** A command or a swipe-reply to an alert, typed in Qp Homebase (or your own chat). */
+async function onControl(msg) {
+  const body = (msg.body || '').trim();
+  if (!body || body.startsWith(BOT_TAG)) return;
+  if (body.startsWith('!')) return handleCommand(body);
+  if (msg.hasQuotedMsg) {
+    const quoted = await msg.getQuotedMessage();
+    const target = alerts.get(quoted?.id?._serialized);
+    if (target) return answer(target, body);
+    if (quoted?.fromMe && (quoted.body || '').startsWith(BOT_TAG)) return tellMe("I couldn't match that reply to a waiting message. Use the dashboard, or !reply N <text> with the alert number.");
+  }
+}
+
 async function onMine(msg) {
   const chat = await msg.getChat();
   const chatId = chat.id._serialized;
   const body = (msg.body || '').trim();
 
-  if (await isControlChat(chat)) {
-    if (body.startsWith(BOT_TAG)) return;
-    if (body.startsWith('!')) return handleCommand(body);
-    if (msg.hasQuotedMsg) {
-      const quoted = await msg.getQuotedMessage();
-      const target = alerts.get(quoted?.id?._serialized);
-      if (target) return answer(target, body);
-    }
-    return;
-  }
+  if (await isControlChat(chat)) return onControl(msg);
 
   // A message in a normal chat: either the bot sent it, or you typed it yourself.
   if (msg.hasMedia && botMedia.has(chatId)) {
@@ -735,6 +765,13 @@ async function onMine(msg) {
   }
   youRepliedAt.set(chatId, new Date());
   waitingOnYou.delete(chatId);
+  let cleared = false;
+  for (const t of alertsByNo.values()) if (t.chatId === chatId && !t.handled) Object.assign(t, { handled: true, answeredDirectly: true }), (cleared = true);
+  if (cleared) {
+    awaitingApproval.delete(chatId);
+    saveAlerts();
+    activity.log('approved', `You replied to ${chat.name} yourself, so its waiting draft was cleared`, { chatId });
+  }
   clearTimeout(reminders.get(chatId));
   clearTimeout(pending.get(chatId)); // you've answered, so drop any reply the bot had queued
   if (schedule[chatId]) {
@@ -760,10 +797,9 @@ async function answer(target, rawText) {
     botSends.add(`${target.chatId}|${m}`);
     await chat.sendMessage(m);
   }
-  if (target.draft) {
-    target.handled = true;
-    awaitingApproval.delete(target.chatId);
-  }
+  for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
+  awaitingApproval.delete(target.chatId);
+  saveAlerts();
   waitingOnYou.delete(target.chatId);
   clearTimeout(reminders.get(target.chatId));
   if (!approved) {
@@ -817,6 +853,7 @@ async function handleCommand(body) {
       if (!target) return tellMe(`No alert #${rest[0] ?? ''}.`);
       target.handled = true;
       awaitingApproval.delete(target.chatId);
+      saveAlerts();
       return tellMe(`OK, nothing sent to ${target.name}.`);
     }
     case '!done': {
@@ -897,10 +934,12 @@ const dashboardApi = {
       .filter((t) => t.draft && !t.handled)
       .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, draft: t.draft, latest: t.latest, at: t.at }))
       .reverse();
+    // The latest open alert per person (reminders repeat, so show each person once).
+    const seen = new Set();
     const needsYou = [...alertsByNo.values()]
-      .filter((t) => !t.draft && !t.handled && waitingOnYou.get(t.chatId))
-      .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, body: t.body, at: t.at }))
       .reverse()
+      .filter((t) => !t.draft && !t.handled && Date.now() - Date.parse(t.at) < 7 * 86_400_000 && !seen.has(t.chatId) && seen.add(t.chatId))
+      .map((t) => ({ n: t.n, chatId: t.chatId, name: t.name, body: t.body, at: t.at }))
       .slice(0, 30);
     const clients = Object.entries(leads)
       .map(([chatId, L]) => ({
@@ -956,7 +995,8 @@ const dashboardApi = {
   async approve(n, text) {
     const target = alertsByNo.get(n);
     if (!target) throw new HttpError(404, `No alert #${n}`);
-    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp is not connected.');
+    if (target.handled) throw new HttpError(409, target.superseded ? `${target.name} has sent more since — use the newer draft.` : target.answeredDirectly ? `You already replied to ${target.name} yourself.` : 'That one has already been dealt with.');
+    if (waStatus !== 'ready') throw new HttpError(409, "WhatsApp isn't connected right now, so nothing was sent. Run diagnostics.");
     await answer(target, text || '✅');
     return { ok: true };
   },
@@ -964,10 +1004,11 @@ const dashboardApi = {
   skip(n) {
     const target = alertsByNo.get(n);
     if (!target) throw new HttpError(404, `No alert #${n}`);
-    target.handled = true;
+    for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
     awaitingApproval.delete(target.chatId);
     waitingOnYou.delete(target.chatId);
     clearTimeout(reminders.get(target.chatId));
+    saveAlerts();
     activity.log('approved', `Skipped: nothing sent to ${target.name}`, { chatId: target.chatId });
     return { ok: true };
   },
