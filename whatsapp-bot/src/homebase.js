@@ -19,7 +19,9 @@ const key = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' 
 export function createHomebase(config, log = console) {
   const opts = () => config.qpHomebase ?? {};
   const enabled = opts().enabled !== false;
-  const base = () => (opts().url || 'http://localhost:4321').replace(/\/+$/, '');
+  // "localhost" can resolve to the IPv6 address (::1) first on a Mac, but Qp Homebase only listens
+  // on 127.0.0.1, so always use that address for a planner on this Mac.
+  const base = () => (opts().url || 'http://127.0.0.1:4321').replace(/\/+$/, '').replace(/^(https?:\/\/)localhost(?=[:/]|$)/i, '$1127.0.0.1');
   const dashboardName = () => opts().dashboard || opts().plan || opts().crmBusiness || config.leadTasks?.plan || 'Deal sourcing';
   let warned = false;
   let ids = null; // { name, planId, businessId }
