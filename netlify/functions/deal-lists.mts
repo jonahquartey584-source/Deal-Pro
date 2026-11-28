@@ -14,15 +14,6 @@ const store = () => getStore({ name: "deal-lists", consistency: "strong" });
 const MAX_PER_DAY = 40;
 
 const str = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").slice(0, n);
-// Compares secrets in constant time, so the key can't be guessed from response timings.
-function safeEqual(a: string, b: string) {
-  const x = new TextEncoder().encode(a);
-  const y = new TextEncoder().encode(b);
-  if (x.length !== y.length) return false;
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
-  return diff === 0;
-}
 const httpsUrl = (v: unknown) => { const u = str(v, 600); return /^https:\/\/[^\s"'<>]+$/.test(u) ? u : ""; };
 
 function clean(list: Record<string, unknown>) {
@@ -60,27 +51,6 @@ export default async (request: Request, _context: Context) => {
     if (!list) return json({ error: "This deal list is no longer available." }, 404);
     const { owner: _owner, ...pub } = list;
     return json({ list: pub });
-  }
-
-  // The owner's WhatsApp deal bot publishes pre-NDA deal pages with its own secret key
-  // (DEAL_LISTS_BOT_KEY in Netlify). Bot pages never carry listing links or photos.
-  const botKey = process.env.DEAL_LISTS_BOT_KEY || "";
-  const auth = request.headers.get("authorization") || "";
-  if (request.method === "POST" && botKey.length >= 24 && auth.startsWith("Bearer ") && safeEqual(auth.slice(7), botKey)) {
-    const body = await request.json().catch(() => null) as { list?: unknown } | null;
-    if (!body || !body.list || typeof body.list !== "object") return json({ error: "There are no deals to share." }, 400);
-    if (JSON.stringify(body.list).length > 120_000) return json({ error: "Too many deals to share in one link." }, 413);
-    const list = clean(body.list as Record<string, unknown>);
-    list.preNDA = true;
-    list.cards = list.cards.map((c) => ({ ...c, url: "", photo: "", pack: "" }));
-    if (!list.cards.length) return json({ error: "There are no deals to share." }, 400);
-    const dayKey = `count/bot/${new Date().toISOString().slice(0, 10)}`;
-    const made = Number(await store().get(dayKey)) || 0;
-    if (made >= 200) return json({ error: "The bot has shared 200 deal links today. Try again tomorrow." }, 429);
-    const listId = crypto.randomUUID();
-    await store().setJSON(`lists/${listId}`, { ...list, owner: "whatsapp-bot", createdAt: new Date().toISOString() });
-    await store().set(dayKey, String(made + 1));
-    return json({ id: listId, url: `/deals/${listId}` });
   }
 
   const user = await getUser();

@@ -10,7 +10,7 @@ import { decide, inList } from './src/rules.js';
 import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
-import { searchDeals, renderPackPdf, publishPackLink, criteriaKey, criteriaText, isReady } from './src/broker.js';
+import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
@@ -440,65 +440,59 @@ _They haven't been told. The bot searches again if they change what they want or
   }
 
   const chat = await client.getChatById(chatId);
-  const brand = config.broker?.brand || `${config.ownerName} · Property deals`;
-  const packData = { clientName: L.name, ownerName: config.ownerName, brand, details: L.details, summary: res.summary, deals: res.deals };
-  const clientPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: !!config.broker?.includeLinksForClient });
-  const ownerPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: true });
+  // Photos from the listings go inside the pack itself, so it has no links back to the listing.
+  const deals = await embedPhotos(res.deals);
+  const packData = { clientName: L.name, ownerName: config.ownerName, brand: config.broker?.brand || 'Deal Pro', details: L.details, summary: res.summary, deals };
+  // The client gets one HTML file (pre-NDA, photos included) that opens on their phone; you get a PDF with the listing links.
+  const asHtml = (config.broker?.packFormat || 'html') === 'html';
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const safe = L.name.replace(/[^\w-]+/g, '_').slice(0, 40) || 'client';
-  const files = { client: `${paths.profile}-${safe}-${stamp}-client.pdf`, owner: `${paths.profile}-${safe}-${stamp}-yours.pdf` };
-  fs.writeFileSync(path.join(paths.packsDir, files.client), Buffer.from(clientPdf, 'base64'));
+  const files = { client: `${paths.profile}-${safe}-${stamp}-client.${asHtml ? 'html' : 'pdf'}`, owner: `${paths.profile}-${safe}-${stamp}-yours.pdf` };
+  const clientData = asHtml
+    ? Buffer.from(packHtml({ ...packData, includeLinks: false }), 'utf8')
+    : Buffer.from(await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: !!config.broker?.includeLinksForClient }), 'base64');
+  const ownerPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: true });
+  fs.writeFileSync(path.join(paths.packsDir, files.client), clientData);
   fs.writeFileSync(path.join(paths.packsDir, files.owner), Buffer.from(ownerPdf, 'base64'));
+  const clientMedia = () => new MessageMedia(asHtml ? 'text/html' : 'application/pdf', clientData.toString('base64'), `Deals for ${L.name}.${asHtml ? 'html' : 'pdf'}`);
   finishRun('done', { summary: res.summary, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, url: d.listingUrl })), files });
-
-  // The client gets a pre-NDA web page on Deal Pro (no addresses, links or photos). If that
-  // can't be made (no key set, or Deal Pro unreachable) they get the PDF instead.
-  let link = null;
-  try {
-    link = await publishPackLink(config, packData);
-  } catch (err) {
-    activity.log('error', `Couldn't make the deal pack link (${err.message}), using the PDF instead`, { chatId });
-  }
 
   const recent = await chat.fetchMessages({ limit: 20 });
   const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) }));
   const first = !(L.packs ?? []).length;
-  const what = link ? `a link to a page with ${res.deals.length} deals` : `a PDF deal pack with ${res.deals.length} deals`;
+  const what = `a deal pack with ${res.deals.length} deals and photos (a file that opens in their browser)`;
   let note =
     (await writeAsOwner({
       config,
       styleGuide: style.guide,
       contactName: L.name,
       history,
-      instruction: `You're sending them ${what} that match what they asked for (${short(L.details)}). Say so briefly and ask them to have a look and tell you which ones they like${first ? '' : ', since these are new ones'}. Don't list the deals${link ? ' and don\'t write any link: it is added on its own line after your message' : ''}.`,
+      instruction: `You're sending them ${what} that match what they asked for (${short(L.details)}). Say so briefly and ask them to have a look and tell you which ones they like${first ? '' : ', since these are new ones'}. Don't list the deals.`,
     }).catch(() => null)) || `Found ${res.deals.length} deals that match what you're after, have a look and let me know which ones you like 👇`;
-  if (link) note = `${note.replace(/https?:\/\/\S+/g, '').trim()}\n${link}`;
 
-  const pack = { at: new Date().toISOString(), files, link, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) };
+  const pack = { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) };
   const list = res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}\n   ${d.listingUrl}`).join('\n');
   // New deal-sourcing chats get it straight away; anyone else's pack waits for your approval.
   const auto = L.auto || !config.approval?.enabled;
   if (auto) {
     await botSend(chat, note);
-    if (!link) {
-      botMedia.add(chatId);
-      await client.sendMessage(chatId, new MessageMedia('application/pdf', clientPdf, `Deals for ${L.name}.pdf`), { sendMediaAsDocument: true });
-    }
+    botMedia.add(chatId);
+    await client.sendMessage(chatId, clientMedia(), { sendMediaAsDocument: true });
     await packSent(chatId, pack);
   } else {
     L.stage = 'sent';
     L.pendingPack = pack;
     saveJson(paths.leads, leads);
-    await alert(chatId, L.name, `📦 *Deal pack ready for ${L.name}* (${res.deals.length} deals) — approve to send it\n\n${list}\n\n*Draft:*\n${note}`, null, { draft: [note], latest: `Deal pack for ${L.name}`, packFor: chatId, packFile: link ? null : files.client });
+    await alert(chatId, L.name, `📦 *Deal pack ready for ${L.name}* (${res.deals.length} deals) — approve to send it\n\n${list}\n\n*Draft:*\n${note}`, null, { draft: [note], latest: `Deal pack for ${L.name}`, packFor: chatId, packFile: files.client });
     activity.log('pack', `📦 Deal pack for ${L.name} (${res.deals.length} deals) is waiting for your approval`, { chatId });
   }
 
   await client
     .sendMessage(homebaseId || myId, new MessageMedia('application/pdf', ownerPdf, `Deals for ${L.name} (with links).pdf`), {
       sendMediaAsDocument: true,
-      caption: `${BOT_TAG} 📦 *Deal pack for ${L.name}* (${res.deals.length} deals)${auto ? ' — sent' : ' — waiting for your approval'}\n${link ? `Their pre-NDA page: ${link}\n` : ''}\n${list}\n\n_Your copy has the listing links; theirs doesn't._`,
+      caption: `${BOT_TAG} 📦 *Deal pack for ${L.name}* (${res.deals.length} deals, ${deals.reduce((n, d) => n + d.photoData.length, 0)} photos)${auto ? ' — sent' : ' — waiting for your approval'}\n\n${list}\n\n_Your copy has the listing links; theirs (an HTML file) doesn't. Preview theirs on the dashboard._`,
     })
-    .catch(() => tellMe(`📦 *Deal pack for ${L.name}*${link ? `\n${link}` : ''}\n\n${list}`));
+    .catch(() => tellMe(`📦 *Deal pack for ${L.name}*\n\n${list}`));
 }
 
 /** Record a deal pack as sent: pipeline stage, CRM activity, planner. */
@@ -509,8 +503,8 @@ async function packSent(chatId, pack) {
   L.packs = [...(L.packs ?? []), pack];
   L.stage = 'sent';
   saveJson(paths.leads, leads);
-  activity.log('pack', `📦 Deal pack #${L.packs.length} (${pack.deals.length} deals) sent to ${L.name}${pack.link ? ` — ${pack.link}` : ''}`, { chatId });
-  await homebase.logActivity(L.contactId, `📦 Deal pack #${L.packs.length} sent on WhatsApp${pack.link ? ` (${pack.link})` : ''}:\n${pack.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}`).join('\n')}`);
+  activity.log('pack', `📦 Deal pack #${L.packs.length} (${pack.deals.length} deals) sent to ${L.name}`, { chatId });
+  await homebase.logActivity(L.contactId, `📦 Deal pack #${L.packs.length} sent on WhatsApp:\n${pack.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}`).join('\n')}`);
   await syncHomebase(chatId);
 }
 
@@ -1182,13 +1176,14 @@ async function answer(target, rawText) {
   for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
   awaitingApproval.delete(target.chatId);
   saveAlerts();
-  // An approved deal pack: send the PDF if there's no link, and record it as sent.
+  // An approved deal pack: send the file (HTML or PDF) and record it as sent.
   if (target.packFor) {
     if (target.packFile && approved) {
       try {
         botMedia.add(target.chatId);
         const data = fs.readFileSync(path.join(paths.packsDir, target.packFile)).toString('base64');
-        await client.sendMessage(target.chatId, new MessageMedia('application/pdf', data, `Deals for ${target.name}.pdf`), { sendMediaAsDocument: true });
+        const html = target.packFile.endsWith('.html');
+        await client.sendMessage(target.chatId, new MessageMedia(html ? 'text/html' : 'application/pdf', data, `Deals for ${target.name}.${html ? 'html' : 'pdf'}`), { sendMediaAsDocument: true });
       } catch (err) {
         await tellMe(`⚠️ Couldn't send the deal pack PDF to ${target.name}: ${err.message}`);
       }
@@ -1596,7 +1591,7 @@ const dashboardApi = {
 
   packPath(name) {
     const file = path.basename(String(name));
-    return file.endsWith('.pdf') ? path.join(paths.packsDir, file) : null;
+    return /\.(pdf|html)$/.test(file) ? path.join(paths.packsDir, file) : null;
   },
 
   async diagnostics() {

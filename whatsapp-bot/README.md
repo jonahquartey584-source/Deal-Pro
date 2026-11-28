@@ -42,18 +42,21 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
-**Deal packs as a pre-NDA web page**
+**Deal packs: one HTML file with photos, "Found by Deal Pro"**
 
-- **What clients get:** a link to a page on **usedealpro.com/deals/…** showing each deal's type, area (town and postcode district only), price, strategy, key figures, why it fits and what to check. It also carries the due-diligence and no-viewings notes and Deal Pro branding.
-- **Pre-NDA:** the page never contains addresses, street names, listing links, photos, agents or websites. Deal Pro strips them even if they were sent.
-- **Your copy:** the PDF with the listing links still goes to the Qp Homebase group.
-- **Setup:** this needs `DEALPRO_BOT_KEY` set on your Mac (the same secret as `DEAL_LISTS_BOT_KEY` on Netlify). Without it, clients get the PDF as before.
+Clients get their deal pack as **one HTML file** in the WhatsApp chat. They tap it and it opens in their phone's browser.
+
+- **What's in it:** every deal with its **photos**, type, area (town and postcode district only), price, strategy, key figures, why it fits and what to check, plus the due-diligence and no-viewings notes.
+- **Pre-NDA:** no addresses, street names, listing links, agents or websites. Photos are packed inside the file, so nothing links back to the listing.
+- **Branding:** the pack is branded **Deal Pro** and always ends with **"Found by Deal Pro"**.
+- **Your copy:** a PDF with the listing links goes to the Qp Homebase group. You can preview the client's file on the dashboard (client → Deal packs → *Client's copy*).
+- **PDF instead:** set `"packFormat": "pdf"` in the `broker` settings if you'd rather send PDFs.
 
 **Every client's criteria go to Claude**
 
 As soon as any client (new number or saved contact) has given a strategy, areas and budget, the search goes to Claude.
 
-- **New deal-sourcing numbers** get their deal pack straight away.
+- **New deal-sourcing numbers** get their deal pack (the HTML file) straight away.
 - **Saved contacts:** their pack waits for your approval (📦 *Deal pack ready for…*).
 
 **Deal Pro prospects**

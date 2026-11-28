@@ -77,15 +77,14 @@
     "enabled": true,
     "requiredFields": ["strategy", "areas", "budget"],
     "dealsPerPack": 6,
-    "brand": "",
+    "brand": "Deal Pro",
     "includeLinksForClient": false,
     "model": "",
     "claudePath": "claude",
     "searchTimeoutMinutes": 25,
-    "packLink": true,
-    "packSite": "https://usedealpro.com"
+    "packFormat": "html"
   },
-  "_broker_help": "packLink: clients get a pre-NDA web page on Deal Pro (usedealpro.com/deals/…) instead of a PDF; it needs DEALPRO_BOT_KEY set on this Mac (see README). Once an investor has given their strategy, areas and budget, Claude (your Claude subscription, through Claude Code on this Mac) searches live listings and the bot sends them a PDF deal pack. If they want something different or ask for more, it searches again. When they want to go ahead, the bot steps back and alerts you. The client's pack has no listing links (pre-NDA); your copy in Qp Homebase does. brand = the name at the top of the pack.",
+  "_broker_help": "packFormat \"html\": clients get one pre-NDA HTML file with all the deals and their photos (no addresses or links), ending \"Found by Deal Pro\"; \"pdf\" sends a PDF instead. Once an investor has given their strategy, areas and budget, Claude (your Claude subscription, through Claude Code on this Mac) searches live listings and the bot sends them a deal pack. If they want something different or ask for more, it searches again. When they want to go ahead, the bot steps back and alerts you. The client's pack has no listing links (pre-NDA); your copy in Qp Homebase does. brand = the name at the top of the pack.",
 
   "qpHomebase": {
     "enabled": true,
