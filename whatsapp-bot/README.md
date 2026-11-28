@@ -169,7 +169,7 @@ The **Pause bot** button at the top stops all automatic replies until you resume
 
 **To do every due group in one sitting:**
 
-1. Press **✍️ Write all due posts**. This writes a tailored post for every group that's due.
+1. Set **Groups this session** (for example 5) and press **✍️ Write posts**. This writes a tailored post for that many due groups.
 2. Press **▶️ Start posting run**. It steps through the groups one by one: **Copy & open group** → paste → Post → **Posted — next**.
 
 Groups that are due a post show **Due now**, and the tab shows a count. **Find more property groups to join** has ready-made Facebook searches. Set the line at the bottom of every post (your WhatsApp number) at the top of the tab.
