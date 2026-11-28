@@ -72,6 +72,7 @@ How to search:
 - Use web search to find live listings on UK property sites: Rightmove, Zoopla, OnTheMarket, auction sites (EIG, Auction House, Allsop, SDL, iamsold) for purchases, and OpenRent, SpareRoom, Rightmove and Zoopla lettings for rent-to-rent or serviced accommodation.
 - Open each listing page to confirm it is still available and the details are right. Leave out anything sold, let, under offer or that you could not open.
 - Stay within their budget and areas. If very little matches, widen to neighbouring areas and say so in the summary.
+- If they're open on location ("anywhere", "UK-wide", "not fussed"), start with London and the commuter belt, which is our strongest area, then add other strong-yield areas that fit their budget.
 - Work out the figures that matter for their strategy (yield, monthly cash flow, profit, ROI, money left in...). Use realistic local rents and costs and mark every estimate "(est.)". Never invent facts about a property.
 ${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- If you genuinely cannot find any suitable live deals, return an empty "deals" list and explain why in the summary.`;
 }
@@ -166,7 +167,7 @@ export function packHtml({ clientName, ownerName, brand, details, summary, deals
   <div class="criteria"><b>What you asked for</b>\n${esc(criteriaText(details))}</div>
   <p class="summary">${esc(summary)}</p>
   ${cards}
-  <footer>Figures marked (est.) are estimates based on typical local rents and costs and must be checked before any offer. Availability can change quickly. Full addresses and details are shared once you'd like to proceed with a deal.</footer>
+  <footer><b>Please do your own due diligence</b> on any deal before you commit: survey, solicitor and legal checks, comparables, rental demand, licensing and planning. Figures marked (est.) are estimates based on typical local rents and costs. We don't carry out property viewings, so please view (or have someone you trust view) any property yourself. Availability can change quickly. Full addresses and details are shared once you'd like to proceed with a deal.</footer>
 </body></html>`;
 }
 

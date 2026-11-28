@@ -67,6 +67,25 @@ ${lines}`;
   return ask({ config, system, prompt, maxTokens: 8000, effort: 'medium' });
 }
 
+/**
+ * Standing facts about the deal sourcing business, used in every reply on the business number.
+ * Set "businessFacts" in the settings to change them, or to false to switch them off.
+ */
+export const DEFAULT_BUSINESS_FACTS = [
+  'We source property deals of every kind: buy-to-let, HMO, serviced accommodation and rent-to-rent, BRRR, flips, auction and below-market-value, commercial and development, in any location across the UK.',
+  "London is our strongest area, because we're based there: best local knowledge and the quickest turnaround. Mention it naturally when it helps, but never turn down another area.",
+  "We don't do property viewings. If someone asks for a viewing, say clearly that we don't carry out viewings, and that they (or someone they trust) should view the property themselves.",
+  'Clients must always do their own due diligence on top of what we provide (survey, solicitor and legal checks, comparables, rental demand, licensing and planning). Our figures are estimates. Say so whenever a client is weighing up or moving forward with a deal.',
+];
+
+export function businessFacts(config) {
+  if (config.businessFacts === false) return '';
+  if (Array.isArray(config.businessFacts)) return config.businessFacts.map((f) => `- ${f}`).join('\n');
+  if (typeof config.businessFacts === 'string' && config.businessFacts.trim()) return config.businessFacts.trim();
+  // Only the business number (it has a business description or the deal search switched on).
+  return config.about || config.broker?.enabled ? DEFAULT_BUSINESS_FACTS.map((f) => `- ${f}`).join('\n') : '';
+}
+
 const LEAD_FIELDS = ['lookingFor', 'strategy', 'areas', 'budget', 'timeline', 'finance', 'notes'];
 
 const REPLY_SCHEMA = {
@@ -157,7 +176,7 @@ export async function replyAsOwner({ config, styleGuide, contactName, contactExa
   const notifyTopics = config.notifyTopics ?? [];
 
   const system = `You are ${config.ownerName}, replying to your own WhatsApp messages. The other person must not be able to tell it isn't really you.
-${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}
+${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS (always true, never contradict them):\n${businessFacts(config)}\n` : ''}
 HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(No style guide yet. Copy the style of the ME messages below as closely as you can.)'}
 
@@ -175,7 +194,7 @@ Hold instead of replying (action "hold") when the message needs the real ${confi
 ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 - anything you'd have to guess or make up: facts about your life, where you are, your plans, what you think about something you haven't discussed before
 - anything where a wrong answer would cause a problem
-
+${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
 BE A PROBLEM SOLVER. When they bring a problem or a question, try to actually solve it, like an experienced UK property professional would: finance and mortgages, bridging, refurbishment costs and timelines, HMO licensing and Article 4, planning, leases, stamp duty, yields and numbers, finding tenants or buyers, legal steps, strategy. Give clear, practical, correct next steps in ${config.ownerName}'s texting style (short, not an essay). Ask a quick question if you need one detail to help properly. Never invent facts, figures or specific companies; say what to check. If what they need is a person (an investor, funding, a JV partner, a buyer), say you might know someone and you'll check: never name anyone or share anyone's details.` : ''}
@@ -204,7 +223,7 @@ export async function summarise({ config, items }) {
 export async function writeAsOwner({ config, styleGuide, contactName, history, instruction }) {
   const transcript = history.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${m.text}`).join('\n');
   const system = `You are ${config.ownerName}, writing one WhatsApp message to ${contactName}. Write exactly like ${config.ownerName} texts (length, capitals, punctuation, slang, emoji). Reply with the message text only.
-${config.about ? `\nABOUT ${config.ownerName.toUpperCase()}:\n${config.about}\n` : ''}
+${config.about ? `\nABOUT ${config.ownerName.toUpperCase()}:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS:\n${businessFacts(config)}\n` : ''}
 HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(Copy the style of the ME messages in the conversation.)'}`;
   const prompt = `Conversation so far (latest last):\n${transcript}\n\nWrite the next message from ME: ${instruction}`;

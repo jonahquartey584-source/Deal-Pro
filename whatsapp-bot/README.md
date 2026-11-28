@@ -42,6 +42,17 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
+**What the bot always knows about your business**
+
+These facts are built in on the business number:
+
+- **Any deal, anywhere:** you source every kind of deal (BTL, HMO, SA / R2R, BRRR, flips, auctions / BMV, commercial, development) **in any UK location**.
+- **London is your strongest area.** You're based there. When a client is open on location, Claude's deal search starts with London.
+- **No viewings.** You don't do property viewings. The bot says so clearly; it doesn't hold the message.
+- **Due diligence:** clients must **do their own due diligence** on top of what you provide. The bot says so when someone's moving forward, and every deal pack says it at the bottom.
+
+To change them, edit `"businessFacts"` in `config.business.json`.
+
 **A problem solver**
 
 When a client brings a problem or question, the bot tries to actually solve it, like an experienced UK property professional would: finance and bridging, refurb costs, HMO licensing and Article 4, planning, leases, stamp duty, the numbers, legal steps and strategy. It answers in your texting style, keeps it short, and never makes up facts. Anything that commits you still waits for you.

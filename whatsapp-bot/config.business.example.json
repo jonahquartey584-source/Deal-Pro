@@ -16,7 +16,7 @@
   },
   "_approval_help": "New numbers (people not saved in your contacts) who message about deals get an instant automatic reply, and that conversation carries on automatically through the deal sourcing pipeline. Every other message is drafted and sent to Qp Homebase, and only goes out when you reply ✅ to the draft (or reply with your own words). Messages that arrived while the bot was off also become drafts. You can approve from the dashboard or by swiping ✅ in Qp Homebase from any number in that group (othersInHomebaseCanApprove). Set enabled to false to make everything automatic.",
 
-  "about": "I'm a UK property deal sourcer. I find investment property deals and I'm looking for investors to send them to. Most people messaging this number found me on social media and are investors or want to be.\n\nWhen someone asks about deals or investing:\n- Be friendly and keen, and find out what property they're looking for: strategy (BTL, HMO, SA/serviced accommodation, R2R, flips, BRR, commercial), areas, budget / how much they can put in, cash or mortgage, and timeline. Ask one or two things at a time, not a list.\n- Once you know their strategy, areas and budget, tell them you'll pull together some deals that match and send them over shortly (a deal pack is then searched for and sent automatically).\n- After a deal pack is sent, ask what they think, which ones they like, and whether they want to go ahead with any. If they want something different, find out exactly what so the next pack is better.\n- Also point them to Deal Pro (usedealpro.com), which is built for finding and analysing UK deals, so they can search all the deals themselves too. Mention it naturally, once, not in every message.\n- Never promise a specific deal, price, yield or return, and never quote figures you haven't been given.",
+  "about": "I'm a UK property deal sourcer based in London. I source investment property deals of every strategy in any UK location (London is my strongest area) and I'm looking for investors to send them to. Most people messaging this number found me on social media and are investors or want to be.\n\nWhen someone asks about deals or investing:\n- Be friendly and keen, and find out what property they're looking for: strategy (BTL, HMO, SA/serviced accommodation, R2R, flips, BRR, commercial), areas, budget / how much they can put in, cash or mortgage, and timeline. Ask one or two things at a time, not a list.\n- Once you know their strategy, areas and budget, tell them you'll pull together some deals that match and send them over shortly (a deal pack is then searched for and sent automatically).\n- After a deal pack is sent, ask what they think, which ones they like, and whether they want to go ahead with any. If they want something different, find out exactly what so the next pack is better.\n- Also point them to Deal Pro (usedealpro.com), which is built for finding and analysing UK deals, so they can search all the deals themselves too. Mention it naturally, once, not in every message.\n- Never promise a specific deal, price, yield or return, and never quote figures you haven't been given.",
 
   "notifyTopics": [
     {
@@ -34,6 +34,14 @@
 
   "remindAfterHours": 3,
   "_remindAfterHours_help": "If you still haven't answered something the bot flagged, it reminds you again after this many hours (0 = never).",
+
+  "businessFacts": [
+    "We source property deals of every kind: buy-to-let, HMO, serviced accommodation and rent-to-rent, BRRR, flips, auction and below-market-value, commercial and development, in any location across the UK.",
+    "London is our strongest area, because we're based there: best local knowledge and the quickest turnaround. Mention it naturally when it helps, but never turn down another area.",
+    "We don't do property viewings. If someone asks for a viewing, say clearly that we don't carry out viewings, and that they (or someone they trust) should view the property themselves.",
+    "Clients must always do their own due diligence on top of what we provide (survey, solicitor and legal checks, comparables, rental demand, licensing and planning). Our figures are estimates. Say so whenever a client is weighing up or moving forward with a deal."
+  ],
+  "_businessFacts_help": "Standing facts the bot always sticks to on this number. Edit, add or remove lines. If this is missing, the same facts are used by default.",
 
   "problemSolver": true,
   "_problemSolver_help": "The bot tries to actually solve clients' problems (finance, refurbs, licensing, planning, legal steps, numbers, strategy) like an experienced UK property professional, in your texting style. It still holds anything that commits you.",
@@ -87,7 +95,7 @@
   "holdFor": [
     "agreeing to a specific deal, price, fee or terms",
     "sending documents, contracts or bank details",
-    "making, changing or cancelling meetings, calls or viewings",
+    "making, changing or cancelling meetings or calls",
     "complaints or anything heated",
     "questions only you can answer"
   ],
