@@ -547,8 +547,19 @@ client.on('ready', async () => {
 });
 
 // Incoming messages from other people.
+// Message types a person actually sends. Everything else (security-code changes, business
+// notification templates, call logs, deleted messages…) is WhatsApp itself, not someone to answer.
+const PERSON_TYPES = new Set(['chat', 'image', 'video', 'ptt', 'audio', 'document', 'sticker', 'location', 'vcard', 'multi_vcard', 'list_response', 'buttons_response', 'template_button_reply']);
 client.on('message', (msg) => {
   if (msg.fromMe || msg.isStatus || msg.from === 'status@broadcast') return;
+  if (/@(newsletter|broadcast)$/.test(msg.from)) return; // channels and broadcast lists
+  if (!PERSON_TYPES.has(msg.type)) return;
+  // Messages that arrived while the bot was off are delivered when it starts: don't answer old ones.
+  const ageMin = msg.timestamp ? (Date.now() / 1000 - msg.timestamp) / 60 : 0;
+  if (ageMin > (config.ignoreOlderThanMinutes ?? 15)) {
+    activity.log('system', `Skipped an old message (${Math.round(ageMin)} min old) from ${msg._data?.notifyName || msg.from.replace(/@.*/, '')} — answer it yourself if needed`, { chatId: msg.from });
+    return;
+  }
   onIncoming(msg).catch((err) => console.error('Error handling message:', err));
 });
 
