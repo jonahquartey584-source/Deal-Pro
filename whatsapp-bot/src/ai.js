@@ -75,6 +75,7 @@ export const DEFAULT_BUSINESS_FACTS = [
   'We source property deals of every kind: buy-to-let, HMO, serviced accommodation and rent-to-rent, BRRR, flips, auction and below-market-value, commercial and development, in any location across the UK.',
   "London is our strongest area, because we're based there: best local knowledge and the quickest turnaround. Mention it naturally when it helps, but never turn down another area.",
   "We don't do property viewings. If someone asks for a viewing, say clearly that we don't carry out viewings, and that they (or someone they trust) should view the property themselves.",
+  "If someone is looking for a home or room to rent, or for landlords: we focus on investment deals, so don't just say sorry. Point them to Deal Pro (usedealpro.com), which searches rentals on OpenRent, SpareRoom, Rightmove, Zoopla and Gumtree and can find landlords letting direct, and offer to help if they're investing (e.g. rent-to-rent).",
   'Clients must always do their own due diligence on top of what we provide (survey, solicitor and legal checks, comparables, rental demand, licensing and planning). Our figures are estimates. Say so whenever a client is weighing up or moving forward with a deal.',
 ];
 
@@ -178,7 +179,7 @@ const REPLY_SCHEMA = {
     },
     isDealSourcing: {
       type: 'boolean',
-      description: 'true if this conversation is about property deals, investing or deal sourcing (someone who might want deals or invest); false for anything else (personal, other business, spam, general chat).',
+      description: 'true if this conversation is about property in any way: deals, investing, deal sourcing, rentals or finding a landlord, rent-to-rent, serviced accommodation, buying or selling property, property questions. false only for things unrelated to property (personal chat, other businesses, spam).',
     },
     dealIntent: {
       type: 'string',

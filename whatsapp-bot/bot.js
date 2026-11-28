@@ -175,10 +175,14 @@ async function botSend(chat, rawText) {
   botSends.add(`${chatId}|${text}`);
   await chat.sendMessage(text);
   activity.log('out', `→ ${chat.name || 'them'}: ${text}`, { chatId });
+  return true;
+}
+
+/** One answer (however many message bubbles) counts once towards the hourly limit. */
+function countReply(chatId) {
   const log = (replyLog.get(chatId) ?? []).filter((t) => Date.now() - t < 3_600_000);
   log.push(Date.now());
   replyLog.set(chatId, log);
-  return true;
 }
 
 /** Post an alert in homebase that you can answer by replying (swipe-reply) to it. */
@@ -707,7 +711,7 @@ async function sweepUnread(reason = 'check') {
       const veryOld = ageHours > (config.unread?.autoMaxAgeHours ?? 72);
       const isNew = !contact?.isMyContact;
       let delay;
-      if (config.approval?.enabled) delay = rand((isNew || leads[chatId]?.auto) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
+      if (config.approval?.enabled) delay = rand((isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
       else delay = rand(config.replyDelaySeconds ?? [10, 40]);
       // Spread them out so a backlog isn't answered all at once.
       scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || chatId, isNew, approvalOnly: veryOld });
@@ -942,7 +946,7 @@ async function onIncoming(msg, opts = {}) {
   const isNew = !contact.isMyContact;
   let delay;
   if (config.approval?.enabled) {
-    const instant = !opts.approvalOnly && (isNew || leads[chatId]?.auto);
+    const instant = !opts.approvalOnly && (isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]);
     delay = rand(instant ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
   } else {
     delay = config.replyAfterMinutes ? config.replyAfterMinutes * 60_000 : rand(config.replyDelaySeconds ?? [10, 40]);
@@ -1002,7 +1006,7 @@ async function handleChat(chat, person) {
   // them itself unless prospects.auto is false.
   const prospect = await isProspect(chat);
   const prospectAuto = prospect && config.prospects?.auto !== false;
-  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || person.isNew || prospectAuto));
+  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (decision.action === 'ignore' || !theirNew.length) return;
   // Each incoming message is answered (or drafted) once, even if the bot restarts.
@@ -1073,7 +1077,7 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = !person.approvalOnly && (leads[chatId]?.auto || prospectAuto || (person.isNew && result?.isDealSourcing));
+    const auto = !person.approvalOnly && (leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing));
     if (!auto) {
       await askApproval(chatId, person, result, recent, latest);
       // Their criteria still go to Claude: the deal pack then waits for your approval too.
@@ -1101,6 +1105,12 @@ async function handleChat(chat, person) {
   for (const [i, text] of result.messages.entries()) {
     if (i > 0) await sleep(rand([1, 4]));
     await botSend(chat, text);
+  }
+  countReply(chatId);
+  // Once the bot is handling a conversation by itself, it keeps doing so (no going quiet mid-chat).
+  if (config.approval?.enabled && !handled[`auto:${chatId}`]) {
+    handled[`auto:${chatId}`] = true;
+    saveJson(paths.handled, handled);
   }
   if (config.notifyMe !== false && config.reportReplies) {
     await tellMe(`*${person.name}*: ${clip(latest, 150)}\n↳ ${result.messages.join(' / ')}`);

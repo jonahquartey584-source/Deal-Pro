@@ -42,15 +42,25 @@ Other things it does on the business number:
 - **Leaves Qp Digital to you, with a suggested reply.** Same alert, plus "💬 You could say: …".
 - **Reminds you** every 3 hours until you've answered anything it flagged.
 
-**Deal packs: one HTML file with photos, "Found by Deal Pro"**
+**Deal packs: one HTML file in the Deal Pro evidence-pack style**
 
 Clients get their deal pack as **one HTML file** in the WhatsApp chat. They tap it and it opens in their phone's browser.
 
-- **What's in it:** every deal with its **photos**, type, area (town and postcode district only), price, strategy, key figures, why it fits and what to check, plus the due-diligence and no-viewings notes.
-- **Pre-NDA:** no addresses, street names, listing links, agents or websites. Photos are packed inside the file, so nothing links back to the listing.
-- **Branding:** the pack is branded **Deal Pro** and always ends with **"Found by Deal Pro"**.
-- **Your copy:** a PDF with the listing links goes to the Qp Homebase group. You can preview the client's file on the dashboard (client → Deal packs → *Client's copy*).
-- **PDF instead:** set `"packFormat": "pdf"` in the `broker` settings if you'd rather send PDFs.
+- **The overview:** a dark Deal Pro page with one card per deal. Each card has photos, a verdict pill and score, area, price, strategy and the headline number.
+- **The full pack:** **View deal pack** on any card opens the white pack:
+  - the verdict and score box
+  - property facts and floor area
+  - a key-numbers grid
+  - sold comparables
+  - refurbishment breakdown
+  - numbers after all costs
+  - why it fits, and what to check
+  - *Made with Deal Pro*
+- **Footer:** the file ends with the due-diligence and no-viewings notes and **"Found by Deal Pro · usedealpro.com"**.
+- **Pre-NDA:** the client's file has no street address or house number, no listing or evidence links, no agent, auction house or website names, and comparables described by type, size and distance.
+- **Your copy:** a PDF with everything, including addresses and evidence links, goes to Qp Homebase.
+
+Claude's search collects the evidence for each deal: EPC floor area, 2–4 sold comparables, auction results where relevant, a refurbishment breakdown and the numbers after all costs. That takes longer, so packs have 4 deals by default (`dealsPerPack`). Set `"sourcingFee": "2% of the purchase price"` in the `broker` settings to include your fee in the numbers.
 
 **Every client's criteria go to Claude**
 
@@ -104,6 +114,10 @@ When a client brings a problem or question, the bot tries to actually solve it, 
 - **You approve the approach.** For each good fit, it drafts a message to the investor describing the opportunity **without naming anyone**. The draft waits in ✋ *Waiting for your approval*.
 - **It tells you when to introduce them.** If the investor says they're interested, you get 🤝 *"[Investor] is interested — introduce them"*, plus a to-do. You make the introduction; names and numbers are never shared without you.
 - **Each pair is only suggested once.** You can *Dismiss* a match, *Mark introduced*, or *Find other investors*.
+
+**Conversations never go quiet halfway**
+
+Once the bot has answered someone itself, it keeps answering that conversation automatically. It doesn't flip to "needs approval" just because the next message is a slightly different topic. Anything property-related counts: deals, rentals, landlords, R2R and so on. People looking for a rental get pointed to Deal Pro, which searches rentals and landlord-direct lets, instead of just "sorry". The hourly limit counts whole answers, not each message bubble.
 
 **Missed, unread and archived messages are answered too**
 
