@@ -10,9 +10,12 @@ import { decide, inList } from './src/rules.js';
 import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
-import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady } from './src/broker.js';
+import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
+import { RENTAL_FACT, tidyEmoji, controlAssistant } from './src/ai.js';
+import { createLinkedIn } from './src/linkedin.js';
+import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
 import OpenAI from 'openai';
@@ -64,6 +67,22 @@ function saveConfig() {
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n');
 }
 let config = loadConfig();
+// Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
+function migrateConfig() {
+  const v = Number(config.configVersion) || 0;
+  if (v >= 3) return;
+  if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
+  if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
+  if (Array.isArray(config.businessFacts)) {
+    config.businessFacts = config.businessFacts.filter((f) => !/home or room to rent|rooms? to rent|for landlords/i.test(f));
+    if (!config.businessFacts.some((f) => f.startsWith(RENTAL_FACT.slice(0, 40)))) config.businessFacts.splice(2, 0, RENTAL_FACT);
+  }
+  config.holdExpiresHours ??= 2;
+  config.configVersion = 3;
+  saveConfig();
+  console.log('Settings updated for this version.');
+}
+migrateConfig();
 fs.watchFile(CONFIG_PATH, { interval: 2000 }, () => {
   try {
     config = loadConfig();
@@ -78,7 +97,7 @@ let style = loadStyle(STYLE_PATH);
 let myId; // your own chat
 let homebaseId; // where alerts go
 const youRepliedAt = new Map(); // chatId -> Date you last typed there yourself
-const waitingOnYou = new Map(); // chatId -> true after the bot said "hold on"
+const waitingOnYou = new Map(); // chatId -> when the bot said "hold on" (it carries on by itself after holdExpiresHours)
 const replyLog = new Map(); // chatId -> [timestamps of bot replies]
 const lastFromThem = new Map(); // chatId -> their latest text (for learning from your own replies)
 const botSends = new Set(); // "chatId|text" of messages the bot is sending (so they aren't mistaken for you)
@@ -107,6 +126,56 @@ const searchProcs = new Map(); // run id -> the running Claude Code process (so 
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const searchRuns = loadJson(paths.searches, []); // every Claude deal search: when, for whom, result
 const startedAt = new Date().toISOString();
+
+// ---------- the pipeline never loses a client ----------
+const numDigits = (v) => String(v ?? '').replace(/@.*$/, '').replace(/\D/g, '');
+/** Rebuild any client who has had a deal search or pack but is missing from the pipeline. */
+function recoverLeads() {
+  let restored = 0;
+  for (const r of searchRuns) {
+    if (!r.chatId || leads[r.chatId] || handled[`removed:${r.chatId}`]) continue;
+    if (Object.values(leads).some((L) => L.aliases?.includes(r.chatId))) continue;
+    leads[r.chatId] = { stage: 'new', packs: [], name: r.name, number: numDigits(r.chatId), details: { ...(r.criteria || {}) }, auto: true, updatedAt: r.finishedAt || r.startedAt, recovered: true };
+    restored++;
+  }
+  for (const r of searchRuns) {
+    const L = leads[r.chatId];
+    if (!L?.recovered || r.status !== 'done' || !r.deals?.length) continue;
+    if ((L.packs ?? []).some((p) => p.files?.client === r.files?.client)) continue;
+    const sentAlert = [...alertsByNo.values()].find((t) => t.packFor === r.chatId && t.packFile === r.files?.client);
+    if (sentAlert && !sentAlert.handled) continue; // still waiting for your approval
+    L.packs = [...(L.packs ?? []), { at: r.finishedAt, files: r.files, deals: r.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, url: d.url })) }];
+    L.stage = 'sent';
+    L.searchedKey = criteriaKey(L.details);
+  }
+  if (restored) {
+    saveJson(paths.leads, leads);
+    console.log(`Restored ${restored} client(s) to the pipeline from the deal search history.`);
+  }
+  return restored;
+}
+
+/**
+ * WhatsApp sometimes gives the same person a new chat ID (e.g. 447…@c.us becomes …@lid). Find
+ * their existing client record by phone number and move it to the new ID, so they stay in the pipeline.
+ */
+function adoptLead(chatId, number) {
+  if (leads[chatId]) return leads[chatId];
+  const d = numDigits(number);
+  if (d.length < 8) return null;
+  const oldId = Object.keys(leads).find((id) => id !== chatId && (numDigits(leads[id].number) === d || numDigits(id) === d));
+  if (!oldId) return null;
+  leads[chatId] = { ...leads[oldId], aliases: [...new Set([...(leads[oldId].aliases ?? []), oldId])] };
+  delete leads[oldId];
+  for (const k of ['', 'auto:']) if (handled[k + oldId] && !handled[k + chatId]) handled[k + chatId] = handled[k + oldId];
+  for (const r of searchRuns) if (r.chatId === oldId) r.chatId = chatId;
+  if (prospects[oldId] && !prospects[chatId]) (prospects[chatId] = prospects[oldId]), delete prospects[oldId];
+  saveJson(paths.leads, leads);
+  saveJson(paths.searches, searchRuns);
+  saveJson(paths.handled, handled);
+  activity.log('system', `${leads[chatId].name}'s chat changed ID in WhatsApp; kept them in the pipeline`, { chatId });
+  return leads[chatId];
+}
 let waStatus = 'starting'; // starting | waiting-for-scan | linking | ready | disconnected
 let lastQr = null;
 let lastCode = null;
@@ -122,18 +191,15 @@ for (const t of loadJson(paths.alerts, [])) {
   alertNo = Math.max(alertNo, t.n + 1);
 }
 const saveAlerts = () => saveJson(paths.alerts, [...alertsByNo.values()].slice(-500));
+recoverLeads();
+// A search that was running when the bot stopped is marked as interrupted (it starts again by itself
+// once WhatsApp is connected, because the client is still at "Searching").
+for (const r of searchRuns) if (r.status === 'running') Object.assign(r, { status: 'failed', error: 'Interrupted because the bot stopped; it runs again automatically.', finishedAt: new Date().toISOString() });
+saveJson(paths.searches, searchRuns);
 const inbox = []; // messages since the last digest
 let saveTimer;
 
 // ---------- helpers ----------
-function loadJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return fallback;
-  }
-}
-const saveJson = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (text, n = 400) => (text.length > n ? text.slice(0, n) + '…' : text);
 const rand = ([min, max]) => (min + Math.random() * (max - min)) * 1000;
@@ -166,7 +232,21 @@ async function alreadySent(chat, text) {
   return recent.some((m) => m.fromMe && norm(m.body) === norm(text) && Date.now() / 1000 - m.timestamp < windowSec);
 }
 
-async function botSend(chat, rawText) {
+/**
+ * How long a person takes to type this: a quick phone typist (about 6-7 characters a second,
+ * a little faster than average), with natural variation, never longer than about 20 seconds.
+ */
+function typingMs(text) {
+  const perSecond = 6 + Math.random() * 1.5;
+  return Math.round(Math.min(Math.max((text.length / perSecond) * 1000, 1200), 20_000) * (0.9 + Math.random() * 0.2));
+}
+
+/**
+ * Send to a contact as the bot: reads, shows "typing…" for as long as a person would take, then sends.
+ * If you send something in that chat while it's typing, it stops and doesn't send.
+ * opts.readMs: a pause before typing (reading their message). Returns true if sent.
+ */
+async function botSend(chat, rawText, opts = {}) {
   const text = rawText.trim();
   const chatId = chat.id._serialized;
   if (!text) return false;
@@ -174,8 +254,22 @@ async function botSend(chat, rawText) {
     activity.log('system', `Didn't send a duplicate to ${chat.name || 'them'}: "${clip(text, 80)}" was already sent recently`, { chatId });
     return false;
   }
-  await chat.sendStateTyping().catch(() => {});
-  await sleep(Math.min(1500 + text.length * 60, 8000));
+  const began = Date.now();
+  const youTyped = () => (youRepliedAt.get(chatId)?.getTime() || 0) > (opts.since ?? began);
+  if (opts.readMs) await sleep(opts.readMs);
+  let left = typingMs(text);
+  while (left > 0) {
+    if (youTyped()) break;
+    await chat.sendStateTyping().catch(() => {}); // the typing dot lasts ~25s, so refresh it
+    const step = Math.min(left, 8000);
+    await sleep(step);
+    left -= step;
+  }
+  await chat.clearState?.().catch(() => {});
+  if (youTyped()) {
+    activity.log('system', `You started texting ${chat.name || 'them'} yourself, so the bot didn't send: "${clip(text, 80)}"`, { chatId });
+    return false;
+  }
   botSends.add(`${chatId}|${text}`);
   await chat.sendMessage(text);
   activity.log('out', `→ ${chat.name || 'them'}: ${text}`, { chatId });
@@ -184,6 +278,24 @@ async function botSend(chat, rawText) {
 
 /** Reply to everyone automatically (saved contacts too). Off with "approval": { "autoForEveryone": false }. */
 const everyoneAuto = () => config.approval?.autoForEveryone !== false;
+
+/** The bot said "hold on" and you haven't answered: it waits for you, but not forever (holdExpiresHours). */
+function isWaitingOnYou(chatId) {
+  const at = waitingOnYou.get(chatId);
+  if (!at) return false;
+  if (at === Infinity) return true;
+  if (Date.now() - at > (config.holdExpiresHours ?? 2) * 3_600_000) {
+    waitingOnYou.delete(chatId);
+    return false;
+  }
+  return true;
+}
+
+/** When you last texted this chat yourself (kept across restarts). */
+function youLastTexted(chatId) {
+  const t = youRepliedAt.get(chatId) || (handled[`mine:${chatId}`] ? new Date(handled[`mine:${chatId}`]) : null);
+  return t || undefined;
+}
 
 /** One answer (however many message bubbles) counts once towards the hourly limit. */
 function countReply(chatId) {
@@ -197,9 +309,9 @@ async function alert(chatId, name, body, picture, extra = {}) {
   const n = alertNo++;
   const footer = extra.draft
     ? extra.draft.length
-      ? `_Reply ✅ to this message to send the draft, or reply with your own words to send those instead. !skip ${n} to send nothing._`
-      : `_Reply to this message with what to send ${name}, or !skip ${n} to send nothing._`
-    : `_Reply to this message to answer ${name}, or send !reply ${n} <text>. !done ${n} lets the bot carry on._`;
+      ? `_#${n} · Swipe-reply ✅ to send it, or reply with your own words to send those. Or just tell me what to do ("skip it", "make it shorter")._`
+      : `_#${n} · Swipe-reply with what to send ${name}, or tell me ("skip it")._`
+    : `_#${n} · Swipe-reply to answer ${name}, or tell me what to do ("I've dealt with it, carry on")._`;
   const text = `${body}\n\n${footer}`;
   let sent;
   if (picture && (homebaseId || myId)) {
@@ -293,7 +405,7 @@ function remindLater(chatId, name, about) {
     chatId,
     setTimeout(async () => {
       reminders.delete(chatId);
-      if (!waitingOnYou.get(chatId)) return;
+      if (!isWaitingOnYou(chatId)) return;
       await alert(chatId, name, `⏰ Reminder: you still need to respond to *${name}*${about ? ` about ${about}` : ''}.`);
       remindLater(chatId, name, about);
     }, hours * 3_600_000),
@@ -308,7 +420,8 @@ async function trackLead(chatId, person, lead) {
   const before = JSON.stringify(leads[chatId]?.details ?? {});
   if (before === JSON.stringify(details)) return; // nothing new
   const isNew = !leads[chatId];
-  leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
+  delete handled[`removed:${chatId}`];
+  leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], channel: channelOf(chatId), name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
   saveJson(paths.leads, leads);
   await syncHomebase(chatId);
   await homebase.logActivity(leads[chatId].contactId, `${isNew ? 'New investor from WhatsApp' : 'Updated criteria'}:\n${criteriaText(details)}`);
@@ -382,7 +495,7 @@ async function brokerStep(chat, person, result, recent) {
     L.stage = 'ready';
     L.proceedWith = result.proceedWith || 'a deal from the pack';
     saveJson(paths.leads, leads);
-    waitingOnYou.set(chatId, true);
+    waitingOnYou.set(chatId, Infinity); // handed over to you: the bot stays out until you reply
     await syncHomebase(chatId);
     await homebase.addTodo(`Call ${L.name} — wants to proceed with ${L.proceedWith}`);
     await homebase.logActivity(L.contactId, `🎯 Wants to move forward with ${L.proceedWith}`);
@@ -474,7 +587,7 @@ _They haven't been told. The bot searches again if they change what they want or
     return;
   }
 
-  const chat = await client.getChatById(chatId);
+  const chat = await getChat(chatId);
   // Photos from the listings go inside the pack itself, so it has no links back to the listing.
   const deals = await embedPhotos(res.deals);
   const packData = { clientName: L.name, ownerName: config.ownerName, brand: config.broker?.brand || 'Deal Pro', details: L.details, summary: res.summary, deals };
@@ -489,13 +602,13 @@ _They haven't been told. The bot searches again if they change what they want or
   const ownerPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: true });
   fs.writeFileSync(path.join(paths.packsDir, files.client), clientData);
   fs.writeFileSync(path.join(paths.packsDir, files.owner), Buffer.from(ownerPdf, 'base64'));
-  const clientMedia = () => new MessageMedia(asHtml ? 'text/html' : 'application/pdf', clientData.toString('base64'), `Deals for ${L.name}.${asHtml ? 'html' : 'pdf'}`);
   finishRun('done', { summary: res.summary, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, url: d.listingUrl })), files });
 
   const recent = await chat.fetchMessages({ limit: 20 });
   const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) }));
   const first = !(L.packs ?? []).length;
-  const what = `a deal pack with ${res.deals.length} deals and photos (a file that opens in their browser)`;
+  const rental = isRental(L.details);
+  const what = rental ? `${res.deals.length} rental options with photos (a file that opens in their browser)` : `a deal pack with ${res.deals.length} deals and photos (a file that opens in their browser)`;
   let note =
     (await writeAsOwner({
       config,
@@ -508,13 +621,19 @@ _They haven't been told. The bot searches again if they change what they want or
   const pack = { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) };
   const list = res.deals.map((d, i) => `${i + 1}. ${d.title}, ${d.area} — ${d.price}\n   ${d.listingUrl}`).join('\n');
   // New deal-sourcing chats get it straight away; anyone else's pack waits for your approval.
-  const auto = !config.approval?.enabled || (L.auto && !L.savedContact);
+  let auto = !config.approval?.enabled || (L.auto && !L.savedContact);
   if (auto) {
-    await botSend(chat, note);
-    botMedia.add(chatId);
-    await client.sendMessage(chatId, clientMedia(), { sendMediaAsDocument: true });
-    await packSent(chatId, pack);
-  } else {
+    try {
+      await botSend(chat, note);
+      await sendPackFile(chatId, path.join(paths.packsDir, files.client), L.name);
+      await packSent(chatId, pack);
+    } catch (err) {
+      // Couldn't send it (e.g. LinkedIn signed out): it waits for you instead, so it's never lost.
+      auto = false;
+      note = `${note}\n\n(Couldn't send it automatically: ${err.message})`;
+    }
+  }
+  if (!auto) {
     L.stage = 'sent';
     L.pendingPack = pack;
     saveJson(paths.leads, leads);
@@ -623,7 +742,7 @@ async function runMatching(seekerId) {
     // An anonymous message to the investor, for you to approve.
     let history = [];
     try {
-      const chat = await client.getChatById(m.investorId);
+      const chat = await getChat(m.investorId);
       history = (await chat.fetchMessages({ limit: 15 })).map((x) => ({ fromMe: x.fromMe, text: describe(x) }));
     } catch {
       // never chatted on WhatsApp: start fresh
@@ -717,15 +836,17 @@ setInterval(() => {
 }, 60_000).unref();
 
 async function sweepUnread(reason = 'check') {
-  if (sweeping || waStatus !== 'ready' || config.unread?.enabled === false) return;
+  if (sweeping || waStatus !== 'ready' || (config.unread?.enabled === false && reason !== 'catch up')) return 0;
   sweeping = true;
   // On start: everything since the bot was last running (up to 7 days back). Later: since the last check.
   const week = Date.now() - 7 * 86_400_000;
-  const since = reason === 'start' ? Math.max(week, (lastAlive || Date.now() - 86_400_000) - 5 * 60_000) : Math.max(week, lastSweepAt - 2 * 60_000);
+  const since = reason === 'catch up' ? week : reason === 'start' ? Math.max(week, (lastAlive || Date.now() - 86_400_000) - 5 * 60_000) : Math.max(week, lastSweepAt - 2 * 60_000);
   const startedSweep = Date.now();
   try {
     const chats = (await client.getChats()).filter(
-      (c) => (c.unreadCount > 0 || (c.timestamp || 0) * 1000 > since) && (!c.isGroup || config.replyToGroups) && ![homebaseId, myId].includes(c.id._serialized) && !/@(newsletter|broadcast)$/.test(c.id._serialized),
+      // Unread, new since the last check, or one the bot passed to you earlier and hasn't answered
+      // (paused, excluded, "hold on"): those get another go once the reason has gone.
+      (c) => (c.unreadCount > 0 || (c.timestamp || 0) * 1000 > since || (handled[`fwd:${c.id._serialized}`] && handled[c.id._serialized] !== handled[`fwd:${c.id._serialized}`])) && (!c.isGroup || config.replyToGroups) && ![homebaseId, myId].includes(c.id._serialized) && !/@(newsletter|broadcast)$/.test(c.id._serialized),
     );
     let queued = 0;
     for (const chat of chats) {
@@ -736,6 +857,7 @@ async function sweepUnread(reason = 'check') {
       const last = [...msgs].reverse().find((m) => !m.fromMe && PERSON_TYPES.has(m.type));
       if (!last || msgs.at(-1)?.fromMe) continue; // nothing from them, or you already replied
       if (handled[chatId] === last.id._serialized) continue; // already answered or drafted
+      if (handled[`fwd:${chatId}`] === last.id._serialized && (config.mode === 'off' || isWaitingOnYou(chatId) || inList({ name: chat.name, number: chatId }, config.excludeList))) continue; // still with you
       const contact = await chat.getContact().catch(() => null);
       const name = contact?.name || contact?.pushname || chat.name || contact?.number || 'Someone';
       const ageHours = (Date.now() / 1000 - last.timestamp) / 3600;
@@ -752,6 +874,7 @@ async function sweepUnread(reason = 'check') {
     }
     if (queued || reason === 'start') activity.log('system', `Missed-message check (${reason}${reason === 'start' && lastAlive ? `, bot was last running ${new Date(lastAlive).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}): ${queued} chat${queued === 1 ? '' : 's'} to answer${chats.some((c) => c.archived) ? ', including archived' : ''}`);
     lastSweepAt = startedSweep;
+    return queued;
   } catch (err) {
     console.error('Unread check failed:', err.message);
   } finally {
@@ -775,6 +898,68 @@ async function trackProspect(chatId, person, interest) {
     await homebase.addTodo(`Check in with ${person.name} about Deal Pro (${status === 'signed_up' ? 'signed up' : 'trying it'})`);
   }
 }
+
+// ---------- channels: WhatsApp Business and LinkedIn ----------
+const channelOf = (chatId) => (String(chatId).startsWith('li:') ? 'linkedin' : 'whatsapp');
+/** The chat for an ID, whichever app it's on (LinkedIn chats behave like WhatsApp ones). */
+async function getChat(chatId) {
+  if (channelOf(chatId) === 'linkedin') return linkedin.chat(chatId);
+  return client.getChatById(chatId);
+}
+/** Recent messages as { fromMe, text }. */
+async function channelHistory(chatId, limit = 20) {
+  try {
+    const chat = await getChat(chatId);
+    return (await chat.fetchMessages({ limit })).map((m) => ({ fromMe: m.fromMe, text: describe(m) })).filter((m) => !m.text.startsWith(BOT_TAG));
+  } catch {
+    return [];
+  }
+}
+/** Send a message as you (human typing pace) to any chat. */
+async function sendText(chatId, text) {
+  const chat = await getChat(chatId);
+  return botSend(chat, text);
+}
+/** Send a deal pack file to a client on WhatsApp or LinkedIn. */
+async function sendPackFile(chatId, file, name) {
+  const html = file.endsWith('.html');
+  if (channelOf(chatId) === 'linkedin') {
+    const copy = path.join(paths.packsDir, `Deals for ${String(name).replace(/[^\w -]+/g, '')}.${html ? 'html' : 'pdf'}`);
+    fs.copyFileSync(file, copy);
+    try {
+      return await linkedin.chat(chatId).sendFile(copy);
+    } finally {
+      fs.rmSync(copy, { force: true });
+    }
+  }
+  botMedia.add(chatId);
+  return client.sendMessage(chatId, new MessageMedia(html ? 'text/html' : 'application/pdf', fs.readFileSync(file).toString('base64'), `Deals for ${name}.${html ? 'html' : 'pdf'}`), { sendMediaAsDocument: true });
+}
+
+// LinkedIn inbox (switch it on from the dashboard).
+const linkedin = createLinkedIn({
+  dir: path.join(here, `.linkedin${paths.profile === 'default' ? '' : `-${paths.profile}`}`),
+  stateFile: path.join(here, `linkedin${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`),
+  getConfig: () => config,
+  log: console,
+  onThread: ({ chatId, name, firstRun, message }) => {
+    if (handled[chatId] === message.id._serialized || pending.has(chatId)) return;
+    if (handled[`fwd:${chatId}`] === message.id._serialized) return;
+    linkedin.remember(chatId.slice(3), name);
+    activity.log('in', `${name} (LinkedIn): ${clip(describe(message), 300)}`, { chatId });
+    inbox.push({ time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), contactName: `${name} (LinkedIn)`, text: describe(message) });
+    if (textOf(message)) lastFromThem.set(chatId, describe(message));
+    // On the very first check, older unread LinkedIn messages become drafts for you, not automatic replies.
+    scheduleReply(chatId, { dueAt: Date.now() + rand(config.approval?.instantDelaySeconds ?? [3, 8]), name, number: '', isNew: true, approvalOnly: firstRun });
+  },
+  onMine: (chatId) => {
+    youRepliedAt.set(chatId, new Date());
+    handled[`mine:${chatId}`] = Date.now();
+    saveJson(paths.handled, handled);
+    waitingOnYou.delete(chatId);
+  },
+});
+if (config.linkedin?.enabled === true) linkedin.start().catch((err) => console.error('LinkedIn:', err.message));
 
 async function isControlChat(chat) {
   if (chat.id._serialized === homebaseId) return true;
@@ -908,7 +1093,7 @@ client.on('ready', async () => {
   console.log(`Bot is running as ${client.info.pushname} (mode: ${config.mode}). Alerts go to: ${home?.name ?? 'Message yourself'}`);
   waStatus = 'ready';
   activity.log('system', `Bot is on as ${client.info.pushname} (+${client.info.wid.user}), mode ${config.mode}. Alerts go to ${home?.name ?? 'Message yourself'}`);
-  await tellMe(`Bot is on (${config.mode}). Send !help for commands.`);
+  await tellMe(`Bot is on${config.mode === 'off' ? ' but paused' : ''}. Just text me here if you need anything.`);
 
   // Restart any deal searches that were running when the bot last stopped.
   for (const [chatId, L] of Object.entries(leads)) {
@@ -996,8 +1181,8 @@ function scheduleReply(chatId, entry) {
       delete schedule[chatId];
       saveJson(paths.schedule, schedule);
       try {
-        const chat = await client.getChatById(chatId);
-        await handleChat(chat, { name: entry.name, number: entry.number, isNew: entry.isNew, approvalOnly: entry.approvalOnly });
+        const chat = await getChat(chatId);
+        await handleChat(chat, { name: entry.name, number: entry.number, isNew: entry.isNew, approvalOnly: entry.approvalOnly, channel: channelOf(chatId) });
       } catch (err) {
         console.error('Error replying:', err);
       }
@@ -1007,6 +1192,7 @@ function scheduleReply(chatId, entry) {
 
 async function handleChat(chat, person) {
   const chatId = chat.id._serialized;
+  adoptLead(chatId, person.number);
   if (await isSkipped(chat)) {
     console.log(`${person.name}: labelled Skip, ignoring`);
     if (!handled[`skiplog:${chatId}`]) {
@@ -1020,10 +1206,21 @@ async function handleChat(chat, person) {
     config,
     person,
     isGroup: chat.isGroup,
-    youRepliedAt: youRepliedAt.get(chatId),
-    waitingOnYou: waitingOnYou.get(chatId),
+    youRepliedAt: youLastTexted(chatId),
+    waitingOnYou: isWaitingOnYou(chatId),
     repliesLastHour: (replyLog.get(chatId) ?? []).filter((t) => Date.now() - t < 3_600_000).length,
+    oldestReplyInHour: (replyLog.get(chatId) ?? []).find((t) => Date.now() - t < 3_600_000),
   });
+  // Not now (you're texting them, reply limit, quiet hours): try again later instead of going quiet.
+  if (decision.action === 'wait') {
+    console.log(`${person.name}: waiting (${decision.reason}) until ${decision.until.toLocaleTimeString('en-GB')}`);
+    if (!handled[`waitlog:${chatId}`] || Date.now() - handled[`waitlog:${chatId}`] > 30 * 60_000) {
+      handled[`waitlog:${chatId}`] = Date.now();
+      activity.log('system', `${person.name}: waiting (${decision.reason}), carries on at ${decision.until.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`, { chatId });
+    }
+    scheduleReply(chatId, { ...person, dueAt: +decision.until });
+    return;
+  }
 
   const recent = await chat.fetchMessages({ limit: 25 });
   const theirNew = [];
@@ -1038,7 +1235,8 @@ async function handleChat(chat, person) {
   // them itself unless prospects.auto is false.
   const prospect = await isProspect(chat);
   const prospectAuto = prospect && config.prospects?.auto !== false;
-  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(everyoneAuto() || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
+  const allAuto = channelOf(chatId) === 'linkedin' ? config.linkedin?.replyToEveryone === true : everyoneAuto();
+  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (decision.action === 'ignore' || !theirNew.length) return;
   // Each incoming message is answered (or drafted) once, even if the bot restarts.
@@ -1048,13 +1246,20 @@ async function handleChat(chat, person) {
     console.log(`${person.name}: already handled, skipping`);
     return;
   }
+  if (decision.action === 'forward') {
+    // Sent to you, but NOT marked as answered: when the reason goes away (you resume the bot,
+    // include them again, or answer the hold) the missed-message check answers it.
+    if (lastInId && handled[`fwd:${chatId}`] === lastInId) return; // already told you about this one
+    if (lastInId) {
+      handled[`fwd:${chatId}`] = lastInId;
+      saveJson(paths.handled, handled);
+    }
+    if (config.notifyMe !== false) await alert(chatId, person.name, `*${person.name}*: ${clip(latest)}\n_(${decision.reason})_`, await chatPicture(person, recent, decision.reason));
+    return;
+  }
   if (lastInId) {
     handled[chatId] = lastInId;
     saveJson(paths.handled, handled);
-  }
-  if (decision.action === 'forward') {
-    if (config.notifyMe !== false) await alert(chatId, person.name, `*${person.name}*: ${clip(latest)}\n_(${decision.reason})_`, await chatPicture(person, recent, decision.reason));
-    return;
   }
 
   // Let the AI reply as you, or hold.
@@ -1070,6 +1275,7 @@ async function handleChat(chat, person) {
       history,
       dealContext: dealContext(chatId),
       dealProProspect: prospect,
+      channel: channelOf(chatId),
     });
   } catch (err) {
     console.error('AI request failed:', err.message);
@@ -1101,7 +1307,7 @@ async function handleChat(chat, person) {
   if (result?.action === 'notify') {
     // A topic you always answer yourself (e.g. joint ventures, Qp Digital): no reply, just tell you.
     const topic = (config.notifyTopics ?? []).find((t) => t.name.toLowerCase() === (result.topic || '').toLowerCase());
-    waitingOnYou.set(chatId, true);
+    waitingOnYou.set(chatId, Date.now());
     const about = result.about || topic?.name || 'their message';
     const suggestion = topic?.suggestReply && result.suggestedReply ? `\n\n💬 *You could say:*\n${result.suggestedReply}` : '';
     const picture = await chatPicture(person, recent, `${topic?.name ?? 'Needs you'} · not replied`);
@@ -1113,7 +1319,7 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = !person.approvalOnly && (everyoneAuto() || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing));
+    const auto = !person.approvalOnly && (allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing));
     if (!auto) {
       await askApproval(chatId, person, result, recent, latest);
       // Their criteria still go to Claude: the deal pack then waits for your approval too.
@@ -1129,7 +1335,7 @@ async function handleChat(chat, person) {
   if (!result || result.action === 'hold' || !result.messages?.length) {
     const reason = result?.reason || 'needs you';
     await botSend(chat, config.holdMessage || 'hold on');
-    waitingOnYou.set(chatId, true);
+    waitingOnYou.set(chatId, Date.now());
     const picture = await chatPicture(person, recent, 'Bot said "hold on"');
     await alert(chatId, person.name, `⏸ *${person.name}*: ${clip(latest)}\n\n*Needs you:* ${reason}\n(I told them "${config.holdMessage || 'hold on'}")`, picture);
     await homebase.addTodo(`Reply to ${person.name}: ${reason}`);
@@ -1138,10 +1344,24 @@ async function handleChat(chat, person) {
     return;
   }
 
-  for (const [i, text] of result.messages.entries()) {
-    if (i > 0) await sleep(rand([1, 4]));
-    await botSend(chat, text);
+  // Emojis like a person: not the same one every message, and not on every message.
+  const myRecent = recent.filter((m) => m.fromMe).slice(-8).map((m) => m.body || '');
+  const toSend = tidyEmoji(result.messages, myRecent);
+  const since = Date.now();
+  const readMs = Math.min(1200 + latest.length * 25, 6000) * (0.8 + Math.random() * 0.4); // reading their message first
+  let sentAny = false;
+  for (const [i, text] of toSend.entries()) {
+    if (i > 0) await sleep(rand([0.4, 1.5]));
+    const ok = await botSend(chat, text, { readMs: i === 0 ? readMs : 0, since });
+    if (!ok && (youRepliedAt.get(chatId)?.getTime() || 0) > since) {
+      // You took over mid-answer: let the "you're texting" pause handle it from here.
+      handled[chatId] = null;
+      saveJson(paths.handled, handled);
+      return;
+    }
+    sentAny ||= ok;
   }
+  if (!sentAny) return;
   countReply(chatId);
   // Once the bot is handling a conversation by itself, it keeps doing so (no going quiet mid-chat).
   if (config.approval?.enabled && !handled[`auto:${chatId}`]) {
@@ -1154,17 +1374,176 @@ async function handleChat(chat, person) {
   await brokerStep(chat, person, result, recent);
 }
 
-/** A command or a swipe-reply to an alert, typed in Qp Homebase (or your own chat). */
+/**
+ * Anything typed in Qp Homebase (or your own chat). Swipe-replying to a draft with ✅ or your own
+ * words still sends it straight away. Everything else is plain English, understood by OpenAI:
+ * "pause", "reply to everyone you missed", "send Elena's draft", "who's waiting on me?"…
+ * The old !commands still work (several in one message too).
+ */
 async function onControl(msg) {
   const body = (msg.body || '').trim();
   if (!body || body.startsWith(BOT_TAG)) return;
-  if (body.startsWith('!')) return handleCommand(body);
+  let quotedText = '';
   if (msg.hasQuotedMsg) {
-    const quoted = await msg.getQuotedMessage();
+    const quoted = await msg.getQuotedMessage().catch(() => null);
     const target = alerts.get(quoted?.id?._serialized);
-    if (target) return answer(target, body);
-    if (quoted?.fromMe && (quoted.body || '').startsWith(BOT_TAG)) return tellMe("I couldn't match that reply to a waiting message. Use the dashboard, or !reply N <text> with the alert number.");
+    // A straight answer to an alert or draft: ✅, or the words to send.
+    if (target && !target.handled && (APPROVE.test(body) || !looksLikeInstruction(body))) return answer(target, body);
+    quotedText = target ? `[alert ${target.n} about ${target.name}] ${clip(quoted.body || '', 800)}` : clip(quoted?.body || '', 800);
   }
+  const cmds = body.match(/![a-z]+(?:[^!]*)/gi);
+  if (cmds && body.startsWith('!')) {
+    for (const c of cmds) await handleCommand(c.replace(/\s+(and|then|&)\s*$/i, '').trim());
+    return;
+  }
+  return assistant(body, quotedText);
+}
+
+/** "Don't send that, send them X instead" is an instruction for the bot, not words to send. */
+const looksLikeInstruction = (t) => /^(don'?t|do not|skip|ignore|pause|stop|resume|tell (him|her|them)|ask (him|her|them)|say|send (him|her|them)|reply|wait|hold|book|cancel|leave it|change)\b/i.test(t.trim());
+
+/** What the plain-English assistant knows about right now. */
+function assistantState() {
+  const open = [...alertsByNo.values()].filter((t) => !t.handled).slice(-25);
+  const pipeline = Object.entries(leads).slice(-40);
+  return [
+    `Bot mode: ${config.mode === 'off' ? 'PAUSED' : 'on (auto)'}. Excluded: ${config.excludeList?.join(', ') || 'nobody'}. Blocked: ${config.blockList?.join(', ') || 'nobody'}.`,
+    `WhatsApp: ${waStatus}. LinkedIn: ${linkedin.status().state}. Owner name: ${config.ownerName}.`,
+    `Open alerts and drafts (n · person · what):\n${open.map((t) => `${t.n} · ${t.name} · ${t.draft ? `DRAFT "${clip(t.draft.join(' / '), 160)}" for "${clip(t.latest || '', 120)}"` : clip((t.body || '').replace(/\n+/g, ' '), 200)}`).join('\n') || 'none'}`,
+    `Waiting on the owner (bot said hold on): ${[...waitingOnYou.keys()].filter(isWaitingOnYou).map((id) => leads[id]?.name || id).join(', ') || 'nobody'}`,
+    `Pipeline (name · stage · criteria · packs sent):\n${pipeline.map(([id, L]) => `${L.name} · ${L.stage} · ${short(L.details || {})} · ${(L.packs || []).length} pack(s)${id.startsWith('li:') ? ' · LinkedIn' : ''}`).join('\n') || 'empty'}`,
+    `Replies queued: ${Object.values(schedule).map((e) => `${e.name} at ${new Date(e.dueAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`).join(', ') || 'none'}`,
+    `Recent activity:\n${activity.list(25).map((a) => `${new Date(a.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} ${a.text}`).join('\n')}`,
+  ].join('\n\n');
+}
+
+/** Find a chat by a name or number the owner typed. */
+async function findChat(who) {
+  const w = String(who || '').trim().toLowerCase();
+  const d = numDigits(w);
+  if (!w) return null;
+  const lead = Object.entries(leads).find(([id, L]) => (d.length >= 8 && (numDigits(L.number) === d || numDigits(id) === d)) || L.name?.toLowerCase() === w) || Object.entries(leads).find(([, L]) => L.name?.toLowerCase().includes(w));
+  if (lead) return { chatId: lead[0], name: lead[1].name };
+  if (waStatus !== 'ready') return null;
+  const chats = await client.getChats().catch(() => []);
+  const c = chats.find((x) => !x.isGroup && ((d.length >= 8 && numDigits(x.id._serialized).endsWith(d.slice(-10))) || (x.name || '').toLowerCase() === w)) || chats.find((x) => !x.isGroup && (x.name || '').toLowerCase().includes(w));
+  if (c) return { chatId: c.id._serialized, name: c.name };
+  if (d.length >= 10) return { chatId: `${d.replace(/^0/, '44')}@c.us`, name: who };
+  return null;
+}
+
+/** Talk to the bot in plain English. Answers in Qp Homebase, or returns the answer (dashboard). */
+async function assistant(text, quoted, { reply = tellMe } = {}) {
+  let res;
+  try {
+    res = await controlAssistant({ config, message: text, quoted, state: assistantState() });
+  } catch (err) {
+    return reply(`I couldn't understand that just now (${err.message}). Try again in a moment.`);
+  }
+  if (!res) return reply("Sorry, I didn't get that. Try saying it another way.");
+  const done = [];
+  for (const a of res.actions || []) {
+    try {
+      const out = await runAction(a);
+      if (out) done.push(out);
+    } catch (err) {
+      done.push(`⚠️ ${err.message}`);
+    }
+  }
+  activity.log('system', `You told the bot: "${clip(text, 120)}"${done.length ? ` → ${done.join('; ')}` : ''}`);
+  const lines = [res.reply, ...done.filter((d) => d.startsWith('⚠️'))].filter(Boolean);
+  return lines.length ? reply(lines.join('\n')) : null;
+}
+
+/** Carry out one thing the owner asked for in plain English. Returns a short note of what happened. */
+async function runAction(a) {
+  const target = a.n ? alertsByNo.get(a.n) : null;
+  switch (a.type) {
+    case 'pause':
+      config.mode = 'off';
+      saveConfig();
+      return 'paused';
+    case 'resume':
+      config.mode = 'auto';
+      saveConfig();
+      setTimeout(() => sweepUnread('catch up'), 2000);
+      return 'resumed and catching up';
+    case 'catch_up': {
+      for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
+      const n = await sweepUnread('catch up');
+      return `catching up on ${n || 0} chat(s)`;
+    }
+    case 'include':
+    case 'exclude':
+    case 'block':
+    case 'unblock': {
+      if (!a.person) throw new Error('Who do you mean?');
+      setListed(a.type, a.person);
+      if (a.type === 'include' || a.type === 'unblock') setTimeout(() => sweepUnread('catch up'), 2000);
+      return `${a.type}d ${a.person}`;
+    }
+    case 'approve':
+      if (!target) throw new Error(`There's no draft #${a.n}.`);
+      await answer(target, '✅');
+      return `sent draft ${a.n}`;
+    case 'skip':
+      if (!target) throw new Error(`There's no alert #${a.n}.`);
+      dashboardApi.skip(a.n);
+      return `skipped ${a.n}`;
+    case 'reply_alert':
+      if (!target) throw new Error(`There's no alert #${a.n}.`);
+      await answer(target, a.text);
+      return `replied to ${target.name}`;
+    case 'done':
+      if (!target) throw new Error(`There's no alert #${a.n}.`);
+      waitingOnYou.delete(target.chatId);
+      clearTimeout(reminders.get(target.chatId));
+      return `carrying on with ${target.name}`;
+    case 'message_person': {
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find ${a.person}.`);
+      let words = a.text;
+      if (!a.exact) {
+        const hist = await channelHistory(who.chatId, 20);
+        words = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: hist, instruction: a.text }).catch(() => null)) || a.text;
+      }
+      const ok = await sendText(who.chatId, words);
+      return ok ? `messaged ${who.name}: "${clip(words, 120)}"` : `⚠️ couldn't message ${who.name}`;
+    }
+    case 'search_deals': {
+      const who = await findChat(a.person);
+      if (!who || !leads[who.chatId]) throw new Error(`${a.person} isn't in the pipeline yet.`);
+      dashboardApi.search(who.chatId);
+      return `searching deals for ${who.name}`;
+    }
+    case 'relearn':
+      relearn().catch((err) => activity.log('error', `Relearning failed: ${err.message}`));
+      return 'relearning your style';
+    case 'digest':
+      await handleCommand('!digest');
+      return '';
+    case 'status':
+      await handleCommand('!status');
+      return '';
+    case 'set_name':
+      if (!a.text) throw new Error('What name?');
+      config.ownerName = a.text.trim().slice(0, 60);
+      saveConfig();
+      return `name set to ${config.ownerName}`;
+    default:
+      return '';
+  }
+}
+
+/** Add/remove someone on the excluded or blocked list. Matches the same person however they were written. */
+function setListed(type, who) {
+  const key = type.includes('block') ? 'blockList' : 'excludeList';
+  const d = numDigits(who);
+  const same = (e) => (d.length >= 8 ? numDigits(e).slice(-10) === d.slice(-10) : String(e).trim().toLowerCase() === who.trim().toLowerCase());
+  const list = (config[key] ?? []).filter((e) => !same(e));
+  if (type === 'exclude' || type === 'block') list.push(who.trim());
+  config[key] = list;
+  saveConfig();
 }
 
 async function onMine(msg) {
@@ -1185,6 +1564,8 @@ async function onMine(msg) {
     return;
   }
   youRepliedAt.set(chatId, new Date());
+  handled[`mine:${chatId}`] = Date.now();
+  saveJson(paths.handled, handled);
   waitingOnYou.delete(chatId);
   let cleared = false;
   for (const t of alertsByNo.values()) if (t.chatId === chatId && !t.handled) Object.assign(t, { handled: true, answeredDirectly: true }), (cleared = true);
@@ -1194,11 +1575,10 @@ async function onMine(msg) {
     activity.log('approved', `You replied to ${chat.name} yourself, so its waiting draft was cleared`, { chatId });
   }
   clearTimeout(reminders.get(chatId));
-  clearTimeout(pending.get(chatId)); // you've answered, so drop any reply the bot had queued
-  if (schedule[chatId]) {
-    delete schedule[chatId];
-    saveJson(paths.schedule, schedule);
-  }
+  // You're texting them: the bot holds off, and looks again a few minutes after your last message.
+  // If they've replied to you by then, it carries on the conversation; if not, it does nothing.
+  const entry = schedule[chatId] || (leads[chatId] ? { name: leads[chatId].name, number: leads[chatId].number } : null);
+  if (entry) scheduleReply(chatId, { ...entry, dueAt: Date.now() + (config.youTakeOverMinutes ?? 3) * 60_000 + 15_000 });
   if (textOf(msg)) {
     addSample(style, chatId, chat.name, { them: lastFromThem.get(chatId) ?? null, me: body });
     saveStyleSoon();
@@ -1210,7 +1590,7 @@ async function answer(target, rawText) {
   const text = rawText.trim();
   if (!text) return;
   if (target.handled) return tellMe(target.superseded ? `${target.name} has sent more since — reply to the newer draft instead.` : `That one for ${target.name} has already been dealt with.`);
-  const chat = await client.getChatById(target.chatId);
+  const chat = await getChat(target.chatId);
   const approved = target.draft?.length && APPROVE.test(text);
   const toSend = approved ? target.draft : [text];
   for (const [i, m] of toSend.entries()) {
@@ -1226,12 +1606,9 @@ async function answer(target, rawText) {
   if (target.packFor) {
     if (target.packFile && approved) {
       try {
-        botMedia.add(target.chatId);
-        const data = fs.readFileSync(path.join(paths.packsDir, target.packFile)).toString('base64');
-        const html = target.packFile.endsWith('.html');
-        await client.sendMessage(target.chatId, new MessageMedia(html ? 'text/html' : 'application/pdf', data, `Deals for ${target.name}.${html ? 'html' : 'pdf'}`), { sendMediaAsDocument: true });
+        await sendPackFile(target.chatId, path.join(paths.packsDir, target.packFile), target.name);
       } catch (err) {
-        await tellMe(`⚠️ Couldn't send the deal pack PDF to ${target.name}: ${err.message}`);
+        await tellMe(`⚠️ Couldn't send the deal pack to ${target.name}: ${err.message}. Send it yourself: it's on the dashboard.`);
       }
     }
     const L = leads[target.packFor];
@@ -1256,8 +1633,15 @@ async function answer(target, rawText) {
   await tellMe(`${approved ? 'Draft approved and sent' : 'Sent'} to ${target.name}.`);
 }
 
-const HELP = `Commands (send them here):
-Reply to any alert (swipe right on it) to answer that person. On a draft, reply ✅ to send it as written.
+const HELP = `Just text me here in plain English, e.g.:
+• "pause" / "back on"
+• "reply to everyone you missed"
+• "send Elena's draft" or swipe-reply ✅ on a draft
+• "tell +44 7700 900123 I'll call them at 6"
+• "stop replying to Mum" / "you can reply to Mum again"
+• "who's waiting on me?" / "how's the pipeline?"
+
+The old commands still work too:
 !send N – send draft N as written
 !skip N – send nothing for alert N
 !reply N text – answer alert N
@@ -1314,11 +1698,8 @@ async function handleCommand(body) {
     case '!block':
     case '!unblock': {
       if (!arg) return tellMe(`Add a name or number, e.g. ${cmd} Mum`);
-      const key = cmd.toLowerCase().includes('block') ? 'blockList' : 'excludeList';
-      const list = (config[key] ?? []).filter((e) => e.toLowerCase() !== arg.toLowerCase());
-      if (cmd.toLowerCase() === '!exclude' || cmd.toLowerCase() === '!block') list.push(arg);
-      config[key] = list;
-      saveConfig();
+      setListed(cmd.toLowerCase().slice(1), arg);
+      if (['!include', '!unblock'].includes(cmd.toLowerCase())) setTimeout(() => sweepUnread('catch up'), 2000);
       const msgs = { '!exclude': `I won't reply to ${arg}. Their messages will come here.`, '!include': `I'll reply to ${arg} again.`, '!block': `Ignoring ${arg} completely.`, '!unblock': `${arg} unblocked.` };
       return tellMe(msgs[cmd.toLowerCase()]);
     }
@@ -1331,9 +1712,13 @@ async function handleCommand(body) {
     case '!resume':
       config.mode = 'auto';
       saveConfig();
-      return tellMe('Back on. Replying automatically.');
+      setTimeout(() => sweepUnread('catch up'), 2000);
+      return tellMe('Back on. Replying automatically, and catching up on anything missed.');
     case '!learn':
       return relearn();
+    case '!catchup':
+    case '!missed':
+      return tellMe(`Catching up on ${(await sweepUnread('catch up')) || 0} chat(s).`);
     case '!style':
       return tellMe(style.guide ? `What I've learned about how you text:\n\n${clip(style.guide, 3500)}` : "I haven't learned your style yet. Send !learn.");
     case '!digest': {
@@ -1343,7 +1728,7 @@ async function handleCommand(body) {
       return tellMe(`Digest:\n\n${summary ?? 'Could not summarise this time.'}`);
     }
     default:
-      return tellMe(`Unknown command.\n\n${HELP}`);
+      return assistant(body, '');
   }
 }
 
@@ -1430,7 +1815,10 @@ const dashboardApi = {
         proceedWith: L.proceedWith || '',
         updatedAt: L.updatedAt,
         packs: (L.packs || []).map((p) => ({ at: p.at, deals: p.deals, files: p.files || null })),
-        waitingOnYou: !!waitingOnYou.get(chatId),
+        waitingOnYou: isWaitingOnYou(chatId),
+        channel: channelOf(chatId),
+        rental: isRental(L.details || {}),
+        recovered: !!L.recovered,
       }))
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     return {
@@ -1452,6 +1840,7 @@ const dashboardApi = {
         homebaseChat: config.homebaseChat,
         homebaseFound: !!homebaseId,
       },
+      linkedin: linkedin.status(),
       services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5.5' } },
       queue: { scheduledReplies: Object.keys(schedule).length, searchesRunning: searchRuns.filter((r) => r.status === 'running').length },
       approvals,
@@ -1484,6 +1873,41 @@ const dashboardApi = {
           .sort((a, b) => a.dueIn - b.dueIn),
       },
     };
+  },
+
+  /** Switch LinkedIn on (opens a window to sign in the first time) or off. */
+  async linkedinSet({ enabled, replyToEveryone }) {
+    config.linkedin = { checkEverySeconds: 120, maxMessagesPerHour: 15, threadsToCheck: 12, ...(config.linkedin || {}) };
+    if (typeof replyToEveryone === 'boolean') config.linkedin.replyToEveryone = replyToEveryone;
+    if (typeof enabled === 'boolean') {
+      config.linkedin.enabled = enabled;
+      saveConfig();
+      if (enabled) {
+        linkedin.connect().catch((err) => activity.log('error', `LinkedIn: ${err.message}`));
+        activity.log('system', 'LinkedIn switched on: sign in in the window that opens (first time only)');
+        return { ok: true, message: 'Opening LinkedIn. Sign in in the window that appears (first time only); the bot then carries on in the background.' };
+      }
+      await linkedin.stop();
+      activity.log('system', 'LinkedIn switched off');
+      return { ok: true, message: 'LinkedIn is off.' };
+    }
+    saveConfig();
+    return { ok: true };
+  },
+  linkedinConnect() {
+    if (config.linkedin?.enabled !== true) throw new HttpError(409, 'Switch LinkedIn on first.');
+    linkedin.connect().catch((err) => activity.log('error', `LinkedIn: ${err.message}`));
+    return { ok: true, message: 'Opening LinkedIn. Sign in if it asks.' };
+  },
+  async ask(text) {
+    const t = String(text || '').trim().slice(0, 2000);
+    if (!t) throw new HttpError(400, 'Type something.');
+    const answer = await assistant(t, '', { reply: (x) => x });
+    return { reply: answer || 'Done.' };
+  },
+  linkedinCheck() {
+    linkedin.pollNow();
+    return { ok: true, message: 'Checking LinkedIn now.' };
   },
 
   fbSaveGroup(input) {
@@ -1564,9 +1988,10 @@ const dashboardApi = {
   },
 
   async chat(chatId) {
-    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp is not connected yet.');
-    if (!/^[\w.-]+@(c\.us|lid|g\.us)$/.test(chatId)) throw new HttpError(400, 'Unknown chat');
-    const chat = await client.getChatById(chatId).catch(() => null);
+    if (waStatus !== 'ready' && !String(chatId).startsWith('li:')) throw new HttpError(409, 'WhatsApp is not connected yet.');
+    if (!/^([\w.-]+@(c\.us|lid|g\.us)|li:[\w=%.-]+)$/.test(chatId)) throw new HttpError(400, 'Unknown chat');
+    if (channelOf(chatId) === 'linkedin' && linkedin.status().state !== 'ready') return { name: leads[chatId]?.name || '', messages: [] };
+    const chat = await getChat(chatId).catch(() => null);
     if (!chat) return { name: leads[chatId]?.name || '', messages: [] };
     const msgs = await chat.fetchMessages({ limit: 40 });
     return { name: chat.name, messages: msgs.map((m) => ({ fromMe: m.fromMe, text: describe(m), at: fmtTime(m.timestamp) })) };
@@ -1645,6 +2070,7 @@ const dashboardApi = {
     if (!name && !leads[chatId]) throw new HttpError(400, 'Add their name.');
     const details = Object.fromEntries(LEAD_FIELDS.map((f) => [f, String(input.details?.[f] ?? leads[chatId]?.details?.[f] ?? '').trim().slice(0, 300)]).filter(([, v]) => v));
     const isNew = !leads[chatId];
+    delete handled[`removed:${chatId}`];
     leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], name: name || leads[chatId].name, number: digits || leads[chatId]?.number, details, auto: true, manual: leads[chatId]?.manual ?? isNew, updatedAt: new Date().toISOString() };
     saveJson(paths.leads, leads);
     activity.log('client', `${isNew ? 'Client logged in by hand' : 'Client details edited'}: ${leads[chatId].name} — ${short(details) || 'no criteria yet'}`, { chatId });
@@ -1657,6 +2083,8 @@ const dashboardApi = {
     const name = leads[chatId].name;
     delete leads[chatId];
     saveJson(paths.leads, leads);
+    handled[`removed:${chatId}`] = true; // so it isn't restored from the search history
+    saveJson(paths.handled, handled);
     activity.log('client', `Client removed from the pipeline: ${name}`, { chatId });
     return { ok: true };
   },
@@ -1717,7 +2145,7 @@ const dashboardApi = {
     add('Claude (deal search)', 'Deal search switched on', !!config.broker?.enabled, config.broker?.enabled ? `Model: ${config.broker.model || 'default'}` : 'Off', 'Set "broker": { "enabled": true } in config.business.json.');
     const stuck = searchRuns.filter((r) => r.status === 'running' && Date.now() - Date.parse(r.startedAt) > 35 * 60_000);
     if (stuck.length) warn('Claude (deal search)', 'Searches stuck', `${stuck.length} search(es) running for over 35 minutes`, 'Clear them and they will be retried on the client\'s next message.', 'clear-stuck-searches');
-    const lastFail = searchRuns.filter((r) => r.status === 'failed').at(-1);
+    const lastFail = searchRuns.filter((r) => r.status === 'failed' && !/^Interrupted/.test(r.error || '')).at(-1);
     if (lastFail && Date.now() - Date.parse(lastFail.finishedAt) < 24 * 3_600_000) warn('Claude (deal search)', 'Recent search failure', `${lastFail.name}: ${lastFail.error}`, /limit/i.test(lastFail.error) ? 'Your Claude weekly limit was reached. It works again after it resets, or set broker.model to "sonnet" to use less.' : 'Check the error. Use "Run search" on the client to try again.');
 
     if (homebase.enabled) {
@@ -1726,6 +2154,8 @@ const dashboardApi = {
     }
     else warn('Qp Homebase planner', 'Planner sync', 'Turned off in the settings');
 
+    const li = linkedin.status();
+    if (li.enabled) add('LinkedIn', 'Connected', li.state === 'ready', li.state === 'ready' ? `Signed in${li.me ? ` as ${li.me}` : ''} · last checked ${li.lastPoll ? new Date(li.lastPoll).toLocaleTimeString('en-GB') : 'not yet'}` : li.error || li.state, 'Use "Connect LinkedIn" and sign in in the window that opens.', 'linkedin-connect');
     add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
     add('Settings', 'Learned texting style', !!style.guide, style.guide ? `From ${style.general?.length ?? 0} examples (${style.updatedAt ? new Date(style.updatedAt).toLocaleDateString('en-GB') : ''})` : 'Not learned yet', 'Relearn it from your chats.', 'relearn');
     const overdue = Object.values(schedule).filter((e) => Date.now() - e.dueAt > 5 * 60_000).length;
@@ -1765,6 +2195,8 @@ const dashboardApi = {
       activity.log('system', 'Stuck searches cleared');
       return { ok: true, message: 'Cleared. They run again on the client\'s next message, or use "Run search".' };
     }
+    if (action === 'linkedin-connect') return dashboardApi.linkedinConnect();
+    if (action === 'catch-up') return { ok: true, message: `Catching up on ${(await sweepUnread('catch up')) || 0} chat(s).` };
     if (action === 'relearn') {
       if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
       relearn().catch((err) => activity.log('error', `Relearning failed: ${err.message}`));

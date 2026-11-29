@@ -86,7 +86,26 @@ export function isReady(details, config) {
   return need.every((f) => String(details[f] || '').trim());
 }
 
+/** True when the client wants somewhere to rent (rooms, flats, houses), not a deal to buy. */
+export const isRental = (details) => /\b(rental|to rent|for rent|rent(ing)? (a|rooms?)|rooms?|lodg|pcm|per month|monthly rent|let(ting)?s?)\b/i.test(`${details.strategy || ''} ${details.lookingFor || ''}`) && !/rent.?to.?rent|r2r|r2sa|serviced/i.test(`${details.strategy || ''} ${details.lookingFor || ''}`);
+
+function rentalPrompt(details, { exclude = [], count = 4 }) {
+  return `You are finding UK rental properties for a client (they may be renting for themselves or placing their own clients). Find ${count} real, currently available rentals that match.
+
+WHAT THEY NEED:
+${criteriaText(details)}
+
+How to search:
+- Use web search to find live rental listings: SpareRoom (rooms), OpenRent, Rightmove and Zoopla to-rent, OnTheMarket, Gumtree, and letting agents. Rooms in shared houses if they want rooms; whole flats/houses if they want a whole property.
+- Open each listing page to confirm it's still available and the rent, bills, deposit and available date are right. Leave out anything let agreed or that you couldn't open.
+- Stay within their monthly budget and area. If little matches, widen to neighbouring areas with good transport links and say so in the summary.
+- From each listing page, collect up to 4 direct photo URLs of the property (the gallery images or the og:image).
+- For each one fill in: title (e.g. "Double room in 4-bed house share" — never the street), area (town + postcode district), price = rent as advertised (e.g. "£950 pcm, bills included"), strategy = "Rental", verdict and score for how well it fits them, headline (e.g. "£950 pcm · available 1 Dec · bills included"), verdictText, propertyFacts (bedrooms, furnished, bills, deposit, minimum term, available from, who it suits, transport), keyFigures (rent, deposit, bills, available from, minimum term), whyItFits, watchOut, listingUrl, address, source, photos. comparables, refurb and numbers can be empty lists, or numbers can show the move-in costs (first month + deposit + fees).
+${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- Never invent a listing. If you genuinely can't find suitable live rentals, return an empty "deals" list and explain why in the summary.`;
+}
+
 function searchPrompt(details, { exclude = [], count = 4, fee = '' }) {
+  if (isRental(details)) return rentalPrompt(details, { exclude, count });
   return `You are sourcing UK property investment deals for an investor. Find ${count} real, currently available properties that match their criteria.
 
 THE INVESTOR'S CRITERIA:

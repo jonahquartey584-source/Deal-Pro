@@ -1,19 +1,15 @@
 // Collects examples of how you text and keeps them in style.json (stays on your Mac, never committed).
-import fs from 'node:fs';
+import { loadJson, saveJson } from './store.js';
 
 const MAX_PER_CHAT = 30;
 const MAX_GENERAL = 400;
 
 export function loadStyle(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return { updatedAt: null, guide: '', chats: {}, general: [] };
-  }
+  return loadJson(file, null) ?? { updatedAt: null, guide: '', chats: {}, general: [] };
 }
 
 export function saveStyle(file, style) {
-  fs.writeFileSync(file, JSON.stringify(style, null, 2));
+  saveJson(file, style);
 }
 
 /** Plain text of a message, or null for media / system messages we can't learn from. */

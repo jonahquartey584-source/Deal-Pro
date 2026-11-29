@@ -20,3 +20,7 @@ style.json
 facebook*.json
 prospects*.json
 !config.*.example.json
+.linkedin*/
+linkedin*.json
+*.bak
+*.tmp-*

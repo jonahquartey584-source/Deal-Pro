@@ -113,8 +113,8 @@ export function createHomebase(config, log = console) {
           name,
           phone: phone ? `+${String(phone).replace(/\D/g, '')}` : '',
           notes,
-          source: 'WhatsApp',
-          tags: ['investor', 'whatsapp-bot'],
+          source: lead.channel === 'linkedin' ? 'LinkedIn' : 'WhatsApp',
+          tags: ['investor', lead.channel === 'linkedin' ? 'linkedin' : 'whatsapp', 'whatsapp-bot'],
           followUp: today(FOLLOW_UP_DAYS[stage || 'new'] ?? 1),
           ...(value !== undefined ? { value } : {}),
         };

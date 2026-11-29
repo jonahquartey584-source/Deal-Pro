@@ -114,6 +114,11 @@
   .steps .k { display: inline-block; min-width: 54px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
   .steps .failed { color: var(--bad); } .steps .note { color: var(--muted); font-style: italic; }
   .meta-line { color: var(--muted); font-size: 12.5px; }
+  .seg { display: inline-flex; background: var(--panel2, rgba(255,255,255,.06)); border: 1px solid var(--line); border-radius: 999px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+  .seg button.on { background: var(--brand); color: #fff; }
+  .ch { display: inline-block; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; margin-left: 6px; vertical-align: 1px; }
+  .ch.wa { background: rgba(37,211,102,.14); color: #3ddc84; } .ch.li { background: rgba(10,102,194,.22); color: #6fb3ff; }
 </style>
 </head>
 <body>
@@ -124,6 +129,7 @@
     <span class="pill muted" id="versionPill" title="Bot version">v—</span>
     <span class="pill muted" id="waPill"><span class="dot"></span> Starting…</span>
     <div class="spacer"></div>
+    <div class="seg" id="chanSeg" title="Show WhatsApp, LinkedIn or both"><button data-ch="all" class="on">All</button><button data-ch="whatsapp">WhatsApp</button><button data-ch="linkedin">LinkedIn</button></div>
     <span class="small muted" id="updated"></span>
     <button class="btn" id="diagTop">Run Diagnostics</button>
     <button class="btn" id="modeBtn">Pause</button>
@@ -144,6 +150,10 @@
   <section class="section on" id="overview">
     <div id="problems"></div>
     <div id="qrBox"></div>
+    <div class="panel" style="margin-bottom:12px"><h2>Ask the bot</h2><div class="body">
+      <div class="row"><input id="askText" placeholder="e.g. reply to everyone you missed · pause · who's waiting on me? · send Elena's draft" style="flex:1;min-width:220px"><button class="btn primary" id="askBtn">Send</button></div>
+      <div id="askOut" class="small" style="margin-top:8px;white-space:pre-wrap"></div>
+      <div class="meta-line" style="margin-top:4px">Same as texting the bot in Qp Homebase: just say what you want in plain English.</div></div></div>
     <div class="grid cards" id="statusCards"></div>
     <div style="height:12px"></div>
     <div class="panel"><h2>Deal sourcing pipeline</h2><div class="body"><div class="pipeline" id="pipeline"></div></div></div>
@@ -288,6 +298,23 @@ async function api(path, body) {
   return data;
 }
 
+// ---------- WhatsApp / LinkedIn filter ----------
+let CH = 'all';
+try { CH = localStorage.getItem('ch') || 'all'; } catch {}
+const chanOf = (id) => (String(id || '').startsWith('li:') ? 'linkedin' : 'whatsapp');
+const chOk = (id) => CH === 'all' || !id || chanOf(id) === CH;
+const chTag = (id) => (chanOf(id) === 'linkedin' ? '<span class="ch li">LinkedIn</span>' : '<span class="ch wa">WhatsApp</span>');
+function setCh(ch) {
+  CH = ch;
+  try { localStorage.setItem('ch', ch); } catch {}
+  document.querySelectorAll('#chanSeg button').forEach((b) => b.classList.toggle('on', b.dataset.ch === ch));
+  lastApKey = lastNyKey = null;
+  if (S) render();
+  renderLogs();
+}
+$('#chanSeg').addEventListener('click', (e) => { const b = e.target.closest('button[data-ch]'); if (b) setCh(b.dataset.ch); });
+document.querySelectorAll('#chanSeg button').forEach((b) => b.classList.toggle('on', b.dataset.ch === CH));
+
 // ---------- tabs ----------
 function show(tab) {
   currentTab = tab;
@@ -355,23 +382,29 @@ function render() {
     card('Claude Code (deal search)', !c ? null : c.installed && c.loggedIn, !c ? 'Checking…' : !c.installed ? 'Not installed' : c.loggedIn ? 'Signed in' : 'Not signed in', c?.version ? esc(c.version) : 'Uses your Claude subscription'),
     card('OpenAI (chat replies)', s.services.openai.keySet, s.services.openai.keySet ? 'Key set' : 'No key', `Model ${esc(s.services.openai.model)}`),
     card('Qp Homebase CRM', !s.services.planner ? null : !s.services.planner.enabled ? 'warn' : s.services.planner.reachable && s.services.planner.linked, !s.services.planner ? 'Checking…' : !s.services.planner.enabled ? 'Sync off' : !s.services.planner.reachable ? 'Not running' : s.services.planner.linked ? 'Connected' : 'Dashboard not found', s.services.planner ? `"${esc(s.services.planner.dashboard)}" dashboard · <a href="${esc(s.services.planner.url)}" target="_blank" rel="noopener">open</a>${s.services.planner.error ? `<br><span style="color:var(--bad)">${esc(s.services.planner.error)}</span>` : ''}` : ''),
+    (() => {
+      const li = s.linkedin || { state: 'off' };
+      const lab = { off: 'Off', starting: 'Starting…', 'needs-login': 'Sign in needed', ready: 'Connected', error: 'Problem' }[li.state] || li.state;
+      const btns = li.state === 'off' ? `<button class="btn small" onclick="liSet(true)">Switch on</button>` : `${li.state !== 'ready' ? '<button class="btn small" onclick="liConnect()">Connect LinkedIn</button> ' : '<button class="btn small" onclick="liCheck()">Check now</button> '}<button class="btn small" onclick="liSet(false)">Switch off</button>`;
+      return card('LinkedIn messages', li.state === 'off' ? null : li.state === 'ready' ? true : li.state === 'error' ? false : 'warn', lab, `${li.me ? esc(li.me) + ' · ' : ''}${li.lastPoll ? 'checked ' + ago(li.lastPoll) : li.state === 'off' ? 'Replies to your LinkedIn messages too' : ''}${li.error ? `<br><span style="color:var(--bad)">${esc(li.error)}</span>` : ''}<div style="margin-top:6px">${btns}</div>`);
+    })(),
     card('Queue', s.queue.searchesRunning ? 'warn' : true, `${s.queue.searchesRunning} search${s.queue.searchesRunning === 1 ? '' : 'es'} running`, `${s.queue.scheduledReplies} repl${s.queue.scheduledReplies === 1 ? 'y' : 'ies'} about to go out · style from ${s.style.learnedFrom} examples`),
   ].join('');
 
   // pipeline counts
-  $('#pipeline').innerHTML = STAGES.map(([id, l]) => `<button class="stage" onclick="${id === 'searching' ? "show('searches')" : `stageFilter='${id}';show('clients');renderClients()`}"><div class="n">${s.clients.filter((x) => x.stage === id).length}</div><div class="l">${l}</div></button>`).join('');
+  $('#pipeline').innerHTML = STAGES.map(([id, l]) => `<button class="stage" onclick="${id === 'searching' ? "show('searches')" : `stageFilter='${id}';show('clients');renderClients()`}"><div class="n">${s.clients.filter((x) => x.stage === id && chOk(x.chatId)).length}</div><div class="l">${l}</div></button>`).join('');
 
   // approvals
-  const ap = s.approvals;
+  const ap = s.approvals.filter((a) => chOk(a.chatId));
   $('#apprCount').style.display = ap.length ? '' : 'none'; $('#apprCount').textContent = ap.length;
   const tabBtn = document.querySelector('#tabs button[data-tab="overview"]');
   tabBtn.innerHTML = `Overview${ap.length ? `<span class="count">${ap.length}</span>` : ''}`;
   // Only redraw when the list actually changes, so a click or your edits are never lost mid-redraw.
-  const apKey = JSON.stringify(ap.map((a) => [a.n, a.draft, a.call]));
+  const apKey = CH + JSON.stringify(ap.map((a) => [a.n, a.draft, a.call]));
   if (apKey !== lastApKey) {
     lastApKey = apKey;
     $('#approvals').innerHTML = ap.length ? ap.map((a) => `<div class="item">
-        <div class="top">${a.call ? '<span class="pill info">Wants a call</span>' : ''}<b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+        <div class="top">${a.call ? '<span class="pill info">Wants a call</span>' : ''}<b>${esc(a.name)}</b>${chTag(a.chatId)}<span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
         <div class="quote">${esc(a.latest || '')}</div>
         ${a.call ? `<div class="row" style="margin:6px 0">${a.call.when ? `<span class="small muted">They said: “${esc(a.call.when)}”</span>` : ''}
           <label style="margin:0">Date</label><input type="date" id="cd${a.n}" value="${esc(a.call.date || '')}" style="width:auto">
@@ -386,12 +419,12 @@ function render() {
         </div></div>`).join('') : '<div class="empty">Nothing waiting. New deal-sourcing chats from new numbers are answered instantly; everything else lands here.</div>';
   }
 
-  const ny = s.needsYou;
-  const nyKey = JSON.stringify(ny.map((a) => a.n));
+  const ny = s.needsYou.filter((a) => chOk(a.chatId));
+  const nyKey = CH + JSON.stringify(ny.map((a) => a.n));
   if (nyKey !== lastNyKey) {
     lastNyKey = nyKey;
     $('#needsYou').innerHTML = ny.length ? ny.map((a) => `<div class="item">
-      <div class="top"><b>${esc(a.name)}</b><span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+      <div class="top"><b>${esc(a.name)}</b>${chTag(a.chatId)}<span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
       <div class="quote">${esc((a.body || '').replace(/\*/g, ''))}</div>
       <textarea id="r${a.n}" placeholder="Type your reply to ${esc(a.name)}…"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn primary" onclick="approve(${a.n}, false, 'r', this)">Send reply</button><button class="btn" onclick="skip(${a.n}, this)">Dealt with it</button></div></div>`).join('') : '<div class="empty">Nothing needs you right now.</div>';
@@ -406,6 +439,25 @@ function render() {
   renderNetwork();
   renderFacebook();
 }
+
+// ---------- ask the bot ----------
+async function ask() {
+  const text = $('#askText').value.trim();
+  if (!text) return;
+  $('#askBtn').disabled = true; $('#askOut').textContent = 'Thinking…';
+  try { const r = await api('/api/ask', { text }); $('#askOut').textContent = r.reply; $('#askText').value = ''; refresh(); } catch (err) { $('#askOut').textContent = err.message; }
+  $('#askBtn').disabled = false;
+}
+$('#askBtn').addEventListener('click', ask);
+$('#askText').addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(); });
+
+// ---------- linkedin ----------
+async function liSet(enabled) {
+  if (enabled && !confirm('Switch on LinkedIn?\n\nA window opens for you to sign in to LinkedIn (first time only). The bot then checks your LinkedIn messages every couple of minutes and answers them like WhatsApp (property conversations automatically, anything else as a draft for you).\n\nLinkedIn doesn\'t allow automation, so there is some risk to the account. The bot only answers people who message you, at a human pace and a low hourly limit.')) return;
+  try { const r = await api('/api/linkedin', { enabled }); toast(r.message || 'Done'); refresh(); } catch (err) { toast(err.message); }
+}
+async function liConnect() { try { const r = await api('/api/linkedin/connect', {}); toast(r.message); setTimeout(refresh, 3000); } catch (err) { toast(err.message); } }
+async function liCheck() { try { const r = await api('/api/linkedin/check', {}); toast(r.message); setTimeout(refresh, 8000); } catch (err) { toast(err.message); } }
 
 // ---------- facebook ----------
 const fbDrafts = {}; // groupId -> post text being worked on (kept across refreshes)
@@ -576,11 +628,11 @@ $('#scanBtn').addEventListener('click', async () => { if (!confirm('Read your re
 function renderClients() {
   if (!S) return;
   const q = $('#clientFilter').value.trim().toLowerCase();
-  const list = S.clients.filter((c) => !q || `${c.name} ${c.number} ${Object.values(c.details).join(' ')}`.toLowerCase().includes(q));
+  const list = S.clients.filter((c) => chOk(c.chatId)).filter((c) => !q || `${c.name} ${c.number} ${Object.values(c.details).join(' ')}`.toLowerCase().includes(q));
   $('#kanban').innerHTML = STAGES.map(([id, l, hint]) => {
     const items = list.filter((c) => c.stage === id);
     return `<div class="col" style="${stageFilter && stageFilter !== id ? 'opacity:.55' : ''}"><h3>${l} <span class="pill muted">${items.length}</span></h3><div class="list">
-      ${items.map((c) => `<button class="client" onclick="openClient('${esc(c.chatId)}')"><b>${esc(c.name)}</b>
+      ${items.map((c) => `<button class="client" onclick="openClient('${esc(c.chatId)}')"><b>${esc(c.name)}</b>${chTag(c.chatId)}${c.rental ? '<span class="ch" style="background:rgba(255,255,255,.08)">Rental</span>' : ''}
         <div class="c">${esc([c.details.strategy, c.details.areas, c.details.budget].filter(Boolean).join(' · ') || 'No criteria yet')}</div>
         ${c.stage === 'searching' ? (() => { const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running'); const last = r?.steps?.filter((x) => x.kind !== 'note').at(-1); return `<div class="c" style="color:var(--ink)"><span class="dot" style="display:inline-block;color:var(--brand-hi);margin-right:6px"></span>${r ? `Claude · ${dur(Date.now() - Date.parse(r.startedAt))} · ${esc(last ? last.text : 'starting…')}` : 'Queued — waiting for Claude'}</div>`; })() : ''}
         <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
@@ -590,7 +642,7 @@ function renderClients() {
 $('#clientFilter').addEventListener('input', () => { stageFilter = ''; renderClients(); });
 const PROS = { new: ['muted', 'New'], curious: ['info', 'Interested'], trying: ['warn', 'Trying it'], signed_up: ['ok', 'Signed up 🎉'], not_interested: ['muted', 'Not interested'] };
 function renderProspects() {
-  const list = S.prospects || [];
+  const list = (S.prospects || []).filter((p) => chOk(p.chatId));
   $('#prosCount').textContent = list.length;
   $('#prospects').innerHTML = list.length ? list.map((p) => { const [c, l] = PROS[p.status] || ['muted', p.status]; return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${p.number ? '+' + esc(p.number) : ''}</div></td><td><span class="pill ${c}">${l}</span></td><td class="small">${ago(p.updatedAt)}</td><td><button class="btn small" onclick="openClientChat('${esc(p.chatId)}','${esc(p.name)}')">View chat</button></td></tr>`; }).join('') : '<tr><td colspan="4" class="empty">No prospects yet. Label chats "Deal Pro prospect" in WhatsApp Business and they show here once they message.</td></tr>';
 }
@@ -633,7 +685,7 @@ function openClient(chatId) {
   if (!c) return;
   const stage = STAGES.find(([id]) => id === c.stage) || STAGES[0];
   $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(c.name)}</h2><span class="pill">${stage[1]}</span><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
-    <p class="muted small">+${esc(c.number || '')} · updated ${ago(c.updatedAt)} ${c.auto ? '· handled automatically' : '· replies need your approval'}${c.proceedWith ? `<br>🎯 Wants: ${esc(c.proceedWith)}` : ''}</p>
+    <p class="muted small">${c.channel === 'linkedin' ? 'LinkedIn' : `WhatsApp +${esc(c.number || '')}`} · updated ${ago(c.updatedAt)} ${c.auto ? '· handled automatically' : '· replies need your approval'}${c.proceedWith ? `<br>🎯 Wants: ${esc(c.proceedWith)}` : ''}</p>
     <div class="row">
       <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">Run Claude Search</button>
       ${!c.ready ? '<span class="small muted">Needs strategy, areas and budget first</span>' : ''}
@@ -746,7 +798,7 @@ function liveRunHtml(r) {
     ${stepsHtml(r.steps)}</div></div>`;
 }
 function renderClaudeLive() {
-  const running = S.searches.filter((r) => r.status === 'running');
+  const running = S.searches.filter((r) => r.status === 'running' && chOk(r.chatId));
   const html = running.map(liveRunHtml).join('');
   $('#claudeLive').innerHTML = html;
   $('#claudeLiveAll').innerHTML = html || '<div class="panel"><div class="empty">Claude isn\'t searching right now. A search starts by itself once a client has given a strategy, areas and budget, or use Run Claude Search on a client.</div></div>';
@@ -758,7 +810,7 @@ async function stopSearch(id) {
 
 // ---------- searches ----------
 function renderSearches() {
-  const rows = S.searches;
+  const rows = S.searches.filter((r) => chOk(r.chatId));
   const badge = { running: ['info', 'Running'], done: ['ok', 'Pack sent'], nodeals: ['warn', 'No deals'], failed: ['bad', 'Failed'] };
   $('#searchRows').innerHTML = rows.length ? rows.map((r) => {
     const [cls, label] = badge[r.status] || ['muted', r.status];
@@ -775,9 +827,10 @@ function renderSearches() {
 // ---------- activity ----------
 function logRow(i) { return `<div class="e t-${esc(i.type)}"><span class="t">${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}${i.chatId && i.type !== 'system' ? ` <a href="#" class="small" onclick="openClientChat('${esc(i.chatId)}','');return false">chat</a>` : ''}</span></div>`; }
 function renderLogs() {
-  $('#liveLog').innerHTML = logItems.slice(-25).reverse().map(logRow).join('') || '<div class="empty">Nothing yet.</div>';
+  const shown = logItems.filter((i) => chOk(i.chatId));
+  $('#liveLog').innerHTML = shown.slice(-25).reverse().map(logRow).join('') || '<div class="empty">Nothing yet.</div>';
   const f = $('#logFilter').value.split(',').filter(Boolean);
-  $('#fullLog').innerHTML = logItems.filter((i) => !f.length || f.includes(i.type)).slice(-300).reverse().map((i) => `<div class="e t-${esc(i.type)}"><span class="t">${new Date(i.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}<br>${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}</span></div>`).join('') || '<div class="empty">Nothing yet.</div>';
+  $('#fullLog').innerHTML = shown.filter((i) => !f.length || f.includes(i.type)).slice(-300).reverse().map((i) => `<div class="e t-${esc(i.type)}"><span class="t">${new Date(i.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}<br>${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}</span></div>`).join('') || '<div class="empty">Nothing yet.</div>';
 }
 $('#logFilter').addEventListener('change', renderLogs);
 async function startLog() {

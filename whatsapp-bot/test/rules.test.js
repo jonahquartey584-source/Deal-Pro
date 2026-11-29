@@ -4,7 +4,7 @@ import { decide, isQuietTime, inList } from '../src/rules.js';
 import { pairsFrom } from '../src/style.js';
 
 const base = {
-  mode: 'auto', replyToGroups: false, youTakeOverMinutes: 15, maxRepliesPerChatPerHour: 20,
+  mode: 'auto', replyToGroups: false, youTakeOverMinutes: 3, maxRepliesPerChatPerHour: 20,
   quietHours: { enabled: true, start: '23:00', end: '07:30' },
   excludeList: ['Mum', '+44 7700 900111'], blockList: ['447700900222'],
 };
@@ -30,15 +30,22 @@ test('groups and blocked people are ignored', () => {
 test('excluded people are forwarded, not answered', () => {
   assert.equal(d({ person: { number: '0', name: 'Mum' } }), 'forward');
 });
-test('bot steps back while you are chatting yourself', () => {
-  assert.equal(d({ youRepliedAt: new Date(noon - 5 * 60_000) }), 'ignore');
-  assert.equal(d({ youRepliedAt: new Date(noon - 60 * 60_000) }), 'ai');
+test('bot waits while you are texting them yourself, then carries on 3 minutes after you stop', () => {
+  const r = decide({ config: base, person: someone, isGroup: false, now: noon, youRepliedAt: new Date(noon - 60_000) });
+  assert.equal(r.action, 'wait');
+  assert.ok(r.until - noon > 2 * 60_000 && r.until - noon < 3 * 60_000);
+  assert.equal(d({ youRepliedAt: new Date(noon - 4 * 60_000) }), 'ai');
 });
 test('after "hold on", further messages wait for you', () => assert.equal(d({ waitingOnYou: true }), 'forward'));
-test('paused, rate-limited and quiet hours forward', () => {
+test('paused forwards; reply limit and quiet hours wait and try again later (never go silent)', () => {
   assert.equal(decide({ config: { ...base, mode: 'off' }, person: someone, isGroup: false, now: noon }).action, 'forward');
-  assert.equal(d({ repliesLastHour: 20 }), 'forward');
-  assert.equal(d({ now: new Date(2026, 0, 1, 2, 0) }), 'forward');
+  const lim = decide({ config: base, person: someone, isGroup: false, now: noon, repliesLastHour: 20, oldestReplyInHour: new Date(noon - 50 * 60_000) });
+  assert.equal(lim.action, 'wait');
+  assert.ok(lim.until - noon < 11 * 60_000);
+  const q = decide({ config: base, person: someone, isGroup: false, now: new Date(2026, 0, 1, 2, 0) });
+  assert.equal(q.action, 'wait');
+  assert.equal(q.until.getHours(), 7);
+  assert.equal(q.until.getMinutes(), 30);
 });
 test('learning pairs their message with your reply', () => {
   const m = (fromMe, body, type = 'chat') => ({ fromMe, body, type });

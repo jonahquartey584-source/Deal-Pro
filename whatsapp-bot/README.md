@@ -18,8 +18,21 @@ Each number runs as its own **profile**, with its own login, settings and learne
 - **Says "hold on" when it needs you.** That covers deals, prices or terms, documents, meetings, complaints, or anything it would have to guess. It sends "hold on" to the person and posts the message in **Qp Homebase**.
 - **Sends a picture of the chat** with every alert in Qp Homebase, so you see the conversation at a glance.
 - **Lets you answer from Qp Homebase.** Swipe-reply to the alert and type; the bot sends your answer to the person as you.
-- **Leaves out anyone you choose** (`!exclude Name`).
-- **Steps back while you're there.** If you reply to someone yourself, the bot stays out of that chat for 15 minutes.
+- **Leaves out anyone you choose** (tell it "stop replying to Mum").
+- **Pauses while you're texting.** When you send a message in a chat yourself, the bot holds off there. About 3 minutes after your last message, if they've replied, it carries on the conversation. If you start typing while it's typing, it doesn't send. (WhatsApp doesn't tell linked devices when you're typing on your phone, so it goes by the moment you send.)
+- **Types like a person.** It reads first, then shows "typing…" for as long as a quick phone typist would take, and uses emojis sparingly (never the same one again and again).
+- **Never goes quiet on someone.** Reply limits and quiet hours make it wait and try again later instead of dropping the chat. A "hold on" waits for you for 2 hours (`holdExpiresHours`), then it carries on. When you resume the bot or let someone back in, it goes back and answers anything it missed.
+- **Never loses a client.** Its files are saved safely (a crash or update mid-save can't wipe them, and a backup is kept). If a client ever goes missing, they're rebuilt from the deal search history, and if WhatsApp changes someone's chat ID they stay in the pipeline.
+
+**LinkedIn too (switch it on from the dashboard)**
+
+- The bot checks your LinkedIn messages every couple of minutes and answers them like WhatsApp, in your style, through the same pipeline (criteria → Claude search → deal pack attached → feedback).
+- Property conversations are answered automatically; anything else comes to Qp Homebase as a draft (`"linkedin": { "replyToEveryone": true }` answers everyone).
+- First time: press **Switch on** on the LinkedIn card and sign in in the window that opens. After that it runs in the background.
+- It only answers people who message you, types at a human pace and sends at most 15 messages an hour. LinkedIn doesn't allow automation, so there is still some risk to the account.
+- The dashboard's **All / WhatsApp / LinkedIn** switch (top right) filters the approvals, alerts, pipeline, clients, Claude searches and activity.
+
+**Rentals as well as deals.** Someone asking for rooms or flats to rent (for themselves or their clients) is helped like any client: the bot gets the area, monthly budget, what they need and move-in date, then Claude searches SpareRoom, OpenRent, Rightmove and Zoopla rentals and sends them a pack.
 
 **Extra on the business profile: the deal sourcing pipeline**
 
@@ -323,7 +336,22 @@ This version also fixes two problems on the bot's side:
 2. Open `config.business.json` and change `ownerName` to your name.
 3. Leave the Terminal window open; closing it stops the bot. `start:awake` keeps the Mac awake.
 
-## Commands (send them in Qp Homebase)
+## Talking to the bot (in Qp Homebase, or "Ask the bot" on the dashboard)
+
+Just text it in plain English. OpenAI works out what you mean and does it, for example:
+
+- "pause" / "back on"
+- "reply to everyone you missed"
+- "send Elena's draft" (or swipe-reply ✅ on the draft)
+- "make that shorter" (swipe-reply on a draft)
+- "tell +44 7700 900123 I'll call at 6"
+- "stop replying to Mum" / "you can reply to +44 7763 349435 again"
+- "who's waiting on me?" / "how's the pipeline looking?"
+- "run a new search for Daniel"
+
+Swipe-replying to an alert with your own words still sends those words to the person.
+
+The old commands still work (several in one message too, e.g. `!resume and !include +44…`):
 
 | Command | What it does |
 | --- | --- |
@@ -340,6 +368,7 @@ This version also fixes two problems on the bot's side:
 | `!learn` | Relearn your style |
 | `!style` | Show what it learned about how you text |
 | `!digest` | AI summary of messages since the last digest |
+| `!catchup` | Answer anything that was missed |
 
 If both numbers are linked, each bot only listens to its own number. Answer business alerts from the **WhatsApp Business** app, and personal alerts from normal WhatsApp.
 

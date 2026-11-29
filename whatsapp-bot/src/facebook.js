@@ -2,6 +2,7 @@
 // and when you last posted. The bot writes a fresh post for each group; you paste and post it.
 // (Facebook doesn't allow automated posting in groups, so nothing is posted for you.)
 import fs from 'node:fs';
+import { loadJson, saveJson } from './store.js';
 
 export const GROUP_TYPES = {
   hmo: { label: 'HMO investors', angle: 'HMO deals: room counts, licensing status, Article 4 checks, yields per room' },
@@ -20,11 +21,11 @@ export const GROUP_TYPES = {
 export function createFacebook(file) {
   let data = { groups: [] };
   try {
-    data = { groups: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+    data = { groups: [], ...loadJson(file, {}) };
   } catch {
     // nothing saved yet
   }
-  const save = () => fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  const save = () => saveJson(file, data);
   const str = (v, n) => String(v ?? '').trim().slice(0, n);
 
   return {

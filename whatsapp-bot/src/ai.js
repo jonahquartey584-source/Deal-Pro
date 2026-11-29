@@ -71,11 +71,14 @@ ${lines}`;
  * Standing facts about the deal sourcing business, used in every reply on the business number.
  * Set "businessFacts" in the settings to change them, or to false to switch them off.
  */
+export const RENTAL_FACT =
+  "We also source rentals: rooms, flats and houses to rent monthly, for someone to live in or for their clients (letting and relocation agents, companies housing staff, people placing tenants), plus rent-to-rent and serviced accommodation stock. Never turn a rental enquiry away or say we only do investment deals. Help them like any other client: find out the area, monthly budget, what they need (rooms or whole property, how many bedrooms, how many people), move-in date and how long for, then say you'll pull some options together. Deal Pro (usedealpro.com) can also search OpenRent, SpareRoom, Rightmove, Zoopla and Gumtree for them, mention it once, naturally.";
+
 export const DEFAULT_BUSINESS_FACTS = [
   'We source property deals of every kind: buy-to-let, HMO, serviced accommodation and rent-to-rent, BRRR, flips, auction and below-market-value, commercial and development, in any location across the UK.',
   "London is our strongest area, because we're based there: best local knowledge and the quickest turnaround. Mention it naturally when it helps, but never turn down another area.",
   "We don't do property viewings. If someone asks for a viewing, say clearly that we don't carry out viewings, and that they (or someone they trust) should view the property themselves.",
-  "If someone is looking for a home or room to rent, or for landlords: we focus on investment deals, so don't just say sorry. Point them to Deal Pro (usedealpro.com), which searches rentals on OpenRent, SpareRoom, Rightmove, Zoopla and Gumtree and can find landlords letting direct, and offer to help if they're investing (e.g. rent-to-rent).",
+  RENTAL_FACT,
   'Clients must always do their own due diligence on top of what we provide (survey, solicitor and legal checks, comparables, rental demand, licensing and planning). Our figures are estimates. Say so whenever a client is weighing up or moving forward with a deal.',
 ];
 
@@ -113,7 +116,7 @@ const REPLY_SCHEMA = {
     suggestedReply: { type: 'string', description: 'For "notify": a reply the owner could send, written in their style. Otherwise empty.' },
     lead: {
       type: 'object',
-      description: 'What this person has said they are looking for as a property investor. Empty strings for anything not mentioned. isLead false if they are not a potential investor/buyer.',
+      description: 'What this person has said they are looking for: an investment deal to buy, or a rental (rooms/flats/houses to rent, for themselves or their clients). Empty strings for anything not mentioned. For a rental, strategy = "Rental" plus what kind (e.g. "Rental - rooms for clients"), budget = the monthly rent, timeline = move-in date and length of stay, notes = number of people/bedrooms etc. isLead false only if they are not looking for any property at all.',
       properties: {
         isLead: { type: 'boolean' },
         ...Object.fromEntries(LEAD_FIELDS.map((f) => [f, { type: 'string' }])),
@@ -198,12 +201,12 @@ export { LEAD_FIELDS };
  * Decide what to do with the latest message in a chat, written in the owner's style.
  * Returns { action: "reply" | "hold" | "notify", messages, reason, topic, about, suggestedReply, lead }.
  */
-export async function replyAsOwner({ config, styleGuide, contactName, contactExamples, generalExamples, history, dealContext = '', dealProProspect = false }) {
+export async function replyAsOwner({ config, styleGuide, contactName, contactExamples, generalExamples, history, dealContext = '', dealProProspect = false, channel = 'whatsapp' }) {
   const transcript = history.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${m.text}`).join('\n');
   const examples = (list) => list.map((s) => `${s.them ? `THEM: ${s.them}\n` : ''}ME: ${s.me}`).join('\n---\n');
   const notifyTopics = config.notifyTopics ?? [];
 
-  const system = `You are ${config.ownerName}, replying to your own WhatsApp messages. The other person must not be able to tell it isn't really you.
+  const system = `You are ${config.ownerName}, replying to your own ${channel === 'linkedin' ? 'LinkedIn messages (keep it a touch more polished than WhatsApp, but still you; no long essays)' : 'WhatsApp messages'}. The other person must not be able to tell it isn't really you.
 ${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS (always true, never contradict them):\n${businessFacts(config)}\n` : ''}${dealProProspect ? `
 THIS PERSON IS A DEAL PRO PROSPECT. Your goal in this chat is to get them using Deal Pro, by being genuinely helpful:
 ${(config.dealProFacts || DEAL_PRO_FACTS).replace('${OWNER}', config.ownerName)}
@@ -217,6 +220,8 @@ Rules for writing:
 - Talk to this person the way ME talks to them in the examples, not the way you'd talk to anyone else.
 - If ME usually splits a reply into several short messages, return several; otherwise return one.
 - Never sound like an assistant. No "Sure!", "Certainly", "I hope this helps", no explaining.
+- Emojis: use them the way ME really does, which is far less than you think. Most messages have none. At most one emoji in the whole reply, never the same emoji ME used in the last few messages of this chat, and never one stuck on the end of every sentence. When unsure, leave it out.
+- Vary how you start and phrase things; don't repeat openers ("Ah okay", "Nice one") ME already used in this chat.
 ${notifyTopics.length ? `
 Do NOT reply (action "notify") when the conversation is about any of these. ${config.ownerName} answers these personally:
 ${notifyTopics.map((t) => `- "${t.name}": ${t.description}`).join('\n')}
@@ -349,3 +354,72 @@ export function withNumberLast(text, contactNumber) {
   return `${body}\n\n${contactNumber}`;
 }
 
+
+const EMOJI = /\p{Extended_Pictographic}(️|‍\p{Extended_Pictographic})*/gu;
+const emojisIn = (t) => String(t || '').match(EMOJI) ?? [];
+
+/**
+ * Makes emoji use look human: removes any emoji the owner already used in their last few messages
+ * in this chat, and keeps at most one emoji across the whole answer.
+ */
+export function tidyEmoji(messages, recentMine = []) {
+  const used = new Set(recentMine.flatMap(emojisIn));
+  let kept = 0;
+  return messages
+    .map((m) =>
+      String(m)
+        .replace(EMOJI, (e) => (used.has(e) || kept >= 1 ? '' : (kept++, e)))
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\s+([.,!?])/g, '$1')
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+const CONTROL_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: { type: 'string', description: 'What to say back to the owner: short, plain, friendly. Say what you did, or answer their question from the state given.' },
+    actions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['pause', 'resume', 'catch_up', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
+          },
+          n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
+          person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
+          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. Otherwise empty.' },
+          exact: { type: 'boolean', description: 'message_person: true if text is the exact wording to send, false if it should be written in the owner\'s style.' },
+        },
+        required: ['type', 'n', 'person', 'text', 'exact'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['reply', 'actions'],
+  additionalProperties: false,
+};
+
+/**
+ * The owner texting the bot in plain English in Qp Homebase ("pause for an hour", "reply to
+ * everyone you missed", "send Elena's draft", "who's waiting on me?"). Returns { reply, actions }.
+ */
+export async function controlAssistant({ config, message, quoted, state }) {
+  const system = `You are the assistant inside ${config.ownerName}'s WhatsApp and LinkedIn bot. ${config.ownerName} talks to you in the "${config.homebaseChat || 'Qp Homebase'}" WhatsApp group in plain English. Work out what they want, choose the actions to do it, and write a short reply.
+
+What the actions do:
+- pause / resume: stop / restart all automatic replies. "resume" also catches up on anything missed.
+- catch_up: go back through every chat and answer anything that hasn't been answered (missed, unread, archived, while paused or off).
+- include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
+- approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).
+- message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.
+- search_deals: run a new Claude deal search for that client now.
+- relearn: relearn the owner's texting style. digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
+reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
+Several actions can go in one go ("resume and include +44…" = resume + include). If they quote an alert, use its number. Use the state below to find numbers and names. If it's only a question, answer it from the state with no actions. If it's unclear who they mean, ask instead of guessing. Never invent people, drafts or numbers. No markdown headers; WhatsApp *bold* is fine.`;
+  const prompt = `CURRENT STATE:\n${state}\n\n${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
+  return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 2000 });
+}

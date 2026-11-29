@@ -2,6 +2,7 @@
 // seeking investment (a deal or project that needs funding, a JV partner or a buyer), plus the
 // matches the bot has suggested between them. Saved in network-<profile>.json on this Mac.
 import fs from 'node:fs';
+import { loadJson, saveJson } from './store.js';
 
 const ROLES = ['investor', 'seeking_investment', 'both', 'other'];
 const clean = (o, keys) => Object.fromEntries(keys.map((k) => [k, String(o?.[k] ?? '').trim().slice(0, 300)]).filter(([, v]) => v));
@@ -11,11 +12,11 @@ const SEEKING_KEYS = ['need', 'amount', 'strategy', 'area', 'offering', 'timelin
 export function createNetwork(file) {
   let data = { people: {}, matches: [] };
   try {
-    data = { people: {}, matches: [], ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+    data = { people: {}, matches: [], ...loadJson(file, {}) };
   } catch {
     // nothing saved yet
   }
-  const save = () => fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  const save = () => saveJson(file, data);
 
   const isInvestor = (p) => p && (p.role === 'investor' || p.role === 'both');
   const isSeeker = (p) => p && (p.role === 'seeking_investment' || p.role === 'both') && !!p.seeking?.need;

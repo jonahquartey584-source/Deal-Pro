@@ -26,3 +26,6 @@ test/broker.test.js
 test/facebook.test.js
 test/network.test.js
 test/rules.test.js
+test/human.test.js
+src/store.js
+src/linkedin.js
