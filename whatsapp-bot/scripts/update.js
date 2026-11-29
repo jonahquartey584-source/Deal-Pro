@@ -6,6 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import dns from 'node:dns';
+
+// Some home networks advertise IPv6 but can't use it, which makes downloads fail with "fetch failed".
+dns.setDefaultResultOrder('ipv4first');
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = 'jonahquartey584-source/Deal-Pro';
@@ -25,9 +29,20 @@ async function pinLatestCommit() {
 }
 
 async function get(file) {
-  const res = await fetch(`${BASE}/${file}?t=${Date.now()}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`${file}: download failed (${res.status})`);
-  return Buffer.from(await res.arrayBuffer());
+  // A few tries, so a brief Wi-Fi blip doesn't stop the update.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(`${BASE}/${file}?t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(30_000) });
+      if (!res.ok) throw new Error(`${file}: download failed (${res.status})`);
+      return Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      if (attempt >= 4) {
+        const cause = err.cause?.code || err.cause?.message;
+        throw new Error(`${err.message}${cause ? ` (${cause})` : ''} while downloading ${file}`);
+      }
+      await new Promise((r) => setTimeout(r, attempt * 2000));
+    }
+  }
 }
 
 const current = (() => {
