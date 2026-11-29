@@ -49,6 +49,12 @@ process.on('exit', () => {
     // already gone
   }
 });
+// Started without "-- business" on a Mac where only the business number is set up: that would open a
+// fresh, unlinked profile and ask you to link WhatsApp again. Stop and say so instead.
+if (paths.profile === 'default' && !fs.existsSync(paths.config) && fs.existsSync(path.join(here, 'config.business.json'))) {
+  console.error('\nYour bot is set up on the business profile. Start it with:\n\n  npm run show -- business\n\n(Without "-- business" it would open a separate, unlinked profile and ask you to link WhatsApp again.)\n');
+  process.exit(1);
+}
 const CONFIG_PATH = paths.config;
 const STYLE_PATH = paths.style;
 const BOT_TAG = '🤖'; // every note the bot sends you starts with this, so it never reacts to itself

@@ -132,14 +132,17 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     return p;
   };
 
-  async function launch(show) {
+  // Always the same normal (visible) Chrome window, minimised while it works. Switching between a
+  // visible window and an invisible background browser made LinkedIn see two different browsers
+  // and sign you out, so it never switches.
+  async function launch() {
     await browser?.close().catch(() => {});
     fs.mkdirSync(dir, { recursive: true });
-    visible = show;
+    visible = true;
     browser = await puppeteer.launch({
-      headless: !show,
+      headless: false,
       userDataDir: dir,
-      defaultViewport: show ? null : { width: 1280, height: 900 },
+      defaultViewport: null,
       executablePath: process.env.CHROME_PATH || undefined,
       args: process.env.CHROME_NO_SANDBOX ? ['--no-sandbox'] : [],
     });
@@ -152,6 +155,17 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     page = (await browser.pages())[0] || (await browser.newPage());
   }
 
+  /** Minimise (or bring back) the LinkedIn window. */
+  async function windowState(windowState) {
+    try {
+      const session = await page.target().createCDPSession();
+      const { windowId } = await session.send('Browser.getWindowForTarget');
+      await session.send('Browser.setWindowBounds', { windowId, bounds: { windowState } });
+    } catch {
+      // not important
+    }
+  }
+
   async function goHome() {
     await page.goto(HOME, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await sleep(2500);
@@ -159,7 +173,7 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
   }
 
   /** Start (or restart). Opens a visible window to sign in if needed. */
-  async function start({ show = false } = {}) {
+  async function start() {
     if (cfg().enabled !== true) {
       state = 'off';
       return;
@@ -167,9 +181,9 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     state = 'starting';
     error = null;
     try {
-      await launch(show);
+      if (!browser?.connected) await launch();
       if (!(await goHome())) {
-        if (!visible) await launch(true);
+        await windowState('normal');
         await page.goto('https://www.linkedin.com/login', { waitUntil: 'domcontentloaded' }).catch(() => {});
         state = 'needs-login';
         log.log('LinkedIn: sign in in the window that just opened. The bot carries on once you are in.');
@@ -184,10 +198,10 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
           error = 'Not signed in to LinkedIn. Use "Connect LinkedIn" on the dashboard to try again.';
           return;
         }
-        // Signed in: carry on hidden in the background.
-        await launch(false);
+        // Signed in: same window, just minimised, so LinkedIn keeps the session.
         await goHome();
       }
+      await windowState('minimized');
       me = await page.$eval('img.global-nav__me-photo', (i) => i.alt).catch(() => '');
       state = 'ready';
       if (!saved.started) {
@@ -396,7 +410,7 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     chat,
     pollNow: () => poll(),
     /** Open a visible window to sign in (or re-sign in). */
-    connect: () => start({ show: true }),
+    connect: () => start(),
     status: () => ({ enabled: cfg().enabled === true, state: cfg().enabled === true ? state : 'off', error, me, lastPoll, visible }),
     isLinkedIn: (chatId) => String(chatId).startsWith('li:'),
     remember: (threadId, name) => names.set(threadId, name),
