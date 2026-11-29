@@ -97,6 +97,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/linkedin': () => bot.linkedinSet({ enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined, replyToEveryone: typeof body.replyToEveryone === 'boolean' ? body.replyToEveryone : undefined }),
           '/api/linkedin/connect': () => bot.linkedinConnect(),
           '/api/linkedin/check': () => bot.linkedinCheck(),
+          '/api/linkedin/show': () => bot.linkedinShow(),
           '/api/ask': () => bot.ask(body.text),
           '/api/run-messages': () => bot.runMessages(),
           '/api/fb/group': () => bot.fbSaveGroup(body),

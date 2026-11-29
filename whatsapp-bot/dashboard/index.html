@@ -400,7 +400,7 @@ function render() {
     (() => {
       const li = s.linkedin || { state: 'off' };
       const lab = { off: 'Off', starting: 'Starting…', 'needs-login': 'Sign in needed', ready: 'Connected', error: 'Problem' }[li.state] || li.state;
-      const btns = li.state === 'off' ? `<button class="btn small" onclick="liSet(true)">Switch on</button>` : `${li.state !== 'ready' ? '<button class="btn small" onclick="liConnect()">Connect LinkedIn</button> ' : '<button class="btn small" onclick="liCheck()">Check now</button> '}<button class="btn small" onclick="liSet(false)">Switch off</button>`;
+      const btns = li.state === 'off' ? `<button class="btn small" onclick="liSet(true)">Switch on</button>` : `${li.state !== 'ready' ? '<button class="btn small" onclick="liConnect()">Connect LinkedIn</button> ' : '<button class="btn small" onclick="liCheck()">Check now</button> <button class="btn small" onclick="liShow()">Show window</button> '}<button class="btn small" onclick="liSet(false)">Switch off</button>`;
       return card('LinkedIn messages', li.state === 'off' ? null : li.state === 'ready' && !li.error ? true : li.state === 'error' ? false : 'warn', li.state === 'ready' && li.error ? "Can't read inbox" : lab, `${li.me ? esc(li.me) + ' · ' : ''}${li.lastPoll ? 'checked ' + ago(li.lastPoll) : li.state === 'off' ? 'Replies to your LinkedIn messages too' : ''}${li.error ? `<br><span style="color:var(--bad)">${esc(li.error)}</span>` : ''}<div style="margin-top:6px">${btns}</div>`);
     })(),
     card('Queue', s.queue.searchesRunning ? 'warn' : true, `${s.queue.searchesRunning} search${s.queue.searchesRunning === 1 ? '' : 'es'} running`, `${s.queue.scheduledReplies} repl${s.queue.scheduledReplies === 1 ? 'y' : 'ies'} about to go out · style from ${s.style.learnedFrom} examples`),
@@ -516,6 +516,7 @@ async function liSet(enabled) {
   try { const r = await api('/api/linkedin', { enabled }); toast(r.message || 'Done'); refresh(); } catch (err) { toast(err.message); }
 }
 async function liConnect() { try { const r = await api('/api/linkedin/connect', {}); toast(r.message); setTimeout(refresh, 3000); } catch (err) { toast(err.message); } }
+async function liShow() { try { const r = await api('/api/linkedin/show', {}); toast(r.message); } catch (err) { toast(err.message); } }
 async function liCheck() { try { const r = await api('/api/linkedin/check', {}); toast(r.message); setTimeout(refresh, 8000); } catch (err) { toast(err.message); } }
 
 // ---------- facebook ----------

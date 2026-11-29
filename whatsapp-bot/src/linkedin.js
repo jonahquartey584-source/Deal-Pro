@@ -144,7 +144,9 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
       userDataDir: dir,
       defaultViewport: null,
       executablePath: process.env.CHROME_PATH || undefined,
-      args: process.env.CHROME_NO_SANDBOX ? ['--no-sandbox'] : [],
+      // Keep drawing the page while the window is minimised (Chrome otherwise pauses it, so the
+      // conversation list never appears).
+      args: ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', ...(process.env.CHROME_NO_SANDBOX ? ['--no-sandbox'] : [])],
     });
     browser.on('disconnected', () => {
       if (state !== 'off') {
@@ -292,7 +294,10 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
         if (!list.length) {
           const debugFile = path.join(path.dirname(stateFile), 'linkedin-debug.txt');
           fs.writeFileSync(debugFile, await page.evaluate(outlineInPage).catch(() => 'could not read the page'));
-          error = `Couldn't find your conversations on LinkedIn's messages page. The bot keeps trying. (A layout-only outline with no names or messages was saved to ${path.basename(debugFile)} in the bot folder.)`;
+          const where = new URL(page.url()).pathname;
+          error = /^\/messaging/.test(where)
+            ? `Couldn't find your conversations on LinkedIn's messages page. The bot keeps trying. (A layout-only outline with no names or messages was saved to ${path.basename(debugFile)} in the bot folder.)`
+            : `LinkedIn sent the bot to ${where} instead of your messages (a sign-in check or pop-up?). Press "Show window" and deal with it, then "Check now".`;
           log.error(`LinkedIn: couldn't read the inbox; page outline saved to ${debugFile}`);
           return;
         }
@@ -411,6 +416,8 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     pollNow: () => poll(),
     /** Open a visible window to sign in (or re-sign in). */
     connect: () => start(),
+    /** Bring the LinkedIn window up so you can see what it's doing (e.g. a sign-in check). */
+    showWindow: () => windowState('normal'),
     status: () => ({ enabled: cfg().enabled === true, state: cfg().enabled === true ? state : 'off', error, me, lastPoll, visible }),
     isLinkedIn: (chatId) => String(chatId).startsWith('li:'),
     remember: (threadId, name) => names.set(threadId, name),

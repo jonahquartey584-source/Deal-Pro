@@ -2179,6 +2179,10 @@ const dashboardApi = {
   askHistory() {
     return { log: chatLog.slice(-60) };
   },
+  async linkedinShow() {
+    await linkedin.showWindow();
+    return { ok: true, message: 'The LinkedIn window is up. Minimise it again (yellow button) when you are done; don\'t close it.' };
+  },
   linkedinCheck() {
     linkedin.pollNow();
     return { ok: true, message: 'Checking LinkedIn now.' };
