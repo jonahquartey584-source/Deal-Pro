@@ -541,8 +541,45 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
   if (changed || result?.dealIntent === 'more') queueSearch(chatId);
 }
 
+/** "…limit · resets 1:30am (Europe/London)" → the next time that is (plus a couple of minutes). */
+function limitResetTime(message) {
+  if (!/limit/i.test(message)) return null;
+  const m = String(message).match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  const d = new Date();
+  if (!m) {
+    d.setHours(d.getHours() + 5); // no time given: try again in five hours
+    return d;
+  }
+  let h = Number(m[1]) % 12;
+  if (!m[3] && Number(m[1]) >= 12) h = Number(m[1]);
+  if (/pm/i.test(m[3] || '')) h += 12;
+  d.setHours(h, Number(m[2] || 0) + 3, 0, 0);
+  if (d <= new Date()) d.setDate(d.getDate() + 1);
+  return d;
+}
+const retryTimers = new Map();
+function scheduleSearchRetry(chatId) {
+  const L = leads[chatId];
+  if (!L?.retryAt) return;
+  clearTimeout(retryTimers.get(chatId));
+  retryTimers.set(
+    chatId,
+    setTimeout(() => {
+      retryTimers.delete(chatId);
+      const lead = leads[chatId];
+      if (!lead?.retryAt || lead.stage === 'searching') return;
+      delete lead.retryAt;
+      if (isReady(lead.details || {}, config)) {
+        activity.log('search', `Claude limit has reset: running ${lead.name}'s search again`, { chatId });
+        queueSearch(chatId);
+      }
+    }, Math.max(Date.parse(L.retryAt) - Date.now(), 5_000)),
+  );
+}
+
 function queueSearch(chatId) {
   const L = leads[chatId];
+  delete L.retryAt;
   L.stage = 'searching';
   L.searchedKey = criteriaKey(L.details);
   saveJson(paths.leads, leads);
@@ -594,9 +631,15 @@ ${criteriaText(L.details)}`);
     activity.log('error', `Deal search for ${L.name} failed: ${err.message}`, { chatId });
     L.stage = 'new';
     L.searchedKey = null; // try again on their next message
+    // Your Claude usage limit: run it again by itself once the limit resets (not only when they next message).
+    const resetAt = limitResetTime(err.message);
+    if (resetAt) {
+      L.retryAt = resetAt.toISOString();
+      scheduleSearchRetry(chatId);
+    }
     saveJson(paths.leads, leads);
     await syncHomebase(chatId);
-    await tellMe(`⚠️ The deal search for *${L.name}* didn't work: ${err.message}`);
+    await tellMe(`⚠️ The deal search for *${L.name}* didn't work: ${err.message}${resetAt ? `\n\n_It runs again by itself at ${resetAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}, when your Claude limit resets._` : ''}`);
     return;
   }
 
@@ -1188,6 +1231,15 @@ client.on('ready', async () => {
   // Restart any deal searches that were running when the bot last stopped.
   for (const [chatId, L] of Object.entries(leads)) {
     if (L.stage === 'searching') queueSearch(chatId);
+    else if (L.retryAt) scheduleSearchRetry(chatId); // waiting for the Claude limit to reset
+    else if (L.stage === 'new' && isReady(L.details || {}, config)) {
+      // An earlier search that hit the Claude limit (before retries existed): try again once it has reset.
+      const last = searchRuns.filter((r) => r.chatId === chatId).at(-1);
+      if (last?.status === 'failed' && /limit/i.test(last.error || '') && Date.now() - Date.parse(last.finishedAt) < 3 * 86_400_000) {
+        L.retryAt = new Date(Math.max(Date.parse(last.finishedAt) + 5 * 3_600_000, Date.now() + 60_000)).toISOString();
+        scheduleSearchRetry(chatId);
+      }
+    }
   }
 
   // Pick up replies that were waiting when the bot last stopped.
