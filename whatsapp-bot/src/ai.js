@@ -17,7 +17,7 @@ function getClient() {
 const hasOpenAIKey = () => (process.env.OPENAI_API_KEY || '').startsWith('sk-');
 
 /** Usage so far (shown on the dashboard): calls per provider since the bot started. */
-export const aiUsage = { claude: 0, openai: 0, claudeFailures: 0, lastError: null, since: new Date().toISOString() };
+export const aiUsage = { claude: 0, openai: 0, claudeFailures: 0, lastError: null, since: new Date().toISOString(), claudeEquivUsd: 0, openaiTokens: 0 };
 
 async function callOpenAI({ model, effort, system, prompt, maxTokens, schema }) {
   const response = await getClient().chat.completions.create({
@@ -31,6 +31,7 @@ async function callOpenAI({ model, effort, system, prompt, maxTokens, schema }) 
     ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'result', strict: true, schema } } } : {}),
   });
   aiUsage.openai++;
+  aiUsage.openaiTokens += response.usage?.total_tokens || 0;
   const message = response.choices[0]?.message;
   if (!message || message.refusal) return null;
   const text = (message.content ?? '').trim();
@@ -69,6 +70,7 @@ function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000
       }
       if (res.is_error) return reject(new Error(String(res.result || res.subtype || 'Claude error').slice(0, 300)));
       aiUsage.claude++;
+      aiUsage.claudeEquivUsd += Number(res.total_cost_usd) || 0; // pay-as-you-go value (your subscription covers it)
       if (schema) return resolve(res.structured_output ?? (() => { try { return JSON.parse(res.result); } catch { return null; } })());
       resolve(String(res.result ?? '').trim() || null);
     });
