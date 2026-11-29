@@ -412,7 +412,7 @@ export async function controlAssistant({ config, message, quoted, state }) {
 
 What the actions do:
 - pause / resume: stop / restart all automatic replies. "resume" also catches up on anything missed.
-- catch_up: go back through every chat and answer anything that hasn't been answered (missed, unread, archived, while paused or off).
+- catch_up: "run messages" — go back through every chat and answer anything that hasn't been answered (missed, unread, marked unread, archived, while paused or off).
 - include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).
 - message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.

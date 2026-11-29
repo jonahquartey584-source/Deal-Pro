@@ -21,6 +21,7 @@ Each number runs as its own **profile**, with its own login, settings and learne
 - **Leaves out anyone you choose** (tell it "stop replying to Mum").
 - **Pauses while you're texting.** When you send a message in a chat yourself, the bot holds off there. About 3 minutes after your last message, if they've replied, it carries on the conversation. If you start typing while it's typing, it doesn't send. (WhatsApp doesn't tell linked devices when you're typing on your phone, so it goes by the moment you send.)
 - **Types like a person.** It reads first, then shows "typing…" for as long as a quick phone typist would take, and uses emojis sparingly (never the same one again and again).
+- **Manages every chat except those labelled Skip.** Unread, marked unread, archived, or just not answered yet: it checks every few minutes and replies. When someone wants to go ahead with a deal you get an alert, but the bot keeps looking after the chat (without agreeing terms) until you step in. When someone wants a call, they get an answer straight away and you confirm the time. If something fails, it tries again instead of dropping the message.
 - **Never goes quiet on someone.** Reply limits and quiet hours make it wait and try again later instead of dropping the chat. A "hold on" waits for you for 2 hours (`holdExpiresHours`), then it carries on. When you resume the bot or let someone back in, it goes back and answers anything it missed.
 - **Never loses a client.** Its files are saved safely (a crash or update mid-save can't wipe them, and a backup is kept). If a client ever goes missing, they're rebuilt from the deal search history, and if WhatsApp changes someone's chat ID they stay in the pipeline.
 
@@ -340,6 +341,8 @@ This version also fixes two problems on the bot's side:
 
 Just text it in plain English. OpenAI works out what you mean and does it, for example:
 
+- "run messages" (or the **Run Messages** button at the top of the dashboard): goes through every chat from the last 7 days (unread, marked unread, archived, or simply not answered) and replies wherever it should, then shows what it found
+
 - "pause" / "back on"
 - "reply to everyone you missed"
 - "send Elena's draft" (or swipe-reply ✅ on the draft)
@@ -368,7 +371,7 @@ The old commands still work (several in one message too, e.g. `!resume and !incl
 | `!learn` | Relearn your style |
 | `!style` | Show what it learned about how you text |
 | `!digest` | AI summary of messages since the last digest |
-| `!catchup` | Answer anything that was missed |
+| `!run` / `!catchup` | Run messages: answer anything that was missed |
 
 If both numbers are linked, each bot only listens to its own number. Answer business alerts from the **WhatsApp Business** app, and personal alerts from normal WhatsApp.
 

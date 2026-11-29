@@ -36,7 +36,7 @@ test('bot waits while you are texting them yourself, then carries on 3 minutes a
   assert.ok(r.until - noon > 2 * 60_000 && r.until - noon < 3 * 60_000);
   assert.equal(d({ youRepliedAt: new Date(noon - 4 * 60_000) }), 'ai');
 });
-test('after "hold on", further messages wait for you', () => assert.equal(d({ waitingOnYou: true }), 'forward'));
+test('after "hold on" the bot keeps managing the chat (it never goes silent)', () => assert.equal(d({ waitingOnYou: true }), 'ai'));
 test('paused forwards; reply limit and quiet hours wait and try again later (never go silent)', () => {
   assert.equal(decide({ config: { ...base, mode: 'off' }, person: someone, isGroup: false, now: noon }).action, 'forward');
   const lim = decide({ config: base, person: someone, isGroup: false, now: noon, repliesLastHour: 20, oldestReplyInHour: new Date(noon - 50 * 60_000) });

@@ -50,7 +50,6 @@ export function decide({
   isGroup,
   now = new Date(),
   youRepliedAt, // last time YOU typed in this chat yourself
-  waitingOnYou, // the bot said "hold on" here and you haven't answered yet
   repliesLastHour = 0,
   oldestReplyInHour, // time of the oldest bot reply in the last hour (for when the limit frees up)
 }) {
@@ -65,7 +64,6 @@ export function decide({
 
   if (inList(person, config.excludeList)) return { action: 'forward', reason: 'excluded: you reply to them yourself' };
   if (config.mode === 'off') return { action: 'forward', reason: 'bot is paused' };
-  if (waitingOnYou) return { action: 'forward', reason: 'waiting on you (already said hold on)' };
   if (repliesLastHour >= (config.maxRepliesPerChatPerHour ?? 20)) {
     const until = new Date((oldestReplyInHour ? +oldestReplyInHour : +now) + 3_600_000 + 30_000);
     return { action: 'wait', reason: 'reply limit for this chat reached', until };
