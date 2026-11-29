@@ -4,14 +4,16 @@ import OpenAI from 'openai';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 
-// The bot's AI. By default it uses your Claude subscription through Claude Code on this Mac
-// (no per-message bill). OpenAI is only used if Claude can't answer (e.g. your Claude limit is
-// reached) and an OpenAI key is set, with a small, cheap model. Settings: "ai": { "provider":
-// "claude" | "openai", "claudeModel", "claudeLightModel", "openaiFallback", "fallbackModel" }.
+// The bot's AI. By default it uses your OpenAI key (a cheap, good model), and the moment OpenAI
+// can't answer (out of credit, key rejected, down) the same question goes straight to your Claude
+// subscription through Claude Code on this Mac, so replies never stop. Settings: "ai": {
+// "provider": "openai" | "claude", "model", "lightModel", "claudeModel", "claudeLightModel",
+// "claudeFallback" }. With "provider": "claude" it's the other way round (Claude first, OpenAI backup).
 let client;
 function getClient() {
   // Reads OPENAI_API_KEY from the environment.
-  client ??= new OpenAI();
+  // One quick retry at most: if OpenAI is out of credit, Claude takes over instead of waiting.
+  client ??= new OpenAI({ maxRetries: 1, timeout: 60_000 });
   return client;
 }
 const hasOpenAIKey = () => (process.env.OPENAI_API_KEY || '').startsWith('sk-');
@@ -84,7 +86,7 @@ function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000
  */
 async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, tier = 'main' }) {
   const ai = config.ai ?? {};
-  const provider = (ai.provider || 'claude').toLowerCase();
+  const provider = (ai.provider || 'openai').toLowerCase();
   if (provider === 'claude') {
     const model = tier === 'light' ? ai.claudeLightModel || 'haiku' : ai.claudeModel || 'sonnet';
     try {
@@ -98,16 +100,32 @@ async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, t
       return callOpenAI({ model: ai.fallbackModel || 'gpt-5-mini', effort: 'low', system, prompt, maxTokens: maxTokens * 4, schema });
     }
   }
+  // OpenAI first. If it can't answer (out of credit, key rejected, down), the same question goes
+  // straight to your Claude subscription, so nobody waits for a reply.
   const options = { effort: effort || ai.effort || 'low', system, prompt, maxTokens: maxTokens * 4, schema };
-  const main = tier === 'light' ? ai.fallbackModel || 'gpt-5-mini' : ai.model || 'gpt-5-mini';
+  const main = tier === 'light' ? ai.lightModel || 'gpt-5-mini' : ai.model || 'gpt-5-mini';
+  const useClaude = async (why) => {
+    if (ai.claudeFallback === false) throw new Error(why);
+    const model = tier === 'light' ? ai.claudeLightModel || 'haiku' : ai.claudeModel || 'sonnet';
+    return callClaude({ config, model, system, prompt, schema });
+  };
+  if (!hasOpenAIKey()) return useClaude('No OpenAI key set');
+  if (Date.now() < openaiPausedUntil) return useClaude(aiUsage.lastError || 'OpenAI unavailable');
   try {
     return await callOpenAI({ model: main, ...options });
   } catch (err) {
-    const backup = ai.fallbackModel ?? 'gpt-5-mini';
-    if (!backup || backup === main || err instanceof OpenAI.AuthenticationError) throw err;
-    return callOpenAI({ model: backup, ...options });
+    aiUsage.openaiFailures = (aiUsage.openaiFailures || 0) + 1;
+    aiUsage.lastError = `OpenAI: ${err.message}`;
+    // Out of credit / key rejected won't fix itself in a minute: skip OpenAI for 30 minutes (then try again,
+    // in case you've topped up). Anything else (a blip) only affects this one question.
+    const lasting = err instanceof OpenAI.AuthenticationError || err?.status === 401 || err?.status === 403 || err?.code === 'insufficient_quota' || /quota|billing|credit/i.test(err.message);
+    if (lasting) openaiPausedUntil = Date.now() + 30 * 60_000;
+    console.error(`OpenAI couldn't answer (${err.message}); using your Claude subscription${lasting ? ' (and for the next 30 minutes)' : ''}`);
+    return useClaude(err.message);
   }
 }
+let openaiPausedUntil = 0;
+export const openaiPaused = () => Date.now() < openaiPausedUntil;
 
 /** A tiny test question (for diagnostics). */
 export const askQuick = (config) => ask({ config, system: 'Answer with the single word OK.', prompt: 'Say OK', tier: 'light' });

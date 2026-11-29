@@ -144,7 +144,7 @@
   "linkedin": { "enabled": false, "replyToEveryone": false, "checkEverySeconds": 120, "maxMessagesPerHour": 15, "threadsToCheck": 12 },
   "_linkedin_help": "Switch on from the dashboard. The bot reads your LinkedIn messages and answers them like WhatsApp: property conversations automatically, anything else as a draft for you (replyToEveryone: true answers everyone). Only people who message you, at a human pace and a low hourly limit.",
 
-  "ai": { "provider": "claude", "claudeModel": "sonnet", "claudeLightModel": "haiku", "openaiFallback": true, "model": "gpt-5-mini", "fallbackModel": "gpt-5-mini", "effort": "low" },
-  "_ai_help": "The bot's AI runs on your Claude subscription (Claude Code on this Mac): Sonnet for replies and understanding you, Haiku for small jobs. OpenAI (cheap gpt-5-mini) is only used if Claude can't answer, e.g. your Claude limit is reached, and only if an OpenAI key is set; set openaiFallback to false to never use OpenAI.",
-  "configVersion": 5
+  "ai": { "provider": "openai", "model": "gpt-5-mini", "lightModel": "gpt-5-mini", "claudeFallback": true, "claudeModel": "sonnet", "claudeLightModel": "haiku", "effort": "low" },
+  "_ai_help": "Replies use your OpenAI key first (gpt-5-mini: good and cheap; gpt-5.5 is better but much dearer). The moment OpenAI can't answer (out of credit, key rejected), the bot uses your Claude subscription instead, and keeps doing so for 30 minutes before trying OpenAI again. claudeFallback false = never use Claude for replies. provider \"claude\" = Claude first, OpenAI as the backup.",
+  "configVersion": 6
 }

@@ -376,11 +376,13 @@ What changes:
 
 (Direct with Meta instead of 360dialog: set `"provider": "meta"` and `phoneNumberId`, put your permanent token in `WHATSAPP_TOKEN`, and on the mailbox site set `VERIFY_TOKEN` and `APP_SECRET` and use `https://YOUR-MAILBOX.netlify.app/wa` as the webhook. Meta's own sign-up doesn't keep the number on the WhatsApp app.)
 
-## The AI (your Claude subscription)
+## The AI (OpenAI first, your Claude subscription as backup)
 
-The bot's replies, its understanding of what you tell it, and the deal searches all run on **your Claude subscription** through Claude Code on this Mac, so there's no per-message bill. Replies use Claude Sonnet; small jobs (short notes, summaries, matching) use the lighter Haiku. Deal searches use Sonnet too, so they don't use up the Claude limit your replies need.
+Replies and the bot's understanding of what you tell it use your **OpenAI key** first, with gpt-5-mini (good and cheap; set `"ai": { "model": "gpt-5.5" }` for the best quality at a much higher cost). The moment OpenAI can't answer, for example **your credit runs out** or the key is rejected, that reply goes **straight to your Claude subscription** (Claude Code on this Mac), so nobody waits. While OpenAI is out of credit the bot skips it and uses Claude for 30 minutes, then tries OpenAI again in case you've topped up.
 
-OpenAI is only a backup: if Claude can't answer (for example your Claude limit is reached) and an OpenAI key is set, that one reply uses OpenAI's cheap gpt-5-mini. To never use OpenAI, set `"ai": { "openaiFallback": false }` (replies then wait until Claude is available again). The dashboard's **AI** card shows how many replies used each.
+Deal searches always use your Claude subscription (Sonnet). The dashboard's **AI** card shows which one is answering and how many replies each has written; Run Diagnostics checks both.
+
+To use Claude first and OpenAI as the backup instead, set `"ai": { "provider": "claude" }`.
 
 ## Talking to the bot (in Qp Homebase, or "Ask the bot" on the dashboard)
 

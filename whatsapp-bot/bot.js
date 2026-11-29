@@ -13,7 +13,7 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick } from './src/ai.js';
+import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createHostClient } from './src/hostclient.js';
@@ -87,7 +87,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 5) return;
+  if (v >= 6) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -108,7 +108,11 @@ function migrateConfig() {
     // Deal searches share the Claude subscription with replies: Sonnet uses far less of your limit.
     if (config.broker && !config.broker.model) config.broker.model = 'sonnet';
   }
-  config.configVersion = 5;
+  if (v < 6) {
+    // OpenAI first (cheap, good gpt-5-mini); your Claude subscription the moment OpenAI can't answer.
+    config.ai = { ...(config.ai || {}), provider: 'openai', model: 'gpt-5-mini', lightModel: 'gpt-5-mini', claudeFallback: true, claudeModel: 'sonnet', claudeLightModel: 'haiku', effort: 'low' };
+  }
+  config.configVersion = 6;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -1170,14 +1174,9 @@ async function relearn({ announce = true } = {}) {
 }
 
 // ---------- WhatsApp client ----------
-// The bot's AI runs on your Claude subscription (Claude Code); an OpenAI key is only needed if you
-// choose "ai": { "provider": "openai" }.
-const aiProvider = (config.ai?.provider || 'claude').toLowerCase();
-if (aiProvider === 'openai' && !(process.env.OPENAI_API_KEY || '').startsWith('sk-')) {
-  console.error('\nThe settings say to use OpenAI ("ai": { "provider": "openai" }) but no OpenAI key is set.');
-  console.error('Either set "provider": "claude" (uses your Claude subscription) or save your OpenAI key (see the README).\n');
-  process.exit(1);
-}
+// The bot's AI: your OpenAI key first, your Claude subscription the moment OpenAI can't answer.
+const aiProvider = (config.ai?.provider || 'openai').toLowerCase();
+if (aiProvider === 'openai' && !(process.env.OPENAI_API_KEY || '').startsWith('sk-')) console.log('No OpenAI key set: replies use your Claude subscription.');
 
 const QR_CODES_BEFORE_GIVING_UP = 5; // too many unscanned codes in a row makes WhatsApp block linking for a while
 const executablePath = process.env.CHROME_PATH || undefined; // optional: use an installed Chrome instead of the downloaded one
@@ -2245,7 +2244,7 @@ const dashboardApi = {
       },
       linkedin: linkedin.status(),
       replyProblems: [...replyProblems.entries()].map(([chatId, p]) => ({ chatId, ...p })),
-      services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5-mini' }, ai: { provider: (config.ai?.provider || 'claude').toLowerCase(), model: config.ai?.claudeModel || 'sonnet', usage: aiUsage } },
+      services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5-mini' }, ai: { provider: (config.ai?.provider || 'openai').toLowerCase(), model: (config.ai?.provider || 'openai') === 'claude' ? config.ai?.claudeModel || 'sonnet' : config.ai?.model || 'gpt-5-mini', openaiPaused: openaiPaused(), usage: aiUsage } },
       queue: { scheduledReplies: Object.keys(schedule).length, searchesRunning: searchRuns.filter((r) => r.status === 'running').length },
       approvals,
       needsYou,
@@ -2552,10 +2551,19 @@ const dashboardApi = {
     // The AI that writes replies: a real test question (a few seconds).
     {
       const t0 = Date.now();
-      const usingClaude = (config.ai?.provider || 'claude') === 'claude';
+      const usingClaude = (config.ai?.provider || 'openai') === 'claude';
       const answer = await askQuick(config).catch((err) => ({ error: err.message }));
       const ok = !answer?.error;
       add('AI (replies and chat)', usingClaude ? 'Claude subscription answering' : 'OpenAI answering', ok, ok ? `Works (${((Date.now() - t0) / 1000).toFixed(1)}s) · ${usingClaude ? `Claude ${config.ai?.claudeModel || 'sonnet'} for replies, ${config.ai?.claudeLightModel || 'haiku'} for small jobs` : `OpenAI ${config.ai?.model || 'gpt-5-mini'}`} · since start: ${aiUsage.claude} Claude, ${aiUsage.openai} OpenAI calls` : answer.error, usingClaude ? (/limit/i.test(answer?.error || '') ? 'Your Claude usage limit is reached; it works again when it resets. Meanwhile OpenAI (cheap model) answers if a key is set.' : 'In Terminal run `claude`, sign in with your Claude account, then type /exit. Then run diagnostics again.') : 'Check the OpenAI key (see the README).');
+      if (!usingClaude) {
+        const keyOk = (process.env.OPENAI_API_KEY || '').startsWith('sk-');
+        if (!keyOk) warn('AI (replies and chat)', 'OpenAI (first choice)', 'No OpenAI key set, so your Claude subscription answers everything', 'Save your OpenAI key (see the README) to use it first.');
+        else if (openaiPaused()) warn('AI (replies and chat)', 'OpenAI (first choice)', `Not answering (${(aiUsage.lastError || '').replace(/^OpenAI: /, '').slice(0, 150)}), so your Claude subscription is answering instead`, 'Top up at platform.openai.com → Billing (or replace the key). The bot tries OpenAI again every 30 minutes by itself.');
+        else checks.push({ area: 'AI (replies and chat)', name: 'OpenAI (first choice)', ok: true, detail: `Key set · ${config.ai?.model || 'gpt-5-mini'}`, fix: '', action: '' });
+        await refreshServices();
+        if (config.ai?.claudeFallback === false) warn('AI (replies and chat)', 'Claude subscription (backup)', 'Off: if OpenAI runs out of credit, replies wait', 'Set "ai": { "claudeFallback": true } to use your Claude subscription as the backup.');
+        else checks.push({ area: 'AI (replies and chat)', name: 'Claude subscription (backup)', ok: services.claude?.loggedIn ? true : 'warn', detail: services.claude?.loggedIn ? `Ready: takes over straight away if OpenAI runs out of credit (Claude ${config.ai?.claudeModel || 'sonnet'})` : 'Claude Code isn\'t signed in, so there is no backup if OpenAI runs out', fix: services.claude?.loggedIn ? '' : 'In Terminal run `claude`, sign in with your Claude account, then type /exit.', action: '' });
+      }
       if (usingClaude) {
         const keyOk = (process.env.OPENAI_API_KEY || '').startsWith('sk-');
         if (config.ai?.openaiFallback === false) warn('AI (replies and chat)', 'Backup if Claude is unavailable', 'Off: if your Claude limit is reached, replies wait until it resets', 'Set "ai": { "openaiFallback": true } and an OpenAI key to have a cheap backup.');
