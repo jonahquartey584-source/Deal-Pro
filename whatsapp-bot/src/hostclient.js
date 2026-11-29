@@ -97,6 +97,7 @@ export function createHostClient({ here, profile, show = false, log = console })
   function handle({ event, data }) {
     if (event === 'hello') {
       if (data.info) client.info = data.info;
+      client.emit('host-status', data.status);
       if (data.status === 'ready') {
         client.emit('authenticated');
         client.emit('ready');

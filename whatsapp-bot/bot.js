@@ -1181,6 +1181,9 @@ client.on('starting', () => {
   startingSince = Date.now();
 });
 client.on('host-error', (m) => activity.log('error', m));
+client.on('host-status', (st) => {
+  if (st && st !== 'ready') waStatus = st; // "ready" is set by the ready handler
+});
 client.on('disconnected', (reason) => {
   waStatus = 'disconnected';
   activity.log('error', `WhatsApp disconnected: ${reason}`);
@@ -1224,23 +1227,43 @@ async function reopenWhatsApp(why) {
 setInterval(() => {
   if (shuttingDown || reopening) return;
   if (!cloudMode && !hostMode && client.pupBrowser && !client.pupBrowser.connected && !['waiting-for-scan', 'needs-link'].includes(waStatus)) reopenWhatsApp('was closed');
-  else if (waStatus === 'starting' && Date.now() - startingSince > 4 * 60_000 && everLoggedIn) reopenWhatsApp('was taking too long to load');
+  else if (!hostMode && !cloudMode && waStatus === 'starting' && Date.now() - startingSince > 4 * 60_000 && everLoggedIn) reopenWhatsApp('was taking too long to load');
 }, 15_000).unref();
 
+let startupDone = false;
 client.on('ready', async () => {
   everLoggedIn = true;
+  // Connected: mark it straight away, so nothing (like a slow chat list) can leave it stuck on "Starting…".
+  waStatus = 'ready';
+  startingSince = Date.now();
   myId = client.info.wid._serialized;
-  const chats = await client.getChats();
+  let chats = [];
+  try {
+    chats = await within(90_000, client.getChats(), []);
+  } catch (err) {
+    activity.log('error', `Couldn't load the chat list: ${err.message}`);
+  }
   const wanted = (config.homebaseChat || '').trim().toLowerCase();
   // Official WhatsApp can't post in groups: alerts go to your personal number instead.
   const home = cloudMode ? (client.ownerChatId() ? { id: { _serialized: client.ownerChatId() }, name: 'your personal WhatsApp' } : null) : chats.find((c) => (c.name || '').trim().toLowerCase() === wanted);
-  homebaseId = home?.id._serialized;
+  // Remember the alerts chat, so a slow chat list never loses it.
+  homebaseId = home?.id._serialized || (!cloudMode && handled.__homebaseId) || undefined;
+  if (home?.id?._serialized && !cloudMode && handled.__homebaseId !== homebaseId) {
+    handled.__homebaseId = homebaseId;
+    saveJson(paths.handled, handled);
+  }
   if (!home && cloudMode) console.log('Set "cloud": { "ownerNumber": "+44…" } (your personal WhatsApp) so alerts reach you.');
   else if (!home) {
     console.log(`Couldn't find a chat called "${config.homebaseChat}". Alerts will go to your "Message yourself" chat instead.`);
   }
   console.log(`Bot is running as ${client.info.pushname} (mode: ${config.mode}). Alerts go to: ${home?.name ?? 'Message yourself'}`);
-  waStatus = 'ready';
+  // Reconnecting to WhatsApp later doesn't redo the start-up (no repeat "Bot is on" or duplicate searches).
+  if (startupDone) {
+    activity.log('system', 'Reconnected to WhatsApp');
+    setTimeout(() => sweepUnread('start'), 10_000);
+    return;
+  }
+  startupDone = true;
   activity.log('system', `Bot is on as ${client.info.pushname} (+${client.info.wid.user}), mode ${config.mode}. Alerts go to ${home?.name ?? 'Message yourself'}`);
   await tellMe(`Bot is on${config.mode === 'off' ? ' but paused' : ''}. Just text me here if you need anything.`);
 
@@ -2372,6 +2395,11 @@ const dashboardApi = {
       waDetail = waOk ? `Connected as ${client.info?.pushname} (+${client.info?.wid?.user})${cloudMode ? ' · official WhatsApp Business Platform' : ''}` : cloudMode ? client.status().lastError || 'The mailbox hasn\'t answered for a while' : `WhatsApp says: ${st || 'no answer'}`;
     }
     add('WhatsApp', 'Connection', waOk, waDetail, waStatus === 'waiting-for-scan' ? 'Scan the QR code on the Overview tab with WhatsApp Business → Linked devices.' : 'Restart the WhatsApp connection. If it keeps failing, check the phone has internet and the bot is still under Linked devices.', waStatus === 'waiting-for-scan' ? '' : 'restart-whatsapp');
+    if (waStatus === 'ready' && !cloudMode) {
+      const t0 = Date.now();
+      const list = await within(30_000, client.getChats(), null);
+      add('WhatsApp', 'Chats loading', !!list, list ? `${list.length} chats (${((Date.now() - t0) / 1000).toFixed(1)}s)` : "WhatsApp is connected but its chat list isn't loading, so messages can't be read", 'Restart the WhatsApp connection (about 30 seconds). If it keeps happening, stop the bot and run: npm run stop-whatsapp -- business, then start the bot again.', 'restart-whatsapp');
+    }
     if (waStatus === 'ready') {
       if (cloudMode) add('WhatsApp', 'Alerts to your personal WhatsApp', !!homebaseId, homebaseId ? `+${homebaseId.replace(/@.*/, '')}` : 'Not set', 'Set "cloud": { "ownerNumber": "+44…" } in config.business.json to your personal WhatsApp number, then restart.');
       else add('WhatsApp', `Homebase chat "${config.homebaseChat}"`, !!homebaseId, homebaseId ? 'Found' : 'Not found — alerts go to your "Message yourself" chat', `Create a WhatsApp group called exactly "${config.homebaseChat}" with this number in it, then restart the WhatsApp connection.`, 'restart-whatsapp');
