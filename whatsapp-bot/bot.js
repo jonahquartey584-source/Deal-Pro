@@ -1614,15 +1614,72 @@ async function findChat(who) {
   return null;
 }
 
+// ---------- talking to the bot (Qp Homebase and the dashboard's chat) ----------
+const chatLogFile = path.join(here, `assistant${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
+const chatLog = loadJson(chatLogFile, []); // [{ at, who: 'you' | 'bot', text, via }]
+function logChat(who, text, via) {
+  chatLog.push({ at: new Date().toISOString(), who, text: String(text).slice(0, 4000), via });
+  if (chatLog.length > 200) chatLog.splice(0, chatLog.length - 200);
+  saveJson(chatLogFile, chatLog);
+}
+
+/** A short status the bot can give without OpenAI. */
+function statusText() {
+  const open = [...alertsByNo.values()].filter((t) => !t.handled);
+  const drafts = open.filter((t) => t.draft);
+  const other = open.filter((t) => !t.draft);
+  const stages = Object.values(leads).reduce((m, L) => ((m[L.stage || 'new'] = (m[L.stage || 'new'] || 0) + 1), m), {});
+  return [
+    `Bot: ${config.mode === 'off' ? '⏸ paused' : '▶️ on'} · WhatsApp: ${waStatus === 'ready' ? 'connected' : waStatus}${linkedin.status().enabled ? ` · LinkedIn: ${linkedin.status().state}` : ''}`,
+    drafts.length ? `Drafts waiting for you: ${drafts.map((t) => `#${t.n} ${t.name}`).join(', ')}` : 'No drafts waiting.',
+    other.length ? `Needs you: ${[...new Map(other.map((t) => [t.chatId, t])).values()].map((t) => `#${t.n} ${t.name}`).join(', ')}` : 'Nothing else needs you.',
+    `Pipeline: ${Object.entries(stages).map(([k, v]) => `${v} ${{ new: 'getting criteria', searching: 'searching', sent: 'pack sent', nodeals: 'no deals yet', ready: 'want to proceed' }[k] || k}`).join(', ') || 'empty'}`,
+    `Replies queued: ${Object.keys(schedule).length}`,
+  ].join('\n');
+}
+
+/**
+ * The basics, understood without OpenAI (so they work even if the key or OpenAI is down).
+ * Returns { actions, reply } or null.
+ */
+function localIntent(raw) {
+  const t = raw.trim().toLowerCase().replace(/[!?.]+$/, '');
+  const act = (type, extra = {}) => ({ type, n: 0, person: '', text: '', exact: false, ...extra });
+  let m;
+  if (/^(pause|stop|stop replying|pause the bot|turn off|off)$/.test(t)) return { actions: [act('pause')], reply: '⏸ Paused. Nothing goes out automatically until you say "resume".' };
+  if (/^(resume|unpause|back on|start|start replying|turn on|on|carry on)$/.test(t)) return { actions: [act('resume')], reply: '▶️ Back on, and catching up on anything missed.' };
+  if (/^(run messages|catch ?up|reply to (everyone|everything)( you missed)?|missed messages|check messages)$/.test(t)) return { actions: [act('catch_up')], reply: '' };
+  if (/^(status|how are things|who'?s waiting( on me)?|who is waiting( on me)?|what needs me|what'?s waiting|anything waiting)$/.test(t)) return { actions: [], reply: statusText() };
+  if ((m = t.match(/^(?:approve|send|ok|yes)\s+(?:draft\s+)?#?(\d+)$/))) return { actions: [act('approve', { n: Number(m[1]) })], reply: '' };
+  if ((m = t.match(/^skip\s+(?:draft\s+|alert\s+)?#?(\d+)$/))) return { actions: [act('skip', { n: Number(m[1]) })], reply: '' };
+  if ((m = t.match(/^(?:done|dealt with)\s+#?(\d+)$/))) return { actions: [act('done', { n: Number(m[1]) })], reply: '' };
+  if ((m = raw.trim().match(/^(?:set|change)\s+my\s+name\s+to\s+(.+)$/i))) return { actions: [act('set_name', { text: m[1].trim() })], reply: '' };
+  if ((m = raw.trim().match(/^(?:skip|ignore|block)\s+(\+?[\d\s]{8,})$/i))) return { actions: [act('block', { person: m[1].trim() })], reply: '' };
+  if ((m = raw.trim().match(/^(?:include|unblock|reply to)\s+(\+?[\d\s]{8,})(?:\s+again)?$/i))) return { actions: [act('include', { person: m[1].trim() }), act('unblock', { person: m[1].trim() })], reply: '' };
+  return null;
+}
+
 /** Talk to the bot in plain English. Answers in Qp Homebase, or returns the answer (dashboard). */
-async function assistant(text, quoted, { reply = tellMe } = {}) {
-  let res;
-  try {
-    res = await controlAssistant({ config, message: text, quoted, state: assistantState() });
-  } catch (err) {
-    return reply(`I couldn't understand that just now (${err.message}). Try again in a moment.`);
+async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}) {
+  logChat('you', text, via);
+  const say = async (msg) => {
+    logChat('bot', msg, via);
+    return reply(msg);
+  };
+  // Simple commands are done straight away; anything else goes to OpenAI.
+  let res = quoted ? null : localIntent(text);
+  let note = '';
+  if (!res) {
+    try {
+      res = await controlAssistant({ config, message: text, quoted, state: assistantState() });
+    } catch (err) {
+      const keyProblem = /401|api key|incorrect|expired/i.test(err.message);
+      res = localIntent(text);
+      if (!res) return say(keyProblem ? "⚠️ Your OpenAI key isn't working, so I can only do the basics right now: pause, resume, run messages, status, approve 12, skip 12, set my name to …. Fix the key (Run Diagnostics shows how) and I'll understand everything again." : `I couldn't reach OpenAI just now (${err.message.split('\n')[0]}). Try again in a moment, or use a basic command like "status" or "run messages".`);
+      note = keyProblem ? "\n\n(Your OpenAI key isn't working, so I only understood the basics.)" : '';
+    }
   }
-  if (!res) return reply("Sorry, I didn't get that. Try saying it another way.");
+  if (!res) return say("Sorry, I didn't get that. Try saying it another way.");
   const done = [];
   for (const a of res.actions || []) {
     try {
@@ -1633,8 +1690,10 @@ async function assistant(text, quoted, { reply = tellMe } = {}) {
     }
   }
   activity.log('system', `You told the bot: "${clip(text, 120)}"${done.length ? ` → ${done.join('; ')}` : ''}`);
-  const lines = [res.reply, ...done.filter((d) => d.startsWith('⚠️'))].filter(Boolean);
-  return lines.length ? reply(lines.join('\n')) : null;
+  // Say what was done (and anything that went wrong), so it's always clear something happened.
+  const did = done.filter((d) => !d.startsWith('⚠️'));
+  const lines = [res.reply || (did.length ? `Done: ${did.join('; ')}.` : ''), ...done.filter((d) => d.startsWith('⚠️'))].filter(Boolean);
+  return say((lines.join('\n') || 'Done.') + note);
 }
 
 /** Carry out one thing the owner asked for in plain English. Returns a short note of what happened. */
@@ -1651,6 +1710,7 @@ async function runAction(a) {
       setTimeout(() => sweepUnread('catch up'), 2000);
       return 'resumed and catching up';
     case 'catch_up': {
+      if (waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now, so I can't go through messages yet. Link it on the Overview first.");
       for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
       const n = await sweepUnread('catch up');
       return `catching up on ${n || 0} chat(s)`;
@@ -1666,6 +1726,8 @@ async function runAction(a) {
     }
     case 'approve':
       if (!target) throw new Error(`There's no draft #${a.n}.`);
+      if (target.handled) throw new Error(`#${a.n} for ${target.name} has already been dealt with.`);
+      if (waStatus !== 'ready' && channelOf(target.chatId) === 'whatsapp') throw new Error("WhatsApp isn't connected right now, so nothing was sent.");
       await answer(target, '✅');
       return `sent draft ${a.n}`;
     case 'skip':
@@ -1701,12 +1763,14 @@ async function runAction(a) {
     case 'relearn':
       relearn().catch((err) => activity.log('error', `Relearning failed: ${err.message}`));
       return 'relearning your style';
-    case 'digest':
-      await handleCommand('!digest');
-      return '';
+    case 'digest': {
+      if (!inbox.length) return 'No new messages since the last digest.';
+      const summary = await summarise({ config, items: inbox });
+      inbox.length = 0;
+      return `Digest:\n${summary ?? 'Could not summarise this time.'}`;
+    }
     case 'status':
-      await handleCommand('!status');
-      return '';
+      return statusText();
     case 'set_name':
       if (!a.text) throw new Error('What name?');
       config.ownerName = a.text.trim().slice(0, 60);
@@ -2086,19 +2150,11 @@ const dashboardApi = {
   async ask(text) {
     const t = String(text || '').trim().slice(0, 2000);
     if (!t) throw new HttpError(400, 'Type something.');
-    const answer = await assistant(t, '', { reply: (x) => x });
-    return { reply: answer || 'Done.' };
+    const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard' });
+    return { reply: answer || 'Done.', log: chatLog.slice(-60) };
   },
-  /** "Run messages": go through every chat now and answer anything that was missed. */
-  async runMessages() {
-    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
-    for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
-    if (sweeping) await sleep(3000);
-    await sweepUnread('catch up');
-    if (linkedin.status().state === 'ready') linkedin.pollNow();
-    const r = sweepReport || { checked: 0, replying: [], alreadyQueued: [], skipped: [], withYou: [], failing: [], upToDate: 0 };
-    activity.log('system', `Run messages: checked ${r.checked} chats, replying to ${r.replying.length}`);
-    return r;
+  askHistory() {
+    return { log: chatLog.slice(-60) };
   },
   linkedinCheck() {
     linkedin.pollNow();

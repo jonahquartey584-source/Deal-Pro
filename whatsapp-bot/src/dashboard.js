@@ -57,6 +57,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
 
       if (req.method === 'GET' && url.pathname === '/') return send(200, html(), 'text/html; charset=utf-8');
       if (req.method === 'GET' && url.pathname === '/api/state') return send(200, await bot.state());
+      if (req.method === 'GET' && url.pathname === '/api/ask/history') return send(200, bot.askHistory());
       if (req.method === 'GET' && url.pathname === '/api/activity') return send(200, activity.list(300));
       if (req.method === 'GET' && url.pathname === '/api/chat') return send(200, await bot.chat(url.searchParams.get('id') || ''));
       if (req.method === 'GET' && url.pathname === '/api/stream') {

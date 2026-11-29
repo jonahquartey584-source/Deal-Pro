@@ -114,6 +114,14 @@
   .steps .k { display: inline-block; min-width: 54px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
   .steps .failed { color: var(--bad); } .steps .note { color: var(--muted); font-style: italic; }
   .meta-line { color: var(--muted); font-size: 12.5px; }
+  .askchat { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
+  .askchat .b { max-width: 82%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; line-height: 1.4; font-size: 14px; }
+  .askchat .you { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
+  .askchat .bot { align-self: flex-start; background: rgba(255,255,255,.07); border-bottom-left-radius: 4px; }
+  .askchat .t { font-size: 11px; opacity: .6; margin-top: 2px; }
+  .askchat .typing { opacity: .6; font-style: italic; }
+  .chips { margin-top: 8px; gap: 6px; flex-wrap: wrap; }
+  .chips button { font-size: 12.5px; padding: 4px 10px; }
   .seg { display: inline-flex; background: var(--panel2, rgba(255,255,255,.06)); border: 1px solid var(--line); border-radius: 999px; padding: 2px; }
   .seg button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
   .seg button.on { background: var(--brand); color: #fff; }
@@ -152,10 +160,10 @@
     <div id="problems"></div>
     <div id="qrBox"></div>
     <div id="runMsgsOut"></div>
-    <div class="panel" style="margin-bottom:12px"><h2>Ask the bot</h2><div class="body">
-      <div class="row"><input id="askText" placeholder="e.g. reply to everyone you missed · pause · who's waiting on me? · send Elena's draft" style="flex:1;min-width:220px"><button class="btn primary" id="askBtn">Send</button></div>
-      <div id="askOut" class="small" style="margin-top:8px;white-space:pre-wrap"></div>
-      <div class="meta-line" style="margin-top:4px">Same as texting the bot in Qp Homebase: just say what you want in plain English.</div></div></div>
+    <div class="panel" style="margin-bottom:12px"><h2>Chat with the bot</h2><div class="body">
+      <div class="askchat" id="askLog"><div class="meta-line">Say what you want in plain English. It's the same as texting the bot in Qp Homebase, and those messages show here too.</div></div>
+      <div class="row chips" id="askChips"></div>
+      <div class="row" style="margin-top:8px"><input id="askText" placeholder="e.g. who's waiting on me? · run messages · pause · send draft 12" style="flex:1;min-width:200px" autocomplete="off"><button class="btn primary" id="askBtn">Send</button></div></div></div>
     <div class="grid cards" id="statusCards"></div>
     <div style="height:12px"></div>
     <div class="panel"><h2>Deal sourcing pipeline</h2><div class="body"><div class="pipeline" id="pipeline"></div></div></div>
@@ -465,16 +473,42 @@ async function runMessages() {
 }
 $('#runMsgsTop').addEventListener('click', runMessages);
 
-// ---------- ask the bot ----------
-async function ask() {
-  const text = $('#askText').value.trim();
-  if (!text) return;
-  $('#askBtn').disabled = true; $('#askOut').textContent = 'Thinking…';
-  try { const r = await api('/api/ask', { text }); $('#askOut').textContent = r.reply; $('#askText').value = ''; refresh(); } catch (err) { $('#askOut').textContent = err.message; }
-  $('#askBtn').disabled = false;
+// ---------- chat with the bot ----------
+let askItems = [];
+function renderAsk(pending) {
+  const box = $('#askLog');
+  if (!askItems.length && !pending) return;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = askItems.map((m) => `<div class="b ${m.who === 'you' ? 'you' : 'bot'}">${esc(m.text)}<div class="t">${hhmm(m.at)}${m.via === 'whatsapp' ? ' · WhatsApp' : ''}</div></div>`).join('') + (pending ? '<div class="b bot typing">…</div>' : '');
+  if (atBottom || pending) box.scrollTop = box.scrollHeight;
 }
-$('#askBtn').addEventListener('click', ask);
+async function loadAsk() {
+  try { const r = await api('/api/ask/history'); askItems = r.log || []; renderAsk(); } catch {}
+}
+async function ask(textIn) {
+  const text = (textIn ?? $('#askText').value).trim();
+  if (!text) return;
+  $('#askText').value = '';
+  $('#askBtn').disabled = true;
+  askItems.push({ who: 'you', text, at: new Date().toISOString(), via: 'dashboard' });
+  renderAsk(true);
+  try {
+    const r = await api('/api/ask', { text });
+    askItems = r.log || [...askItems, { who: 'bot', text: r.reply, at: new Date().toISOString() }];
+    refresh();
+  } catch (err) {
+    askItems.push({ who: 'bot', text: `⚠️ ${err.message}`, at: new Date().toISOString() });
+  }
+  renderAsk();
+  $('#askBtn').disabled = false;
+  $('#askText').focus();
+}
+$('#askChips').innerHTML = ["Who's waiting on me?", 'Run messages', 'Status', 'Pause', 'Resume'].map((t) => `<button class="btn small" data-ask="${esc(t)}">${esc(t)}</button>`).join('');
+$('#askChips').addEventListener('click', (e) => { const b = e.target.closest('button[data-ask]'); if (b) ask(b.dataset.ask); });
+$('#askBtn').addEventListener('click', () => ask());
 $('#askText').addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(); });
+loadAsk();
+setInterval(loadAsk, 15000); // messages to the bot from Qp Homebase show up here too
 
 // ---------- linkedin ----------
 async function liSet(enabled) {
