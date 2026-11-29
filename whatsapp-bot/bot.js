@@ -209,6 +209,10 @@ let saveTimer;
 // ---------- helpers ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (text, n = 400) => (text.length > n ? text.slice(0, n) + '…' : text);
+/** Wait for something, but never longer than `ms` (then use `fallback`), so one stuck chat can't block everything. */
+const within = (ms, promise, fallback) => Promise.race([Promise.resolve(promise).catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
+const replyProblems = new Map(); // chatId -> { name, error, at }: chats the bot is trying but failing to answer
+let keyAlertAt = 0;
 const rand = ([min, max]) => (min + Math.random() * (max - min)) * 1000;
 
 function describe(msg) {
@@ -844,9 +848,12 @@ setInterval(() => {
   saveJson(paths.handled, handled);
 }, 60_000).unref();
 
+let sweepStartedAt = 0;
 async function sweepUnread(reason = 'check') {
+  if (sweeping && Date.now() - sweepStartedAt > 4 * 60_000) sweeping = false; // a stuck check never blocks the next one
   if (sweeping || waStatus !== 'ready' || (config.unread?.enabled === false && reason !== 'catch up')) return 0;
   sweeping = true;
+  sweepStartedAt = Date.now();
   // Every check looks at every chat (archived too) from the last 7 days: any chat that is unread,
   // marked as unread, or whose last message is theirs and hasn't been answered gets answered.
   const week = Date.now() - 7 * 86_400_000;
@@ -857,24 +864,26 @@ async function sweepUnread(reason = 'check') {
       if (!lm) return true; // not loaded: look properly
       return !lm.fromMe && handled[c.id._serialized] !== lm.id?._serialized;
     };
-    const chats = (await client.getChats()).filter(
+    const chats = (await within(60_000, client.getChats(), [])).filter(
       // unreadCount is -1 for a chat you marked as unread
       (c) => ((c.unreadCount || 0) !== 0 || ((c.timestamp || 0) * 1000 > week && unanswered(c))) && (!c.isGroup || config.replyToGroups) && ![homebaseId, myId].includes(c.id._serialized) && !/@(newsletter|broadcast)$/.test(c.id._serialized),
     );
     let queued = 0;
-    const report = { at: new Date().toISOString(), checked: chats.length, replying: [], alreadyQueued: [], skipped: [], withYou: [], upToDate: 0 };
+    const report = { at: new Date().toISOString(), checked: chats.length, replying: [], alreadyQueued: [], skipped: [], withYou: [], failing: [], upToDate: 0 };
     for (const chat of chats) {
       const chatId = chat.id._serialized;
       const label = chat.name || chatId.replace(/@.*/, '');
+      const problem = replyProblems.get(chatId);
+      if (problem) report.failing.push(`${label}: ${problem.error}`);
       if (pending.has(chatId)) {
-        report.alreadyQueued.push(label);
+        if (!problem) report.alreadyQueued.push(label);
         continue; // already about to be answered
       }
-      if (await isSkipped(chat)) {
+      if (await within(10_000, isSkipped(chat), false)) {
         report.skipped.push(label);
         continue; // labelled Skip
       }
-      const msgs = await chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount || 0, 1) + 8, 40) }).catch(() => []);
+      const msgs = await within(20_000, chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount || 0, 1) + 8, 40) }), []);
       const last = [...msgs].reverse().find((m) => !m.fromMe && PERSON_TYPES.has(m.type));
       if (!last || msgs.at(-1)?.fromMe || handled[chatId] === last.id._serialized) {
         report.upToDate++;
@@ -885,7 +894,7 @@ async function sweepUnread(reason = 'check') {
         continue; // still with you
       }
       report.replying.push(`${label}: "${clip(describe(last), 60)}"`);
-      const contact = await chat.getContact().catch(() => null);
+      const contact = await within(10_000, chat.getContact(), null);
       const name = contact?.name || contact?.pushname || chat.name || contact?.number || 'Someone';
       const ageHours = (Date.now() / 1000 - last.timestamp) / 3600;
       const veryOld = ageHours > (config.unread?.autoMaxAgeHours ?? 72);
@@ -1212,7 +1221,15 @@ function scheduleReply(chatId, entry) {
       try {
         const chat = await getChat(chatId);
         await handleChat(chat, { name: entry.name, number: entry.number, isNew: entry.isNew, approvalOnly: entry.approvalOnly, channel: channelOf(chatId) });
+        replyProblems.delete(chatId);
       } catch (err) {
+        replyProblems.set(chatId, { name: entry.name, error: err.message, at: new Date().toISOString() });
+        // A dead OpenAI key stops every reply: tell you straight away (once an hour), not chat by chat.
+        if (/\b401\b|api key|incorrect api|expired/i.test(err.message) && Date.now() - keyAlertAt > 3_600_000) {
+          keyAlertAt = Date.now();
+          await tellMe('⚠️ *Your OpenAI key isn\'t working* (rejected or expired), so I can\'t reply to anyone. Make a new key at platform.openai.com/api-keys, save it, restart me, then press Run Messages.').catch(() => {});
+          activity.log('error', 'OpenAI key rejected: no replies can be written until it is replaced');
+        }
         // Something went wrong (WhatsApp hiccup, OpenAI down…): never leave them unanswered.
         // Un-mark the message and try again in a couple of minutes; after a few goes, tell you.
         console.error('Error replying:', err);
@@ -1886,6 +1903,7 @@ const dashboardApi = {
         homebaseFound: !!homebaseId,
       },
       linkedin: linkedin.status(),
+      replyProblems: [...replyProblems.entries()].map(([chatId, p]) => ({ chatId, ...p })),
       services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5.5' } },
       queue: { scheduledReplies: Object.keys(schedule).length, searchesRunning: searchRuns.filter((r) => r.status === 'running').length },
       approvals,
@@ -1957,7 +1975,7 @@ const dashboardApi = {
     if (sweeping) await sleep(3000);
     await sweepUnread('catch up');
     if (linkedin.status().state === 'ready') linkedin.pollNow();
-    const r = sweepReport || { checked: 0, replying: [], alreadyQueued: [], skipped: [], withYou: [], upToDate: 0 };
+    const r = sweepReport || { checked: 0, replying: [], alreadyQueued: [], skipped: [], withYou: [], failing: [], upToDate: 0 };
     activity.log('system', `Run messages: checked ${r.checked} chats, replying to ${r.replying.length}`);
     return r;
   },
