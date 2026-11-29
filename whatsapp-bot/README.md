@@ -222,6 +222,14 @@ cd ~/whatsapp-bot && npm run update
 
 It downloads every file of the latest version and keeps your settings, style, clients, network and WhatsApp login. Afterwards, restart the bot: **Ctrl + C** in its window, then `npm run show -- business`.
 
+
+**Updating no longer logs WhatsApp in again.** WhatsApp runs in its own separate program that the bot starts the first time and that keeps running in the background. When you stop the bot (Ctrl + C) to update or restart, WhatsApp stays connected and logged in, so the bot reconnects to it in seconds. Messages that arrive meanwhile are answered when the bot is back.
+
+- To stop WhatsApp completely (for example before shutting the Mac down for a long time): `npm run stop-whatsapp -- business`. It stays linked and reconnects next time you start the bot.
+- The WhatsApp window (with `npm run show`) belongs to that separate program: minimise it, don't close it. If it's closed it reopens by itself.
+- Its log is in `wa-host.business.log` in the bot folder.
+- To go back to the old way (WhatsApp inside the bot), set `"whatsapp": { "separateConnection": false }`.
+
 ## Dashboard (monitor everything)
 
 When the bot starts, your browser opens its dashboard. Business number: **http://localhost:4322**. Personal number: **http://localhost:4323**.

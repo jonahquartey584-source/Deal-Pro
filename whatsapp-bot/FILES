@@ -35,3 +35,6 @@ mailbox/netlify.toml
 mailbox/package.json
 mailbox/public/index.html
 mailbox/netlify/functions/mailbox.mts
+wa-host.js
+src/hostclient.js
+scripts/stop-whatsapp.js

@@ -28,3 +28,5 @@ linkedin-debug.txt
 cloud-messages*.json
 mailbox/node_modules/
 mailbox/.netlify/
+.wa-host*.json
+wa-host*.log

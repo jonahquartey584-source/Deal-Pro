@@ -16,6 +16,7 @@ import { createActivity } from './src/activity.js';
 import { RENTAL_FACT, tidyEmoji, controlAssistant } from './src/ai.js';
 import { createLinkedIn } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
+import { createHostClient } from './src/hostclient.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
@@ -1109,11 +1110,16 @@ console.log(`Profile: ${paths.profile}${showWindow ? ' (showing the WhatsApp win
 // otherwise WhatsApp Web in a Chrome window, as before.
 const cloudMode = config.whatsapp?.mode === 'cloud';
 if (cloudMode) console.log('WhatsApp: official WhatsApp Business Platform (cloud mode)');
+// By default WhatsApp runs in its own separate program (wa-host.js) that stays connected when the
+// bot restarts or updates, so updating doesn't make WhatsApp log in again.
+const hostMode = !cloudMode && config.whatsapp?.separateConnection !== false;
 const client = cloudMode
   ? createCloudClient({ config: () => config, storeFile: path.join(here, `cloud-messages${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`) })
+  : hostMode
+  ? createHostClient({ here, profile: paths.profile, show: showWindow })
   : new Client({
   authStrategy: new LocalAuth({ dataPath: paths.authDir, clientId: paths.clientId }),
-  userAgent: cloudMode ? '' : await currentUserAgent(executablePath),
+  userAgent: cloudMode || hostMode ? '' : await currentUserAgent(executablePath),
   qrMaxRetries: QR_CODES_BEFORE_GIVING_UP - 1,
   ...(linkPhone ? { pairWithPhoneNumber: { phoneNumber: linkPhone, showNotification: true } } : {}),
   puppeteer: {
@@ -1166,9 +1172,19 @@ client.on('authenticated', () => {
   console.log('Linked and logged in.');
 });
 client.on('auth_failure', (m) => console.error('Login failed:', m, '\nRun `npm run reset' + (paths.clientId ? ` -- ${paths.profile}` : '') + '` and start again.'));
+client.on('needs-link', () => {
+  waStatus = 'needs-link';
+  activity.log('error', 'WhatsApp needs linking again: press "Link WhatsApp" on the dashboard when your phone is ready');
+});
+client.on('starting', () => {
+  waStatus = 'starting';
+  startingSince = Date.now();
+});
+client.on('host-error', (m) => activity.log('error', m));
 client.on('disconnected', (reason) => {
   waStatus = 'disconnected';
   activity.log('error', `WhatsApp disconnected: ${reason}`);
+  if (hostMode) return; // the separate WhatsApp connection handles reconnecting and logouts itself
   if (!everLoggedIn || reason === 'LOGOUT') {
     // Logged out (from the phone, or WhatsApp ended the session), or the QR codes weren't scanned.
     // Don't keep showing codes (WhatsApp blocks linking after too many) and don't quit: wait for you.
@@ -1207,7 +1223,7 @@ async function reopenWhatsApp(why) {
 }
 setInterval(() => {
   if (shuttingDown || reopening) return;
-  if (!cloudMode && client.pupBrowser && !client.pupBrowser.connected && !['waiting-for-scan', 'needs-link'].includes(waStatus)) reopenWhatsApp('was closed');
+  if (!cloudMode && !hostMode && client.pupBrowser && !client.pupBrowser.connected && !['waiting-for-scan', 'needs-link'].includes(waStatus)) reopenWhatsApp('was closed');
   else if (waStatus === 'starting' && Date.now() - startingSince > 4 * 60_000 && everLoggedIn) reopenWhatsApp('was taking too long to load');
 }, 15_000).unref();
 
@@ -2289,7 +2305,7 @@ const dashboardApi = {
     } catch (err) {
       add('Computer', 'Bot folder can be written to', false, err.message, 'Move the whatsapp-bot folder into your home folder.');
     }
-    if (!cloudMode) add('Computer', 'Browser for WhatsApp', !!client.pupBrowser?.connected, client.pupBrowser?.connected ? 'Running' : 'Not running', 'Run: npx puppeteer browsers install chrome — then restart the bot.', 'restart-whatsapp');
+    if (!cloudMode && !hostMode) add('Computer', 'Browser for WhatsApp', !!client.pupBrowser?.connected, client.pupBrowser?.connected ? 'Running' : 'Not running', 'Run: npx puppeteer browsers install chrome — then restart the bot.', 'restart-whatsapp');
 
     const states = { ready: 'Connected', 'waiting-for-scan': 'Waiting for you to scan the QR code', linking: 'Linking…', starting: 'Starting…', disconnected: 'Disconnected' };
     let waOk = waStatus === 'ready';
@@ -2361,6 +2377,10 @@ const dashboardApi = {
       waStatus = 'starting';
       startingSince = Date.now();
       activity.log('system', 'Linking WhatsApp: a QR code appears here in a moment');
+      if (hostMode) {
+        await client.link().catch((err) => activity.log('error', `Couldn't start WhatsApp: ${err.message}`));
+        return { ok: true, message: 'Starting WhatsApp: the QR code appears on the Overview in about 30 seconds. Scan it with WhatsApp Business → Linked devices.' };
+      }
       client
         .destroy()
         .catch(() => {})
@@ -2373,6 +2393,10 @@ const dashboardApi = {
       activity.log('system', 'Restarting the WhatsApp connection…');
       waStatus = 'starting';
       startingSince = Date.now();
+      if (hostMode) {
+        await client.restartConnection().catch((err) => activity.log('error', `WhatsApp restart failed: ${err.message}`));
+        return { ok: true, message: 'Restarting WhatsApp. Give it about 30 seconds.' };
+      }
       client
         .destroy()
         .catch(() => {})
@@ -2412,6 +2436,7 @@ if (config.dashboard?.enabled !== false) {
 async function shutdown() {
   shuttingDown = true;
   console.log('\nShutting down…');
+  if (hostMode) console.log(`WhatsApp stays connected in the background, so restarting or updating doesn't log it out.\nTo stop WhatsApp too: npm run stop-whatsapp${paths.profile === 'default' ? '' : ` -- ${paths.profile}`}`);
   saveStyle(STYLE_PATH, style);
   setTimeout(() => process.exit(0), 5000).unref(); // don't hang if the browser won't close
   await client.destroy().catch(() => {});
