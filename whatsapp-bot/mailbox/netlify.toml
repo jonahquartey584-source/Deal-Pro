@@ -1,0 +1,8 @@
+# The bot's WhatsApp mailbox: a tiny standalone Netlify site (nothing to do with any other website).
+# Meta (or 360dialog) delivers WhatsApp messages here 24/7; the bot on your Mac collects them.
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"

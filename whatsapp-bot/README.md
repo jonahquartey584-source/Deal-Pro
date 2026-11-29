@@ -337,6 +337,37 @@ This version also fixes two problems on the bot's side:
 2. Open `config.business.json` and change `ownerName` to your name.
 3. Leave the Terminal window open; closing it stops the bot. `start:awake` keeps the Mac awake.
 
+## Official WhatsApp (recommended: stops the logouts)
+
+By default the bot drives WhatsApp Web in a Chrome window. WhatsApp doesn't allow that, and it can log the bot **and your phone** out, or ban the number. The official **WhatsApp Business Platform** is allowed to send automated replies, so that can't happen. You keep your number and keep using the WhatsApp Business app on your phone ("coexistence"); the bot answers through the official connection and still pauses when you reply from your phone.
+
+What changes:
+- **Alerts and drafts come to your personal WhatsApp** (official WhatsApp can't post in groups like Qp Homebase). Reply there exactly as you did in Qp Homebase: ✅, your own words, or plain English. WhatsApp only lets a business message you freely for 24 hours after you last messaged it, so send the business number any message once a day (the bot keeps alerts until you do).
+- **Replies to customers must be within 24 hours of their last message** (WhatsApp's rule). Older chats are flagged for you to answer from your phone.
+- **Deal packs go as a PDF** (official WhatsApp can't send HTML files). Same pre-NDA pack, photos included.
+- **"Skip" labels aren't visible to the API.** Tell the bot "skip +44…" (or "ignore Name") in your personal chat with it instead.
+- The bot only sees messages from the moment it's connected (no old history).
+
+### Set it up (once, about 30 minutes)
+
+1. **The mailbox** (a tiny standalone website that receives your messages 24/7, separate from any other site). It's in the `mailbox` folder. Deploy it as its own free Netlify site, then in that site's **Environment variables** add:
+   - `BOT_KEY`: a long random password (at least 24 characters)
+   - `WEBHOOK_KEY`: another long random word
+2. **Connect your number with 360dialog** (an official Meta partner that offers "coexistence", so the number stays on your WhatsApp Business app). Sign up at 360dialog, choose to connect an existing **WhatsApp Business app** number, and follow the steps on your phone. Then create an **API key** in their hub.
+3. **Point 360dialog at the mailbox.** Set the webhook address to: `https://YOUR-MAILBOX.netlify.app/wa?key=YOUR_WEBHOOK_KEY`
+4. **Keys on your Mac** (paste each, then your key, then Enter):
+   ```bash
+   read "K?360dialog API key: "; sed -i '' '/D360_API_KEY/d' ~/.zshrc; echo "export D360_API_KEY=\"$K\"" >> ~/.zshrc
+   ```
+   ```bash
+   read "K?Mailbox BOT_KEY: "; sed -i '' '/MAILBOX_KEY/d' ~/.zshrc; echo "export MAILBOX_KEY=\"$K\"" >> ~/.zshrc; source ~/.zshrc
+   ```
+5. **Settings**: in `config.business.json` set `"whatsapp": { "mode": "cloud" }` and fill in `"cloud"`: your `businessNumber`, your personal `ownerNumber` and the `mailboxUrl`.
+6. **Remove the old link**: on your phone, WhatsApp Business → Linked devices → remove the bot's old "Chrome" device.
+7. Start the bot (`npm run show -- business`), then send "hi" to your business number from your personal WhatsApp. The bot answers you there. Run Diagnostics should show WhatsApp connected through the official platform.
+
+(Direct with Meta instead of 360dialog: set `"provider": "meta"` and `phoneNumberId`, put your permanent token in `WHATSAPP_TOKEN`, and on the mailbox site set `VERIFY_TOKEN` and `APP_SECRET` and use `https://YOUR-MAILBOX.netlify.app/wa` as the webhook. Meta's own sign-up doesn't keep the number on the WhatsApp app.)
+
 ## Talking to the bot (in Qp Homebase, or "Ask the bot" on the dashboard)
 
 Just text it in plain English. OpenAI works out what you mean and does it, for example:

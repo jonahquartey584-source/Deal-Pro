@@ -4,6 +4,18 @@
   "linkWithPhoneNumber": "",
   "_linkWithPhoneNumber_help": "Optional. Your business WhatsApp number (e.g. \"+44 7700 900123\") to link with an 8-character pairing code instead of scanning a QR code.",
 
+  "whatsapp": { "mode": "web" },
+  "_whatsapp_help": "\"web\" = WhatsApp Web in a Chrome window (unofficial: WhatsApp can log you and your phone out). \"cloud\" = the official WhatsApp Business Platform, set up as in the README section \"Official WhatsApp\" (recommended).",
+  "cloud": {
+    "provider": "360dialog",
+    "phoneNumberId": "",
+    "businessNumber": "+44 7544 856633",
+    "ownerNumber": "",
+    "mailboxUrl": "https://your-mailbox.netlify.app",
+    "alertTemplate": ""
+  },
+  "_cloud_help": "provider: 360dialog (keeps your number on the WhatsApp Business app too) or meta (direct; needs phoneNumberId). ownerNumber: YOUR personal WhatsApp, where alerts and drafts go. mailboxUrl: your mailbox site. Keys go in Terminal, not here: D360_API_KEY (or WHATSAPP_TOKEN for meta) and MAILBOX_KEY.",
+
   "homebaseChat": "Qp Homebase",
   "holdMessage": "hold on",
   "mode": "auto",

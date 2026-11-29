@@ -29,3 +29,9 @@ test/rules.test.js
 test/human.test.js
 src/store.js
 src/linkedin.js
+src/cloud.js
+test/cloud.test.js
+mailbox/netlify.toml
+mailbox/package.json
+mailbox/public/index.html
+mailbox/netlify/functions/mailbox.mts

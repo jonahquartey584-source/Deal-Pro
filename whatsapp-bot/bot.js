@@ -15,6 +15,7 @@ import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
 import { RENTAL_FACT, tidyEmoji, controlAssistant } from './src/ai.js';
 import { createLinkedIn } from './src/linkedin.js';
+import { createCloudClient } from './src/cloud.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
@@ -619,7 +620,8 @@ _They haven't been told. The bot searches again if they change what they want or
   const deals = await embedPhotos(res.deals);
   const packData = { clientName: L.name, ownerName: config.ownerName, brand: config.broker?.brand || 'Deal Pro', details: L.details, summary: res.summary, deals };
   // The client gets one HTML file (pre-NDA, photos included) that opens on their phone; you get a PDF with the listing links.
-  const asHtml = (config.broker?.packFormat || 'html') === 'html';
+  // Official WhatsApp can't send HTML files, so clients get the pre-NDA pack as a PDF there.
+  const asHtml = !cloudMode && (config.broker?.packFormat || 'html') === 'html';
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const safe = L.name.replace(/[^\w-]+/g, '_').slice(0, 40) || 'client';
   const files = { client: `${paths.profile}-${safe}-${stamp}-client.${asHtml ? 'html' : 'pdf'}`, owner: `${paths.profile}-${safe}-${stamp}-yours.pdf` };
@@ -1060,9 +1062,15 @@ const linkPhone = normalisePhone(config.linkWithPhoneNumber);
 const showWindow = process.argv.includes('--show') || config.showWindow === true;
 console.log(`Profile: ${paths.profile}${showWindow ? ' (showing the WhatsApp window)' : ''}`);
 
-const client = new Client({
+// "whatsapp": { "mode": "cloud" } uses the official WhatsApp Business Platform (see src/cloud.js);
+// otherwise WhatsApp Web in a Chrome window, as before.
+const cloudMode = config.whatsapp?.mode === 'cloud';
+if (cloudMode) console.log('WhatsApp: official WhatsApp Business Platform (cloud mode)');
+const client = cloudMode
+  ? createCloudClient({ config: () => config, storeFile: path.join(here, `cloud-messages${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`) })
+  : new Client({
   authStrategy: new LocalAuth({ dataPath: paths.authDir, clientId: paths.clientId }),
-  userAgent: await currentUserAgent(executablePath),
+  userAgent: cloudMode ? '' : await currentUserAgent(executablePath),
   qrMaxRetries: QR_CODES_BEFORE_GIVING_UP - 1,
   ...(linkPhone ? { pairWithPhoneNumber: { phoneNumber: linkPhone, showNotification: true } } : {}),
   puppeteer: {
@@ -1156,7 +1164,7 @@ async function reopenWhatsApp(why) {
 }
 setInterval(() => {
   if (shuttingDown || reopening) return;
-  if (client.pupBrowser && !client.pupBrowser.connected && !['waiting-for-scan', 'needs-link'].includes(waStatus)) reopenWhatsApp('was closed');
+  if (!cloudMode && client.pupBrowser && !client.pupBrowser.connected && !['waiting-for-scan', 'needs-link'].includes(waStatus)) reopenWhatsApp('was closed');
   else if (waStatus === 'starting' && Date.now() - startingSince > 4 * 60_000 && everLoggedIn) reopenWhatsApp('was taking too long to load');
 }, 15_000).unref();
 
@@ -1165,9 +1173,11 @@ client.on('ready', async () => {
   myId = client.info.wid._serialized;
   const chats = await client.getChats();
   const wanted = (config.homebaseChat || '').trim().toLowerCase();
-  const home = chats.find((c) => (c.name || '').trim().toLowerCase() === wanted);
+  // Official WhatsApp can't post in groups: alerts go to your personal number instead.
+  const home = cloudMode ? (client.ownerChatId() ? { id: { _serialized: client.ownerChatId() }, name: 'your personal WhatsApp' } : null) : chats.find((c) => (c.name || '').trim().toLowerCase() === wanted);
   homebaseId = home?.id._serialized;
-  if (!home) {
+  if (!home && cloudMode) console.log('Set "cloud": { "ownerNumber": "+44…" } (your personal WhatsApp) so alerts reach you.');
+  else if (!home) {
     console.log(`Couldn't find a chat called "${config.homebaseChat}". Alerts will go to your "Message yourself" chat instead.`);
   }
   console.log(`Bot is running as ${client.info.pushname} (mode: ${config.mode}). Alerts go to: ${home?.name ?? 'Message yourself'}`);
@@ -1278,7 +1288,7 @@ function scheduleReply(chatId, entry) {
         console.error('Error replying:', err);
         handled[chatId] = before;
         saveJson(paths.handled, handled);
-        const tries = (entry.tries || 0) + 1;
+        const tries = /24 hours/.test(err.message) ? 99 : (entry.tries || 0) + 1;
         if (tries <= 4) {
           activity.log('error', `Couldn't answer ${entry.name} (${err.message}); trying again in ${tries * 2} min`, { chatId });
           scheduleReply(chatId, { ...entry, tries, dueAt: Date.now() + tries * 120_000 });
@@ -2227,7 +2237,7 @@ const dashboardApi = {
     } catch (err) {
       add('Computer', 'Bot folder can be written to', false, err.message, 'Move the whatsapp-bot folder into your home folder.');
     }
-    add('Computer', 'Browser for WhatsApp', !!client.pupBrowser?.connected, client.pupBrowser?.connected ? 'Running' : 'Not running', 'Run: npx puppeteer browsers install chrome — then restart the bot.', 'restart-whatsapp');
+    if (!cloudMode) add('Computer', 'Browser for WhatsApp', !!client.pupBrowser?.connected, client.pupBrowser?.connected ? 'Running' : 'Not running', 'Run: npx puppeteer browsers install chrome — then restart the bot.', 'restart-whatsapp');
 
     const states = { ready: 'Connected', 'waiting-for-scan': 'Waiting for you to scan the QR code', linking: 'Linking…', starting: 'Starting…', disconnected: 'Disconnected' };
     let waOk = waStatus === 'ready';
@@ -2235,11 +2245,12 @@ const dashboardApi = {
     if (waOk) {
       const st = await client.getState().catch(() => null);
       waOk = st === 'CONNECTED';
-      waDetail = waOk ? `Connected as ${client.info?.pushname} (+${client.info?.wid?.user})` : `WhatsApp says: ${st || 'no answer'}`;
+      waDetail = waOk ? `Connected as ${client.info?.pushname} (+${client.info?.wid?.user})${cloudMode ? ' · official WhatsApp Business Platform' : ''}` : cloudMode ? client.status().lastError || 'The mailbox hasn\'t answered for a while' : `WhatsApp says: ${st || 'no answer'}`;
     }
     add('WhatsApp', 'Connection', waOk, waDetail, waStatus === 'waiting-for-scan' ? 'Scan the QR code on the Overview tab with WhatsApp Business → Linked devices.' : 'Restart the WhatsApp connection. If it keeps failing, check the phone has internet and the bot is still under Linked devices.', waStatus === 'waiting-for-scan' ? '' : 'restart-whatsapp');
     if (waStatus === 'ready') {
-      add('WhatsApp', `Homebase chat "${config.homebaseChat}"`, !!homebaseId, homebaseId ? 'Found' : 'Not found — alerts go to your "Message yourself" chat', `Create a WhatsApp group called exactly "${config.homebaseChat}" with this number in it, then restart the WhatsApp connection.`, 'restart-whatsapp');
+      if (cloudMode) add('WhatsApp', 'Alerts to your personal WhatsApp', !!homebaseId, homebaseId ? `+${homebaseId.replace(/@.*/, '')}` : 'Not set', 'Set "cloud": { "ownerNumber": "+44…" } in config.business.json to your personal WhatsApp number, then restart.');
+      else add('WhatsApp', `Homebase chat "${config.homebaseChat}"`, !!homebaseId, homebaseId ? 'Found' : 'Not found — alerts go to your "Message yourself" chat', `Create a WhatsApp group called exactly "${config.homebaseChat}" with this number in it, then restart the WhatsApp connection.`, 'restart-whatsapp');
     }
 
     const key = process.env.OPENAI_API_KEY || '';
