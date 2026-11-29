@@ -104,6 +104,16 @@
   @media (max-width: 600px) { .formgrid { grid-template-columns: 1fr; } }
   h1.page { font-size: 18px; margin: 4px 0 12px; }
   .section { display: none; } .section.on { display: block; }
+  .live { border: 1px solid rgba(179, 18, 27, .45); }
+  .live h2 .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--brand-hi); box-shadow: 0 0 0 0 rgba(212, 22, 31, .7); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(212, 22, 31, .6); } 70% { box-shadow: 0 0 0 8px rgba(212, 22, 31, 0); } 100% { box-shadow: 0 0 0 0 rgba(212, 22, 31, 0); } }
+  .steps { list-style: none; margin: 8px 0 0; padding: 0; max-height: 340px; overflow-y: auto; }
+  .steps li { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .steps li:last-child { border-bottom: 0; }
+  .steps .when { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .steps .k { display: inline-block; min-width: 54px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
+  .steps .failed { color: var(--bad); } .steps .note { color: var(--muted); font-style: italic; }
+  .meta-line { color: var(--muted); font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -123,7 +133,7 @@
     <button data-tab="clients">Clients &amp; pipeline</button>
     <button data-tab="network">Network &amp; matches</button>
     <button data-tab="facebook">Facebook posts</button>
-    <button data-tab="searches">Claude searches</button>
+    <button data-tab="searches">Claude</button>
     <button data-tab="activity">Activity log</button>
     <button data-tab="diagnostics">Diagnostics</button>
   </nav>
@@ -137,6 +147,7 @@
     <div class="grid cards" id="statusCards"></div>
     <div style="height:12px"></div>
     <div class="panel"><h2>Deal sourcing pipeline</h2><div class="body"><div class="pipeline" id="pipeline"></div></div></div>
+    <div id="claudeLive" style="margin-top:12px"></div>
     <div style="height:12px"></div>
     <div class="grid two">
       <div>
@@ -204,7 +215,9 @@
 
   <!-- SEARCHES -->
   <section class="section" id="searches">
-    <h1 class="page">Claude deal searches</h1>
+    <h1 class="page">Claude</h1>
+    <p class="muted" style="margin-top:0">Every deal search Claude runs: live while it's working (each web search and each page it opens), then the result. Searches run one at a time.</p>
+    <div id="claudeLiveAll" style="margin-bottom:12px"></div>
     <div class="panel"><div class="tablewrap"><table>
       <thead><tr><th>Status</th><th>Client</th><th>Criteria</th><th>Started</th><th>Time</th><th>Result</th></tr></thead>
       <tbody id="searchRows"></tbody>
@@ -346,7 +359,7 @@ function render() {
   ].join('');
 
   // pipeline counts
-  $('#pipeline').innerHTML = STAGES.map(([id, l]) => `<button class="stage" onclick="stageFilter='${id}';show('clients');renderClients()"><div class="n">${s.clients.filter((x) => x.stage === id).length}</div><div class="l">${l}</div></button>`).join('');
+  $('#pipeline').innerHTML = STAGES.map(([id, l]) => `<button class="stage" onclick="${id === 'searching' ? "show('searches')" : `stageFilter='${id}';show('clients');renderClients()`}"><div class="n">${s.clients.filter((x) => x.stage === id).length}</div><div class="l">${l}</div></button>`).join('');
 
   // approvals
   const ap = s.approvals;
@@ -387,6 +400,9 @@ function render() {
   renderClients();
   renderProspects();
   renderSearches();
+  renderClaudeLive();
+  // keep an open client's live Claude log up to date
+  if (openClientId && $('#drawer').classList.contains('on') && $('#drawerLive')) { const c = S.clients.find((x) => x.chatId === openClientId); if (c) $('#drawerLive').innerHTML = drawerLiveHtml(c); }
   renderNetwork();
   renderFacebook();
 }
@@ -566,7 +582,8 @@ function renderClients() {
     return `<div class="col" style="${stageFilter && stageFilter !== id ? 'opacity:.55' : ''}"><h3>${l} <span class="pill muted">${items.length}</span></h3><div class="list">
       ${items.map((c) => `<button class="client" onclick="openClient('${esc(c.chatId)}')"><b>${esc(c.name)}</b>
         <div class="c">${esc([c.details.strategy, c.details.areas, c.details.budget].filter(Boolean).join(' · ') || 'No criteria yet')}</div>
-        <div class="c">${c.packs.length ? `📦 ${c.packs.length} pack${c.packs.length > 1 ? 's' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
+        ${c.stage === 'searching' ? (() => { const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running'); const last = r?.steps?.filter((x) => x.kind !== 'note').at(-1); return `<div class="c" style="color:var(--ink)"><span class="dot" style="display:inline-block;color:var(--brand-hi);margin-right:6px"></span>${r ? `Claude · ${dur(Date.now() - Date.parse(r.startedAt))} · ${esc(last ? last.text : 'starting…')}` : 'Queued — waiting for Claude'}</div>`; })() : ''}
+        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
     </div></div>`;
   }).join('');
 }
@@ -604,7 +621,14 @@ async function saveClient(chatId) {
   } catch (err) { toast(err.message); }
 }
 
+let openClientId = null;
+function drawerLiveHtml(c) {
+  if (c.stage !== 'searching') return '';
+  const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running');
+  return r ? liveRunHtml(r) : '<div class="banner warn">Queued: Claude starts this search when the one before it finishes.</div>';
+}
 function openClient(chatId) {
+  openClientId = chatId;
   const c = S.clients.find((x) => x.chatId === chatId);
   if (!c) return;
   const stage = STAGES.find(([id]) => id === c.stage) || STAGES[0];
@@ -614,6 +638,7 @@ function openClient(chatId) {
       <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">Run Claude Search</button>
       ${!c.ready ? '<span class="small muted">Needs strategy, areas and budget first</span>' : ''}
     </div>
+    <div id="drawerLive">${drawerLiveHtml(c)}</div>
     <h3>Criteria</h3>${clientForm(c)}
     <div class="row" style="margin-top:10px"><button class="btn" onclick="saveClient('${esc(c.chatId)}')">Save changes</button><div class="spacer"></div><button class="btn danger" onclick="removeClient('${esc(c.chatId)}')">Remove from pipeline</button></div>
     <h3>Deal packs</h3>
@@ -642,7 +667,7 @@ async function loadChat(chatId) {
   } catch (err) { const box = $('#chatBox'); if (box) box.innerHTML = `<div class="muted small">${esc(err.message)}</div>`; }
 }
 
-function closeDrawer() { $('#drawer').classList.remove('on'); }
+function closeDrawer() { $('#drawer').classList.remove('on'); openClientId = null; }
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
@@ -701,6 +726,36 @@ async function skip(n, btn) {
 async function setMode(mode) { try { await api('/api/mode', { mode }); toast(mode === 'off' ? 'Bot paused' : 'Bot resumed'); refresh(); } catch (err) { toast(err.message); } }
 $('#modeBtn').addEventListener('click', () => setMode(S?.mode === 'off' ? 'auto' : 'off'));
 
+// ---------- Claude live ----------
+const STEP_LABEL = { start: 'Start', search: 'Search', open: 'Open', write: 'Writing', note: 'Note', tool: 'Tool' };
+const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+function stepsHtml(steps) {
+  if (!steps?.length) return '<p class="meta-line">Waiting for Claude\'s first step…</p>';
+  return `<ul class="steps">${[...steps].reverse().map((st) => `<li><span class="when">${hhmm(st.at)}</span><span class="${st.failed ? 'failed' : st.kind === 'note' ? 'note' : ''}"><span class="k">${STEP_LABEL[st.kind] || st.kind}</span>${esc(st.text)}${st.failed ? ` <span class="small">— ${esc(st.why || 'failed')}</span>` : st.done ? ' <span class="small muted">✓</span>' : ''}</span></li>`).join('')}</ul>`;
+}
+function liveRunHtml(r) {
+  const since = Date.now() - Date.parse(r.lastStepAt || r.startedAt);
+  const crit = Object.entries(r.criteria || {}).filter(([k]) => ['strategy', 'areas', 'budget', 'finance'].includes(k)).map(([, v]) => v).join(' · ');
+  const searches = (r.steps || []).filter((x) => x.kind === 'search').length, opened = (r.steps || []).filter((x) => x.kind === 'open').length;
+  const health = r.alive === false ? '<span class="pill bad"><span class="dot"></span>Not running — the bot restarted. Stop it and run again.</span>'
+    : since > 5 * 60000 ? `<span class="pill warn"><span class="dot"></span>No new step for ${dur(since)} — still thinking, or stuck</span>`
+    : `<span class="pill ok"><span class="dot"></span>Working · last step ${dur(since)} ago</span>`;
+  return `<div class="panel live" style="margin-bottom:12px"><h2><span class="pulse"></span>Claude is searching for ${esc(r.name)}<div class="spacer"></div><button class="btn small" onclick="stopSearch(${r.id})">Stop</button></h2><div class="body">
+    <div class="row">${health}<span class="meta-line">Running ${dur(Date.now() - Date.parse(r.startedAt))} · ${searches} web search${searches === 1 ? '' : 'es'} · ${opened} page${opened === 1 ? '' : 's'} opened · model ${esc(r.model)}${r.pid ? ` · process ${r.pid}` : ''}</span></div>
+    <div class="meta-line" style="margin-top:6px">Looking for: ${esc(crit)}</div>
+    ${stepsHtml(r.steps)}</div></div>`;
+}
+function renderClaudeLive() {
+  const running = S.searches.filter((r) => r.status === 'running');
+  const html = running.map(liveRunHtml).join('');
+  $('#claudeLive').innerHTML = html;
+  $('#claudeLiveAll').innerHTML = html || '<div class="panel"><div class="empty">Claude isn\'t searching right now. A search starts by itself once a client has given a strategy, areas and budget, or use Run Claude Search on a client.</div></div>';
+}
+async function stopSearch(id) {
+  if (!confirm('Stop this Claude search? The client is not told; it runs again on their next message, or you can run it again from their card.')) return;
+  try { await api('/api/search/stop', { id }); toast('Stopping…'); refresh(); } catch (err) { toast(err.message); }
+}
+
 // ---------- searches ----------
 function renderSearches() {
   const rows = S.searches;
@@ -712,7 +767,8 @@ function renderSearches() {
       : r.status === 'failed' ? `<span style="color:var(--bad)">${esc(r.error || '')}</span>`
       : r.status === 'nodeals' ? `<span class="small">${esc(r.summary || '')}</span>` : '<span class="muted">Claude is searching…</span>';
     const secs = r.seconds ?? Math.round((Date.now() - Date.parse(r.startedAt)) / 1000);
-    return `<tr><td><span class="pill ${cls}">${label}</span></td><td><a href="#" onclick="openClient('${esc(r.chatId)}');return false">${esc(r.name)}</a></td><td class="small">${esc(crit)}<div class="muted">model: ${esc(r.model)}</div></td><td class="small">${new Date(r.startedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td class="small">${Math.floor(secs / 60)}m ${secs % 60}s</td><td>${result}</td></tr>`;
+    const log = r.steps?.length ? `<details style="margin-top:6px"><summary class="small muted" style="cursor:pointer">What Claude did (${r.stepCount} steps)</summary>${stepsHtml(r.steps)}</details>` : r.stepCount ? `<div class="small muted">${r.stepCount} steps</div>` : '';
+    return `<tr><td><span class="pill ${cls}">${label}</span></td><td><a href="#" onclick="openClient('${esc(r.chatId)}');return false">${esc(r.name)}</a></td><td class="small">${esc(crit)}<div class="muted">model: ${esc(r.model)}</div></td><td class="small">${new Date(r.startedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td class="small">${Math.floor(secs / 60)}m ${secs % 60}s</td><td>${result}${log}</td></tr>`;
   }).join('') : '<tr><td colspan="6" class="empty">No searches yet. They start automatically once a client has given a strategy, areas and budget.</td></tr>';
 }
 

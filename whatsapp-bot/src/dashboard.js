@@ -84,6 +84,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/skip': () => bot.skip(Number(body.n)),
           '/api/mode': () => bot.setMode(String(body.mode)),
           '/api/search': () => bot.search(String(body.chatId)),
+          '/api/search/stop': () => bot.stopSearch(String(body.id)),
           '/api/client': () => bot.saveClient(body),
           '/api/client/remove': () => bot.removeClient(String(body.chatId)),
           '/api/diagnostics': () => bot.diagnostics(),

@@ -103,6 +103,7 @@ let scanState = { running: false, done: 0, total: 0, found: 0, at: null };
 const botMedia = new Set(); // chats the bot is sending a file to (so it isn't mistaken for you replying)
 const homebase = createHomebase(config); // the Qp Homebase planner app on this Mac
 let searchChain = Promise.resolve(); // deal searches run one at a time
+const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const searchRuns = loadJson(paths.searches, []); // every Claude deal search: when, for whom, result
 const startedAt = new Date().toISOString();
@@ -425,7 +426,28 @@ ${criteriaText(L.details)}`);
   let res;
   try {
     const exclude = (L.packs ?? []).flatMap((p) => p.deals.map((d) => d.url)).filter(Boolean);
-    res = await searchDeals(config, L.details, { exclude });
+    run.steps = [];
+    let saveSoon = null;
+    res = await searchDeals(config, L.details, {
+      exclude,
+      onStart: (child) => {
+        searchProcs.set(run.id, child);
+        run.pid = child.pid;
+      },
+      // Every step Claude takes (each web search, each page it opens) is kept for the dashboard.
+      onStep: (step) => {
+        if (step.kind === 'ok' && run.steps.length && run.steps.at(-1).kind !== 'ok') run.steps.at(-1).done = true;
+        else if (step.kind === 'fail' && run.steps.length) Object.assign(run.steps.at(-1), { failed: true, why: step.text });
+        else run.steps.push(step);
+        if (run.steps.length > 300) run.steps.splice(0, run.steps.length - 300);
+        run.lastStepAt = step.at;
+        clearTimeout(saveSoon);
+        saveSoon = setTimeout(() => saveJson(paths.searches, searchRuns), 3000);
+      },
+    }).finally(() => {
+      clearTimeout(saveSoon);
+      searchProcs.delete(run.id);
+    });
   } catch (err) {
     finishRun('failed', { error: err.message });
     activity.log('error', `Deal search for ${L.name} failed: ${err.message}`, { chatId });
@@ -1435,7 +1457,10 @@ const dashboardApi = {
       approvals,
       needsYou,
       clients,
-      searches: searchRuns.slice(-40).reverse(),
+      searches: searchRuns
+        .slice(-40)
+        .reverse()
+        .map((r, i) => ({ ...r, steps: r.status === 'running' || i < 5 ? (r.steps || []).slice(-150) : undefined, stepCount: (r.steps || []).length, alive: r.status === 'running' ? searchProcs.has(r.id) : undefined })),
       style: { learnedFrom: style.general?.length ?? 0, updatedAt: style.updatedAt },
       network: {
         people: Object.values(network.people()).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))),
@@ -1588,6 +1613,26 @@ const dashboardApi = {
     if (L.stage === 'searching') throw new HttpError(409, 'A search for this client is already running.');
     if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected to send the deal pack.');
     queueSearch(chatId);
+    return { ok: true };
+  },
+
+  /** Stop a running Claude search. */
+  stopSearch(id) {
+    const run = searchRuns.find((r) => r.id === Number(id));
+    if (!run || run.status !== 'running') throw new HttpError(404, 'That search is not running.');
+    const child = searchProcs.get(run.id);
+    if (child) {
+      child.stoppedByUser = true;
+      child.kill('SIGTERM');
+    } else {
+      // not running any more (e.g. the bot restarted): just mark it
+      Object.assign(run, { status: 'failed', error: 'Stopped by you from the dashboard.', finishedAt: new Date().toISOString() });
+      const L = leads[run.chatId];
+      if (L?.stage === 'searching') Object.assign(L, { stage: 'new', searchedKey: null });
+      saveJson(paths.searches, searchRuns);
+      saveJson(paths.leads, leads);
+    }
+    activity.log('search', `Claude search for ${run.name} stopped from the dashboard`, { chatId: run.chatId });
     return { ok: true };
   },
 

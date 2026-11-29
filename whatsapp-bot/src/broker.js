@@ -1,7 +1,7 @@
 // The deal broker: turns an investor's criteria into a deal pack.
 // The search is done by Claude Code on this Mac, which uses your Claude subscription
 // (you sign in once with `claude`), with web search to find live UK listings.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,11 +112,53 @@ ${exclude.length ? `- They have already been sent these, so do not include them 
  * Run the search with Claude Code (your Claude subscription). Resolves to { summary, deals }.
  * Throws an Error with a plain-English message if Claude Code isn't installed or signed in.
  */
-export function searchDeals(config, details, { exclude = [] } = {}) {
+/** A plain-English line for one step Claude takes, for the dashboard's live view. */
+function describeStep(e) {
+  if (e.type === 'system' && e.subtype === 'init') return { kind: 'start', text: `Claude started${e.model ? ` (${e.model})` : ''}` };
+  if (e.type === 'assistant') {
+    const out = [];
+    for (const c of e.message?.content || []) {
+      if (c.type === 'tool_use' && c.name === 'WebSearch') out.push({ kind: 'search', text: `Searched the web: "${c.input?.query || ''}"`, id: c.id });
+      else if (c.type === 'tool_use' && c.name === 'WebFetch') {
+        let where = c.input?.url || '';
+        try {
+          const u = new URL(where);
+          where = `${u.hostname.replace(/^www\./, '')}${u.pathname.length > 1 ? u.pathname.slice(0, 60) : ''}`;
+        } catch {
+          // keep as is
+        }
+        out.push({ kind: 'open', text: `Opened ${where}`, id: c.id });
+      } else if (c.type === 'tool_use' && c.name === 'StructuredOutput') out.push({ kind: 'write', text: `Writing up ${c.input?.deals?.length ?? ''} deal${c.input?.deals?.length === 1 ? '' : 's'} for the pack` });
+      else if (c.type === 'tool_use') out.push({ kind: 'tool', text: `Used ${c.name}`, id: c.id });
+      else if (c.type === 'text' && c.text?.trim()) out.push({ kind: 'note', text: c.text.trim().slice(0, 400) });
+    }
+    return out;
+  }
+  if (e.type === 'user') {
+    const out = [];
+    for (const c of Array.isArray(e.message?.content) ? e.message.content : []) {
+      if (c.type !== 'tool_result') continue;
+      const body = typeof c.content === 'string' ? c.content : JSON.stringify(c.content || '');
+      const failed = c.is_error || /refused|blocked|error|403|404|failed/i.test(body.slice(0, 200));
+      out.push({ kind: failed ? 'fail' : 'ok', text: failed ? `Couldn't open it: ${body.slice(0, 120)}` : 'Got it', for: c.tool_use_id });
+    }
+    return out;
+  }
+  return null;
+}
+
+/**
+ * Run the search with Claude Code (your Claude subscription). Resolves to { summary, deals }.
+ * onStep(step) is called live for each thing Claude does (searches, pages opened…), and
+ * onStart(child) with the running process, so it can be watched and stopped.
+ * Throws an Error with a plain-English message if Claude Code isn't installed or signed in.
+ */
+export function searchDeals(config, details, { exclude = [], onStep = () => {}, onStart = () => {} } = {}) {
   const b = config.broker ?? {};
   const args = [
     '-p', searchPrompt(details, { exclude, count: b.dealsPerPack ?? 4, fee: b.sourcingFee || '' }),
-    '--output-format', 'json',
+    '--output-format', 'stream-json',
+    '--verbose',
     '--json-schema', JSON.stringify(DEAL_SCHEMA),
     '--tools', 'WebSearch,WebFetch',
     '--allowedTools', 'WebSearch', 'WebFetch',
@@ -126,28 +168,63 @@ export function searchDeals(config, details, { exclude = [] } = {}) {
   // Run in an empty folder so Claude Code doesn't pick up any project's files or settings.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'deal-search-'));
   return new Promise((resolve, reject) => {
-    execFile(b.claudePath || 'claude', args, { cwd, timeout: (b.searchTimeoutMinutes ?? 35) * 60_000, maxBuffer: 50 * 1024 * 1024 }, (err, stdout, stderr) => {
-      fs.rmSync(cwd, { recursive: true, force: true });
-      if (err && err.code === 'ENOENT') {
-        return reject(new Error('Claude Code is not installed on this Mac. Install it with: npm install -g @anthropic-ai/claude-code — then run `claude` once and sign in with your Claude account.'));
-      }
-      let out;
-      try {
-        out = JSON.parse(stdout);
-      } catch {
-        const why = String(stderr || err?.message || '').trim().slice(0, 300);
-        if (/log ?in|auth|credential|sign in/i.test(why)) {
-          return reject(new Error('Claude Code is not signed in. Open Terminal, run `claude`, and sign in with your Claude account.'));
+    let child;
+    try {
+      child = spawn(b.claudePath || 'claude', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      return reject(err);
+    }
+    onStart(child);
+    let final = null;
+    let stderr = '';
+    let buf = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGTERM');
+    }, (b.searchTimeoutMinutes ?? 35) * 60_000);
+    child.stdout.on('data', (chunk) => {
+      buf += chunk;
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        let e;
+        try {
+          e = JSON.parse(line);
+        } catch {
+          continue;
         }
-        return reject(new Error(err?.killed ? 'The deal search took too long and was stopped.' : `The deal search failed: ${why || 'no output'}`));
+        if (e.type === 'result') final = e;
+        const steps = describeStep(e);
+        for (const st of [].concat(steps || [])) onStep({ at: new Date().toISOString(), ...st });
       }
-      if (out.is_error || !out.structured_output) {
-        const msg = String(out.result || out.subtype || 'unknown error');
+    });
+    child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-2000)));
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      fs.rmSync(cwd, { recursive: true, force: true });
+      if (err.code === 'ENOENT') return reject(new Error('Claude Code is not installed on this Mac. Install it with: npm install -g --prefix ~/.local @anthropic-ai/claude-code — then run `claude` once and sign in with your Claude account.'));
+      reject(err);
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      fs.rmSync(cwd, { recursive: true, force: true });
+      if (child.stoppedByUser) return reject(new Error('Stopped by you from the dashboard.'));
+      if (timedOut) return reject(new Error('The deal search took too long and was stopped.'));
+      if (!final) {
+        const why = stderr.trim().slice(0, 300);
+        if (/log ?in|auth|credential|sign in/i.test(why)) return reject(new Error('Claude Code is not signed in. Open Terminal, run `claude`, and sign in with your Claude account.'));
+        return reject(new Error(`The deal search failed: ${why || (signal ? `stopped (${signal})` : `exit code ${code}`)}`));
+      }
+      if (final.is_error || !final.structured_output) {
+        const msg = String(final.result || final.subtype || 'unknown error');
         if (/log ?in|auth|credential/i.test(msg)) return reject(new Error('Claude Code is not signed in. Open Terminal, run `claude`, and sign in with your Claude account.'));
         if (/limit|usage/i.test(msg)) return reject(new Error(`Your Claude subscription limit was reached: ${msg.slice(0, 200)}`));
         return reject(new Error(`The deal search failed: ${msg.slice(0, 300)}`));
       }
-      const res = out.structured_output;
+      const res = final.structured_output;
       res.deals = (res.deals || []).filter((d) => d.title && d.price);
       resolve(res);
     });
