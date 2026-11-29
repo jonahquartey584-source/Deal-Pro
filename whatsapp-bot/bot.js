@@ -56,6 +56,15 @@ if (paths.profile === 'default' && !fs.existsSync(paths.config) && fs.existsSync
   process.exit(1);
 }
 const CONFIG_PATH = paths.config;
+
+// A stray error inside the WhatsApp library (e.g. "Could not load response body for this request"
+// while WhatsApp Web loads) must never crash the bot: that closed Chrome every time it started.
+let lastStrayError = '';
+process.on('unhandledRejection', (err) => {
+  const msg = err?.message || String(err);
+  if (msg !== lastStrayError) console.error('Ignored an error inside WhatsApp/Chrome (the bot carries on):', msg.split('\n')[0]);
+  lastStrayError = msg;
+});
 const STYLE_PATH = paths.style;
 const BOT_TAG = '🤖'; // every note the bot sends you starts with this, so it never reacts to itself
 
@@ -1109,18 +1118,19 @@ client.on('auth_failure', (m) => console.error('Login failed:', m, '\nRun `npm r
 client.on('disconnected', (reason) => {
   waStatus = 'disconnected';
   activity.log('error', `WhatsApp disconnected: ${reason}`);
-  if (!everLoggedIn) {
+  if (!everLoggedIn || reason === 'LOGOUT') {
+    // Logged out (from the phone, or WhatsApp ended the session), or the QR codes weren't scanned.
+    // Don't keep showing codes (WhatsApp blocks linking after too many) and don't quit: wait for you.
     removeQrImage(paths.qrImage);
-    console.error(`\nNo code was scanned (${reason}). Stopping here so WhatsApp doesn't block new links.`);
-    console.error('Start the bot again when you are ready to scan.');
-    process.exit(1);
+    waStatus = 'needs-link';
+    console.error(`\nWhatsApp needs linking again (${reason === 'LOGOUT' ? 'it was logged out' : 'no code was scanned'}).`);
+    console.error('Open the dashboard (http://localhost:' + dashboardPort + ') and press "Link WhatsApp" when your phone is ready.\n');
+    activity.log('error', 'WhatsApp needs linking again: press "Link WhatsApp" on the dashboard when your phone is ready');
+    client.destroy().catch(() => {});
+    return;
   }
-  if (reason === 'LOGOUT') {
-    console.error('\nThis bot was logged out from the phone (Linked devices). Start it again to link it.');
-    process.exit(1);
-  }
-  console.error('Disconnected from WhatsApp:', reason, '– restarting in 10s');
-  setTimeout(() => client.initialize(), 10_000);
+  console.error('Disconnected from WhatsApp:', reason, '– reconnecting in 10s');
+  setTimeout(() => client.initialize().catch((err) => activity.log('error', `Reconnecting failed: ${err.message}`)), 10_000);
 });
 
 // The bot's Chrome window IS its WhatsApp connection. If it gets closed (or crashes), or start-up
@@ -1146,7 +1156,7 @@ async function reopenWhatsApp(why) {
 }
 setInterval(() => {
   if (shuttingDown || reopening) return;
-  if (client.pupBrowser && !client.pupBrowser.connected && waStatus !== 'waiting-for-scan') reopenWhatsApp('was closed');
+  if (client.pupBrowser && !client.pupBrowser.connected && !['waiting-for-scan', 'needs-link'].includes(waStatus)) reopenWhatsApp('was closed');
   else if (waStatus === 'starting' && Date.now() - startingSince > 4 * 60_000 && everLoggedIn) reopenWhatsApp('was taking too long to load');
 }, 15_000).unref();
 
@@ -2282,6 +2292,19 @@ const dashboardApi = {
       activity.log('system', `Your name is now set to ${name}`);
       return { ok: true, message: `Saved: ${name}` };
     }
+    if (action === 'link-whatsapp') {
+      everLoggedIn = false;
+      qrCount = 0;
+      waStatus = 'starting';
+      startingSince = Date.now();
+      activity.log('system', 'Linking WhatsApp: a QR code appears here in a moment');
+      client
+        .destroy()
+        .catch(() => {})
+        .then(() => client.initialize())
+        .catch((err) => activity.log('error', `Couldn't start WhatsApp: ${err.message}`));
+      return { ok: true, message: 'Starting WhatsApp: the QR code appears on the Overview in about 30 seconds. Scan it with WhatsApp Business → Linked devices.' };
+    }
     if (action === 'restart-whatsapp') {
       if (!everLoggedIn) throw new HttpError(409, 'Scan the QR code first.');
       activity.log('system', 'Restarting the WhatsApp connection…');
@@ -2335,12 +2358,20 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 console.log('Starting WhatsApp… (first start downloads a browser and can take a minute)');
-client.initialize().catch((err) => {
-  if (/could not find chrome|browser was not found|executable doesn't exist|failed to launch/i.test(err.message)) {
-    console.error('\nThe browser the bot needs isn\'t installed yet. Run this, then start the bot again:\n');
-    console.error('  npx puppeteer browsers install chrome\n');
-  } else {
-    console.error('\nCould not start WhatsApp:', err.message);
-  }
-  process.exit(1);
-});
+let startTries = 0;
+function startWhatsApp() {
+  client.initialize().catch((err) => {
+    if (/could not find chrome|browser was not found|executable doesn't exist/i.test(err.message)) {
+      console.error('\nThe browser the bot needs isn\'t installed yet. Run this, then start the bot again:\n');
+      console.error('  npx puppeteer browsers install chrome\n');
+      process.exit(1);
+    }
+    // Anything else: keep the bot (and dashboard) running and try again.
+    startTries++;
+    waStatus = 'disconnected';
+    console.error(`\nCouldn't start WhatsApp (${err.message.split('\n')[0]}). Trying again in 30 seconds…`);
+    activity.log('error', `Couldn't start WhatsApp: ${err.message.split('\n')[0]}. Trying again in 30 seconds`);
+    if (startTries <= 5) setTimeout(() => client.destroy().catch(() => {}).then(startWhatsApp), 30_000);
+  });
+}
+startWhatsApp();

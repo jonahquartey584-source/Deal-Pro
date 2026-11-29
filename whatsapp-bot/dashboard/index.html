@@ -340,7 +340,7 @@ async function refresh() {
 }
 
 function waLabel(st) {
-  return { ready: ['ok', 'WhatsApp connected'], 'waiting-for-scan': ['warn', 'Scan the QR code'], linking: ['info', 'Linking…'], starting: ['muted', 'Starting…'], disconnected: ['bad', 'WhatsApp disconnected'] }[st] || ['muted', st];
+  return { ready: ['ok', 'WhatsApp connected'], 'needs-link': ['bad', 'WhatsApp needs linking'], 'waiting-for-scan': ['warn', 'Scan the QR code'], linking: ['info', 'Linking…'], starting: ['muted', 'Starting…'], disconnected: ['bad', 'WhatsApp disconnected'] }[st] || ['muted', st];
 }
 
 function render() {
@@ -371,8 +371,10 @@ function render() {
   $('#problems').innerHTML = (s.updateAvailable ? `<div class="banner warn"><b>Update available: version ${esc(s.latestVersion)}</b> (you're on ${esc(s.version)}). In a new Terminal tab run <code>cd ~/whatsapp-bot && npm run update</code>, then restart the bot.</div>` : '') + (s.mode === 'off' ? `<div class="banner warn"><b>The bot is paused.</b> Nothing is sent automatically; messages still show up here. <button class="btn small" onclick="setMode('auto')">Resume</button></div>` : '') +
     (probs.length ? `<div class="banner bad"><b>Something's wrong.</b> ${esc(probs.join('; '))}. <button class="btn small" onclick="runDiag(true)">Run diagnostics</button></div>` : '');
 
-  // QR
-  $('#qrBox').innerHTML = s.whatsapp.qr || s.whatsapp.code ? `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body qr">
+ // QR
+  if (s.whatsapp.status === 'needs-link') {
+    $('#qrBox').innerHTML = `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body"><p style="margin-top:0">WhatsApp logged this bot out (or a code wasn't scanned in time), so it needs linking once more. Have your phone ready, then press the button and scan the code with <b>WhatsApp Business → Linked devices → Link a device</b>.</p><button class="btn primary" onclick="fix('link-whatsapp')">Link WhatsApp</button></div></div>`;
+  } else $('#qrBox').innerHTML = s.whatsapp.qr || s.whatsapp.code ? `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body qr">
       ${s.whatsapp.qr ? `<img src="${s.whatsapp.qr}" alt="WhatsApp QR code">` : ''}
       <div><p style="margin-top:0"><b>On the phone with this number:</b><br>WhatsApp Business → ⋮ / Settings → <b>Linked devices</b> → <b>Link a device</b>, then scan.</p>
       ${s.whatsapp.code ? `<p>Or type this pairing code: <b style="font-size:20px;letter-spacing:.1em">${esc(s.whatsapp.code)}</b></p>` : ''}
