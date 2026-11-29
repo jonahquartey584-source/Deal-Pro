@@ -2021,7 +2021,7 @@ async function refreshServices() {
   services = {
     checkedAt: new Date().toISOString(),
     claude: { installed: !ver.err, version: ver.out.trim(), loggedIn },
-    planner: { enabled: homebase.enabled, reachable: planner, url: homebase.url(), dashboard: homebase.dashboardName, linked: !!(hb?.planId && hb?.businessId), error: planner ? null : homebase.status().error || null },
+    planner: { enabled: homebase.enabled, reachable: planner, url: homebase.url(), dashboard: homebase.dashboardName, linked: !!hb?.businessId, dashboardFound: !!hb?.planId, error: planner ? null : homebase.status().error || null },
   };
 }
 refreshServices();
@@ -2430,7 +2430,7 @@ const dashboardApi = {
 
     if (homebase.enabled) {
       add('Qp Homebase planner', 'Planner app reachable (CRM)', services.planner.reachable, services.planner.reachable ? services.planner.url : `Can't reach ${services.planner.url}${services.planner.error ? ` — ${services.planner.error}` : ''}`, 'Start Qp Homebase on this Mac (it normally runs at 127.0.0.1:4321). If it is running, the error above says why the bot can\'t use it.');
-      if (services.planner.reachable) add('Qp Homebase planner', `"${services.planner.dashboard}" CRM dashboard`, services.planner.linked, services.planner.linked ? 'Connected: investors go to its CRM pipeline, plan steps and activity' : 'Not connected', `In Qp Homebase, make sure the CRM dashboard is called "${services.planner.dashboard}" (or set "qpHomebase": { "dashboard": "…" } in the settings to its exact name).`);
+      if (services.planner.reachable) add('Qp Homebase planner', `"${services.planner.dashboard}" CRM dashboard`, services.planner.linked, services.planner.linked ? `Connected: investors go to its CRM pipeline with follow-ups and activity${services.planner.dashboardFound ? '' : ' (CRM business; no dashboard with this name, which is fine)'}` : 'Not connected', `In Qp Homebase, make sure the CRM dashboard is called "${services.planner.dashboard}" (or set "qpHomebase": { "dashboard": "…" } in the settings to its exact name).`);
     }
     else warn('Qp Homebase planner', 'Planner sync', 'Turned off in the settings');
 
