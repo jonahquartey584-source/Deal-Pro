@@ -20,52 +20,92 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
 const isLoginUrl = (u) => /\/(login|checkpoint|uas\/|authwall|signup)/.test(u);
 
-/** Read the open conversation from the page: [{ key, name, fromMe, text, time }] oldest first. */
+/** Read the open conversation from the page: { me, title, messages: [{ name, time, other, fromMe, text }] } oldest first. */
 export function readThreadInPage() {
-  const me = (document.querySelector('img.global-nav__me-photo')?.alt || '').trim().toLowerCase();
-  const items = [...document.querySelectorAll('.msg-s-message-list__event, .msg-s-message-list-content > li')];
+  const me = (document.querySelector('img.global-nav__me-photo, img[class*="global-nav__me-photo"]')?.alt || '').trim().toLowerCase();
+  // Each message bubble. LinkedIn renames things now and then, so match loosely.
+  let events = [...document.querySelectorAll('.msg-s-event-listitem')];
+  if (!events.length) events = [...document.querySelectorAll('[class*="msg-s-event-listitem"]')].filter((e) => !/__/.test([...e.classList].find((c) => c.startsWith('msg-s-event-listitem')) || '__'));
   const out = [];
   let name = '';
   let time = '';
   let anyOther = false;
-  for (const li of items) {
-    const n = li.querySelector('.msg-s-message-group__name, .msg-s-message-group__profile-link')?.innerText?.trim();
+  for (const ev of events) {
+    const group = ev.closest('li') || ev.parentElement;
+    const n = group?.querySelector('[class*="message-group__name"], [class*="message-group__profile-link"]')?.innerText?.trim();
     if (n) name = n;
-    const t = li.querySelector('.msg-s-message-group__timestamp, time')?.innerText?.trim();
+    const t = group?.querySelector('[class*="message-group__timestamp"], time')?.innerText?.trim();
     if (t) time = t;
-    for (const ev of li.querySelectorAll('.msg-s-event-listitem')) {
-      const body = ev.querySelector('.msg-s-event-listitem__body')?.innerText?.trim() || '';
-      const other = ev.classList.contains('msg-s-event-listitem--other');
-      anyOther ||= other;
-      const attachment = ev.querySelector('.msg-s-event-listitem__attachment-item, .msg-s-event-with-indicator__attachment, a[href*="dms/"]') ? '[sent a file]' : '';
-      if (!body && !attachment) continue;
-      out.push({ name, time, other, text: body || attachment });
-    }
+    const body = (ev.querySelector('[class*="event-listitem__body"]') || ev.querySelector('p'))?.innerText?.trim() || '';
+    const other = [...ev.classList].some((c) => /--other$/.test(c));
+    anyOther ||= other;
+    const attachment = ev.querySelector('[class*="attachment"], a[href*="dms/"]') ? '[sent a file]' : '';
+    if (!body && !attachment) continue;
+    out.push({ name, time, other, text: body || attachment });
   }
   return {
     me,
-    title: (document.querySelector('.msg-entity-lockup__entity-title, #thread-detail-jump-target, .msg-thread__link-to-profile')?.innerText || '').trim(),
+    title: (document.querySelector('[class*="entity-lockup__entity-title"], #thread-detail-jump-target, [class*="thread__link-to-profile"]')?.innerText || '').trim(),
     messages: out.map((m) => ({ ...m, fromMe: anyOther ? !m.other : m.name.trim().toLowerCase() === me })),
   };
 }
 
-/** Read the conversation list: [{ threadId, name, snippet, unread }]. */
+/**
+ * Read the conversation list: [{ threadId, row, name, snippet, unread, sponsored, group }].
+ * Rows LinkedIn doesn't give a link for get threadId '' and are opened by clicking (row number).
+ */
 export function readListInPage() {
-  return [...document.querySelectorAll('li.msg-conversation-listitem, .msg-conversations-container__conversations-list > li')]
-    .map((li) => {
-      const a = li.querySelector('a.msg-conversation-listitem__link, a[href*="/messaging/thread/"]');
-      const id = (a?.getAttribute('href') || '').match(/thread\/([^/?#]+)/)?.[1] || '';
-      const text = li.innerText || '';
-      return {
-        threadId: id,
-        name: (li.querySelector('.msg-conversation-listitem__participant-names, .msg-conversation-card__participant-names')?.innerText || '').trim(),
-        snippet: (li.querySelector('.msg-conversation-card__message-snippet, .msg-conversation-card__message-snippet-body')?.innerText || '').trim(),
-        unread: !!li.querySelector('.msg-conversation-card__unread-count, .notification-badge--show') || /--unread/.test(li.innerHTML.slice(0, 2000)),
-        sponsored: /\bSponsored\b/.test(text),
-        group: li.querySelectorAll('.msg-facepile-grid__img, .presence-entity--size-1').length > 1,
-      };
-    })
-    .filter((t) => t.threadId);
+  const pick = (el, sels) => {
+    for (const sel of sels) {
+      const t = el.querySelector(sel)?.innerText?.trim();
+      if (t) return t;
+    }
+    return '';
+  };
+  const idFrom = (el) => {
+    for (const a of [el.closest('a[href]'), ...el.querySelectorAll('a[href]')]) {
+      const m = a?.getAttribute('href')?.match(/messaging\/thread\/([^/?#]+)/);
+      if (m) return decodeURIComponent(m[1]);
+    }
+    const html = el.outerHTML.slice(0, 30000);
+    const m = html.match(/msg_conversation:\(urn:li:fsd_profile:[^,]+,([^)]+)\)/) || html.match(/messaging\/thread\/([^/?#"&]+)/) || html.match(/\b(2-[A-Za-z0-9_=-]{16,})/);
+    return m ? decodeURIComponent(m[1]) : '';
+  };
+  let rows = [...document.querySelectorAll('li.msg-conversation-listitem, .msg-conversations-container__conversations-list > li, [class*="msg-conversation-listitem"], [class*="msg-conversation-card"], [class*="convo-item"]')];
+  if (!rows.length) rows = [...document.querySelectorAll('a[href*="/messaging/thread/"]')];
+  if (!rows.length) {
+    const box = document.querySelector('[class*="conversations-list"], [class*="msg-conversations-container"], [aria-label*="onversation list"], [aria-label*="onversations"]');
+    if (box) rows = [...box.querySelectorAll('li')];
+  }
+  rows = [...new Set(rows.map((r) => r.closest('li') || r))].filter((r) => (r.innerText || '').trim());
+  return rows.map((li, i) => {
+    li.setAttribute('data-dealbot-row', String(i));
+    const text = li.innerText || '';
+    return {
+      threadId: idFrom(li),
+      row: i,
+      name: pick(li, ['[class*="participant-names"]', 'h3', '[class*="__title"]', '[class*="name"]']) || text.split('\n')[0].trim(),
+      snippet: pick(li, ['[class*="message-snippet"]', '[class*="snippet"]', 'p']),
+      unread: !!li.querySelector('[class*="unread"], .notification-badge--show') || /unread/i.test(li.className) || /\bunread\b/i.test(li.getAttribute('aria-label') || ''),
+      sponsored: /\bSponsored\b/.test(text),
+      group: li.querySelectorAll('[class*="facepile"] img').length > 1,
+    };
+  });
+}
+
+/** The shape of the page (tags and class names only: no names or message text), to fix the reader if LinkedIn changes. */
+export function outlineInPage() {
+  const root = document.querySelector('main') || document.body;
+  const lines = [];
+  const walk = (el, depth) => {
+    if (lines.length > 1500 || depth > 14) return;
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter((c) => !/^ember/.test(c)).slice(0, 4).join('.') : '';
+    const href = el.getAttribute?.('href');
+    lines.push(`${'  '.repeat(depth)}${el.tagName.toLowerCase()}${cls ? '.' + cls : ''}${href ? ` [href=${href.replace(/[?#].*/, '').slice(0, 60)}]` : ''}${el.getAttribute?.('aria-label') ? ' [aria]' : ''}`);
+    for (const c of el.children) walk(c, depth + 1);
+  };
+  walk(root, 0);
+  return `${location.pathname}\n${lines.join('\n')}`;
 }
 
 export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThread = () => {}, onMine = () => {} }) {
@@ -220,10 +260,26 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
           error = 'LinkedIn signed the bot out. Use "Connect LinkedIn" on the dashboard to sign in again.';
           return;
         }
-        await page.waitForSelector('.msg-conversations-container__conversations-list, li.msg-conversation-listitem', { timeout: 20_000 }).catch(() => {});
-        const list = (await page.evaluate(readListInPage)).slice(0, cfg().threadsToCheck ?? 12);
+        // Wait for the conversation list to appear (it loads after the page).
+        await page
+          .waitForFunction(() => document.querySelector('a[href*="/messaging/thread/"], [class*="msg-conversation-listitem"], [class*="msg-conversation-card"], [class*="conversations-list"] li'), { timeout: 25_000 })
+          .catch(() => {});
+        await sleep(1500);
+        let list = (await page.evaluate(readListInPage)).slice(0, cfg().threadsToCheck ?? 12);
+        // Rows without a link: open each one to learn its thread from the address bar.
+        // Only rows that are unread or have changed, so the bot doesn't mark your other chats as read.
+        for (const t of list.filter((x) => !x.threadId && (x.unread || saved.snippets[`row:${x.name}`] !== x.snippet))) {
+          saved.snippets[`row:${t.name}`] = t.snippet;
+          await page.click(`[data-dealbot-row="${t.row}"]`).catch(() => {});
+          await sleep(1500);
+          t.threadId = page.url().match(/messaging\/thread\/([^/?#]+)/)?.[1] || '';
+        }
+        list = list.filter((t) => t.threadId);
         if (!list.length) {
-          error = "Couldn't read the LinkedIn inbox (the page may have changed). The bot will keep trying.";
+          const debugFile = path.join(path.dirname(stateFile), 'linkedin-debug.txt');
+          fs.writeFileSync(debugFile, await page.evaluate(outlineInPage).catch(() => 'could not read the page'));
+          error = `Couldn't find your conversations on LinkedIn's messages page. The bot keeps trying. (A layout-only outline with no names or messages was saved to ${path.basename(debugFile)} in the bot folder.)`;
+          log.error(`LinkedIn: couldn't read the inbox; page outline saved to ${debugFile}`);
           return;
         }
         error = null;
