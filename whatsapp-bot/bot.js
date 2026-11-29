@@ -1123,6 +1123,33 @@ client.on('disconnected', (reason) => {
   setTimeout(() => client.initialize(), 10_000);
 });
 
+// The bot's Chrome window IS its WhatsApp connection. If it gets closed (or crashes), or start-up
+// hangs, reopen it by itself instead of sitting there disconnected.
+let reopening = false;
+let startingSince = Date.now();
+let shuttingDown = false;
+async function reopenWhatsApp(why) {
+  if (reopening || shuttingDown) return;
+  reopening = true;
+  waStatus = 'starting';
+  startingSince = Date.now();
+  console.log(`WhatsApp window ${why}: opening it again…`);
+  activity.log('system', `WhatsApp window ${why}: reopening it (about a minute)`);
+  try {
+    await client.destroy().catch(() => {});
+    await client.initialize();
+  } catch (err) {
+    activity.log('error', `Couldn't reopen WhatsApp: ${err.message}. Stop the bot (Ctrl + C) and start it again.`);
+  } finally {
+    reopening = false;
+  }
+}
+setInterval(() => {
+  if (shuttingDown || reopening) return;
+  if (client.pupBrowser && !client.pupBrowser.connected && waStatus !== 'waiting-for-scan') reopenWhatsApp('was closed');
+  else if (waStatus === 'starting' && Date.now() - startingSince > 4 * 60_000 && everLoggedIn) reopenWhatsApp('was taking too long to load');
+}, 15_000).unref();
+
 client.on('ready', async () => {
   everLoggedIn = true;
   myId = client.info.wid._serialized;
@@ -2259,6 +2286,7 @@ const dashboardApi = {
       if (!everLoggedIn) throw new HttpError(409, 'Scan the QR code first.');
       activity.log('system', 'Restarting the WhatsApp connection…');
       waStatus = 'starting';
+      startingSince = Date.now();
       client
         .destroy()
         .catch(() => {})
@@ -2296,6 +2324,7 @@ if (config.dashboard?.enabled !== false) {
 }
 
 async function shutdown() {
+  shuttingDown = true;
   console.log('\nShutting down…');
   saveStyle(STYLE_PATH, style);
   setTimeout(() => process.exit(0), 5000).unref(); // don't hang if the browser won't close
