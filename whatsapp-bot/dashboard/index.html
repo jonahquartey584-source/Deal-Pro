@@ -382,7 +382,7 @@ function render() {
   const c = s.services.claude;
   const card = (k, ok, v, sub) => `<div class="panel card"><div class="k">${k}</div><div class="v"><span class="pill ${ok === true ? 'ok' : ok === 'warn' ? 'warn' : ok === null ? 'muted' : 'bad'}"><span class="dot"></span>${esc(v)}</span></div><div class="s">${sub}</div></div>`;
   $('#statusCards').innerHTML = [
-    card('WhatsApp', s.whatsapp.status === 'ready' ? true : s.whatsapp.status === 'disconnected' ? false : 'warn', label, s.whatsapp.number ? `${esc(s.whatsapp.name || '')} · +${esc(s.whatsapp.number)}` : 'Not linked yet'),
+    card('WhatsApp', s.whatsapp.status === 'ready' ? true : s.whatsapp.status === 'disconnected' ? false : 'warn', label, s.whatsapp.number ? `${esc(s.whatsapp.name || '')} · +${esc(s.whatsapp.number)}` : s.whatsapp.status === 'waiting-for-scan' ? 'Not linked: scan the QR code' : s.whatsapp.status === 'disconnected' ? 'Reconnecting…' : 'Loading WhatsApp (up to a minute or two)…'),
     card('Alerts group', s.whatsapp.status !== 'ready' ? null : s.whatsapp.homebaseFound, s.whatsapp.homebaseFound ? 'Found' : s.whatsapp.status === 'ready' ? 'Not found' : 'Waiting', `"${esc(s.whatsapp.homebaseChat)}"`),
     card('Claude Code (deal search)', !c ? null : c.installed && c.loggedIn, !c ? 'Checking…' : !c.installed ? 'Not installed' : c.loggedIn ? 'Signed in' : 'Not signed in', c?.version ? esc(c.version) : 'Uses your Claude subscription'),
     card('OpenAI (chat replies)', s.services.openai.keySet, s.services.openai.keySet ? 'Key set' : 'No key', `Model ${esc(s.services.openai.model)}`),
