@@ -23,6 +23,7 @@ export function createNetwork(file) {
 
   return {
     people: () => data.people,
+    save,
     matches: () => data.matches,
     get: (id) => data.people[id],
     isInvestor,

@@ -755,7 +755,7 @@ function openClient(chatId) {
     <div class="row" style="margin-top:10px"><button class="btn" onclick="saveClient('${esc(c.chatId)}')">Save changes</button><div class="spacer"></div><button class="btn danger" onclick="removeClient('${esc(c.chatId)}')">Remove from pipeline</button></div>
     <h3>Deal packs</h3>
     ${c.packs.length ? c.packs.map((p, i) => `<div class="item"><div class="top"><b>Pack #${i + 1}</b><span class="small muted">${new Date(p.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><div class="spacer"></div>
-      ${p.files ? `<a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.owner)}">Your copy (links)</a><a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.client)}">Client's copy</a>` : ''}</div>
+      ${p.files ? `<a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.owner)}">Your copy (links)</a><a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.client)}">Client's copy (pre-NDA)</a>${p.files.full ? `<a class="btn small" target="_blank" href="/packs/${encodeURIComponent(p.files.full)}">Full details (after NDA)</a>` : ''}<button class="btn small primary" onclick="sendFull('${esc(c.chatId)}', ${i + 1}, this)">${p.fullSentAt ? 'Full details sent ✓ (send again)' : 'Send full details'}</button>` : ''}</div>
       ${p.deals.map((d, j) => `<div class="small">${j + 1}. ${esc(d.title)}, ${esc(d.area)} — <b>${esc(d.price)}</b> ${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">listing ↗</a>` : ''}</div>`).join('')}</div>`).join('') : '<div class="muted">No packs sent yet.</div>'}
     <h3>Conversation</h3><div class="chat" id="chatBox"><div class="muted small">Loading…</div></div>`;
   $('#drawer').classList.add('on');
@@ -783,6 +783,11 @@ function closeDrawer() { $('#drawer').classList.remove('on'); openClientId = nul
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
+async function sendFull(chatId, index, btn) {
+  if (!confirm('Send this client the FULL details (addresses, listings, evidence)?\n\nOnly do this once they have signed the NDA.')) return;
+  btn.disabled = true;
+  try { const r = await api('/api/full-pack', { chatId, index }); toast(r.message); refresh(); } catch (err) { toast(err.message); btn.disabled = false; }
+}
 async function runSearch(chatId) {
   if (!confirm('Run a Claude deal search now? When it finishes, the deal pack is sent to this client on WhatsApp.')) return;
   try { await api('/api/search', { chatId }); toast('Search started — it can take a few minutes'); await refresh(); openClient(chatId); } catch (err) { toast(err.message); }

@@ -302,6 +302,7 @@ Hold instead of replying (action "hold") when the message needs the real ${confi
 ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 - anything you'd have to guess or make up: facts about your life, where you are, your plans, what you think about something you haven't discussed before
 - anything where a wrong answer would cause a problem
+(Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. Never agree a price, fee or terms yourself.)
 ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
@@ -458,7 +459,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -484,6 +485,7 @@ export async function controlAssistant({ config, message, quoted, state }) {
 What the actions do:
 - pause / resume: stop / restart all automatic replies. "resume" also catches up on anything missed.
 - answer_chat: make the bot open that person's chat, read the conversation and reply to their latest message(s) right now, in the owner's style ("respond to Mei", "reply to +44 7404 942574", "answer the unknown user"). One action per person. "person" = their name or number exactly as the owner wrote it.
+- send_full_details: after a client has signed the NDA, send them the full details (addresses, listings, evidence) of their latest deal pack ("send Mei the full details"). n = pack number if they name one, else 0.
 - catch_up: "run messages" — go back through every chat and answer anything that hasn't been answered (missed, unread, marked unread, archived, while paused or off).
 - include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).

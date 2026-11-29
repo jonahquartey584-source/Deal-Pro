@@ -14,7 +14,7 @@ import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteri
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
 import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick } from './src/ai.js';
-import { createLinkedIn } from './src/linkedin.js';
+import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createHostClient } from './src/hostclient.js';
 import { loadJson, saveJson } from './src/store.js';
@@ -105,6 +105,8 @@ function migrateConfig() {
   if (v < 5) {
     // The AI now runs on your Claude subscription; OpenAI is only a cheap backup.
     config.ai = { ...(config.ai || {}), provider: 'claude', claudeModel: 'sonnet', claudeLightModel: 'haiku', openaiFallback: true, model: 'gpt-5-mini', fallbackModel: 'gpt-5-mini', effort: 'low' };
+    // Deal searches share the Claude subscription with replies: Sonnet uses far less of your limit.
+    if (config.broker && !config.broker.model) config.broker.model = 'sonnet';
   }
   config.configVersion = 5;
   saveConfig();
@@ -220,6 +222,24 @@ for (const t of loadJson(paths.alerts, [])) {
 }
 const saveAlerts = () => saveJson(paths.alerts, [...alertsByNo.values()].slice(-500));
 recoverLeads();
+// LinkedIn names saved before names were cleaned up ("Name Director @ … Open the options list…").
+{
+  let fixed = 0;
+  const tidy = (o, k = 'name') => {
+    if (o?.[k] && /Open the options list|\n|Status is/i.test(o[k])) {
+      o[k] = cleanName(o[k]);
+      fixed++;
+    }
+  };
+  for (const t of alertsByNo.values()) tidy(t);
+  for (const L of Object.values(leads)) tidy(L);
+  for (const p of Object.values(network.people())) tidy(p);
+  if (fixed) {
+    saveAlerts();
+    saveJson(paths.leads, leads);
+    network.save?.();
+  }
+}
 // A search that was running when the bot stopped is marked as interrupted (it starts again by itself
 // once WhatsApp is connected, because the client is still at "Searching").
 for (const r of searchRuns) if (r.status === 'running') Object.assign(r, { status: 'failed', error: 'Interrupted because the bot stopped; it runs again automatically.', finishedAt: new Date().toISOString() });
@@ -535,7 +555,8 @@ async function brokerStep(chat, person, result, recent) {
     await homebase.logActivity(L.contactId, `🎯 Wants to move forward with ${L.proceedWith}`);
     activity.log('client', `🎯 ${L.name} wants to move forward with ${L.proceedWith}`, { chatId });
     const picture = await chatPicture(person, recent, 'Ready to move forward');
-    await alert(chatId, person.name, `🎯 *${person.name} wants to move forward* with ${L.proceedWith}.
+    const hasFull = (L.packs ?? []).some((p) => p.files?.full);
+    await alert(chatId, person.name, `🎯 *${person.name} wants to move forward* with ${L.proceedWith}.${hasFull ? `\n\nThe full details (address, listing, evidence) are ready: once they've signed the NDA, tell me "send ${person.name} the full details", or use Send full details on their card on the dashboard.` : ''}
 
 The bot keeps the conversation going (without agreeing terms) until you step in.`, picture);
     remindLater(chatId, person.name, `moving forward with ${L.proceedWith}`);
@@ -673,12 +694,15 @@ _They haven't been told. The bot searches again if they change what they want or
   const asHtml = !cloudMode && (config.broker?.packFormat || 'html') === 'html';
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const safe = L.name.replace(/[^\w-]+/g, '_').slice(0, 40) || 'client';
-  const files = { client: `${paths.profile}-${safe}-${stamp}-client.${asHtml ? 'html' : 'pdf'}`, owner: `${paths.profile}-${safe}-${stamp}-yours.pdf` };
+  // client = pre-NDA pack they get now · owner = your PDF with links · full = the full details (address,
+  // listing, evidence) kept ready for when they sign the NDA and want to proceed.
+  const files = { client: `${paths.profile}-${safe}-${stamp}-client.${asHtml ? 'html' : 'pdf'}`, owner: `${paths.profile}-${safe}-${stamp}-yours.pdf`, full: `${paths.profile}-${safe}-${stamp}-full.html` };
   const clientData = asHtml
     ? Buffer.from(packHtml({ ...packData, includeLinks: false }), 'utf8')
     : Buffer.from(await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: !!config.broker?.includeLinksForClient }), 'base64');
   const ownerPdf = await renderPackPdf(client.pupBrowser, { ...packData, includeLinks: true });
   fs.writeFileSync(path.join(paths.packsDir, files.client), clientData);
+  fs.writeFileSync(path.join(paths.packsDir, files.full), packHtml({ ...packData, includeLinks: true }), 'utf8');
   fs.writeFileSync(path.join(paths.packsDir, files.owner), Buffer.from(ownerPdf, 'base64'));
   finishRun('done', { summary: res.summary, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, url: d.listingUrl })), files });
 
@@ -725,6 +749,27 @@ _They haven't been told. The bot searches again if they change what they want or
       caption: `${BOT_TAG} 📦 *Deal pack for ${L.name}* (${res.deals.length} deals, ${deals.reduce((n, d) => n + d.photoData.length, 0)} photos)${auto ? ' — sent' : ' — waiting for your approval'}\n\n${list}\n\n_Your copy has the listing links; theirs (an HTML file) doesn't. Preview theirs on the dashboard._`,
     })
     .catch(() => tellMe(`📦 *Deal pack for ${L.name}*\n\n${list}`));
+}
+
+/** After the NDA: send the client the full details of their latest pack (or pack number `index`). */
+async function sendFullPack(chatId, index) {
+  const L = leads[chatId];
+  if (!L) throw new Error("They aren't in the pipeline.");
+  const packs = (L.packs ?? []).filter((p) => p.files?.full || p.files?.owner);
+  const pack = index ? L.packs?.[index - 1] : packs.at(-1);
+  if (!pack) throw new Error(`No deal pack with full details for ${L.name} yet.`);
+  // Official WhatsApp can't send HTML files: the PDF with the same details is sent there instead.
+  const file = cloudMode || !pack.files.full ? pack.files.owner : pack.files.full;
+  if (!file || !fs.existsSync(path.join(paths.packsDir, file))) throw new Error(`The full-details file for ${L.name} is missing.`);
+  if (channelOf(chatId) === 'whatsapp' && waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now.");
+  const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: L.name, history: await channelHistory(chatId, 12), instruction: "You're sending them the full details of the deals now the NDA is signed (addresses, listings and evidence in the file). Say so briefly and remind them to do their own due diligence. Short." }).catch(() => null)) || 'Here are the full details as promised. Make sure you do your own due diligence too';
+  await sendText(chatId, note);
+  await sendPackFile(chatId, path.join(paths.packsDir, file), `${L.name} (full details)`);
+  pack.fullSentAt = new Date().toISOString();
+  saveJson(paths.leads, leads);
+  activity.log('pack', `📄 Full details (after NDA) sent to ${L.name}`, { chatId });
+  await homebase.logActivity(L.contactId, '📄 Full deal details sent after NDA');
+  return `sent ${L.name} the full details`;
 }
 
 /** Record a deal pack as sent: pipeline stage, CRM activity, planner. */
@@ -1073,7 +1118,8 @@ const linkedin = createLinkedIn({
   stateFile: path.join(here, `linkedin${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`),
   getConfig: () => config,
   log: console,
-  onThread: ({ chatId, name, firstRun, message }) => {
+  onThread: ({ chatId, name: rawName, firstRun, message }) => {
+    const name = cleanName(rawName) || 'Someone on LinkedIn';
     if (handled[chatId] === message.id._serialized || pending.has(chatId)) return;
     if (handled[`fwd:${chatId}`] === message.id._serialized) return;
     linkedin.remember(chatId.slice(3), name);
@@ -1610,6 +1656,10 @@ async function handleChat(chat, person) {
     sentAny ||= ok;
   }
   if (!sentAny) return;
+  // Any older draft for this chat is now out of date: close it, so it can't be approved and sent twice.
+  let closed = false;
+  for (const t of alertsByNo.values()) if (t.chatId === chatId && t.draft && !t.handled && !t.call) Object.assign(t, { handled: true, superseded: true }), (closed = true);
+  if (closed) saveAlerts();
   if (lastInId) {
     handled[`sent:${chatId}`] = lastInId; // a reply really went out to this message
     saveJson(paths.handled, handled);
@@ -1765,7 +1815,9 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}
   activity.log('system', `You told the bot: "${clip(text, 120)}"${done.length ? ` → ${done.join('; ')}` : ''}`);
   // Say what was done (and anything that went wrong), so it's always clear something happened.
   const did = done.filter((d) => !d.startsWith('⚠️'));
-  const lines = [res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...done.filter((d) => d.startsWith('⚠️'))].filter(Boolean);
+  const failed = done.filter((d) => d.startsWith('⚠️'));
+  // If everything it tried failed, don't show "On it…": just say what went wrong.
+  const lines = [failed.length && !did.length ? '' : res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...failed].filter(Boolean);
   return say((lines.join('\n') || 'Done.') + note);
 }
 
@@ -1797,6 +1849,11 @@ async function runAction(a) {
       const contact = await within(10_000, (await getChat(who.chatId)).getContact(), null);
       scheduleReply(who.chatId, { dueAt: Date.now() + 3000, name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false });
       return `answering ${who.name} now (reading the chat first)`;
+    }
+    case 'send_full_details': {
+      const who = await findChat(a.person);
+      if (!who || !leads[who.chatId]) throw new Error(`${a.person || 'They'} isn't in the pipeline.`);
+      return sendFullPack(who.chatId, a.n || 0);
     }
     case 'catch_up': {
       if (waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now, so I can't go through messages yet. Link it on the Overview first.");
@@ -1926,15 +1983,24 @@ async function answer(target, rawText) {
   const text = rawText.trim();
   if (!text) return;
   if (target.handled) return tellMe(target.superseded ? `${target.name} has sent more since — reply to the newer draft instead.` : `That one for ${target.name} has already been dealt with.`);
-  const chat = await getChat(target.chatId);
+  if (target.sending) return tellMe(`#${target.n} for ${target.name} is being sent already.`);
+  target.sending = true; // approving twice at once (dashboard + Qp Homebase) can't send it twice
   const approved = target.draft?.length && APPROVE.test(text);
   const toSend = approved ? target.draft : [text];
-  for (const [i, m] of toSend.entries()) {
-    if (approved && (await alreadySent(chat, m))) continue; // an approved draft never goes out twice
-    if (i > 0) await sleep(rand([1, 3]));
-    botSends.add(`${target.chatId}|${m}`);
-    await chat.sendMessage(m);
+  try {
+    const chat = await getChat(target.chatId);
+    for (const [i, m] of toSend.entries()) {
+      if (await alreadySent(chat, m)) continue; // never the same message twice
+      if (i > 0) await sleep(rand([1, 3]));
+      botSends.add(`${target.chatId}|${m}`);
+      await chat.sendMessage(m);
+    }
+  } catch (err) {
+    delete target.sending;
+    await tellMe(`⚠️ Couldn't send to *${target.name}* (${err.message}). Nothing was marked as done: approve #${target.n} again when ${channelOf(target.chatId) === 'linkedin' ? 'LinkedIn' : 'WhatsApp'} is connected.`).catch(() => {});
+    throw err;
   }
+  delete target.sending;
   for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
   awaitingApproval.delete(target.chatId);
   saveAlerts();
@@ -2151,7 +2217,7 @@ const dashboardApi = {
         ready: isReady(L.details || {}, config),
         proceedWith: L.proceedWith || '',
         updatedAt: L.updatedAt,
-        packs: (L.packs || []).map((p) => ({ at: p.at, deals: p.deals, files: p.files || null })),
+        packs: (L.packs || []).map((p) => ({ at: p.at, deals: p.deals, files: p.files || null, fullSentAt: p.fullSentAt || null })),
         waitingOnYou: isWaitingOnYou(chatId),
         channel: channelOf(chatId),
         rental: isRental(L.details || {}),
@@ -2236,6 +2302,13 @@ const dashboardApi = {
     if (config.linkedin?.enabled !== true) throw new HttpError(409, 'Switch LinkedIn on first.');
     linkedin.connect().catch((err) => activity.log('error', `LinkedIn: ${err.message}`));
     return { ok: true, message: 'Opening LinkedIn. Sign in if it asks.' };
+  },
+  async sendFullPack(chatId, index) {
+    try {
+      return { ok: true, message: await sendFullPack(chatId, Number(index) || 0) };
+    } catch (err) {
+      throw new HttpError(409, err.message);
+    }
   },
   async ask(text) {
     const t = String(text || '').trim().slice(0, 2000);

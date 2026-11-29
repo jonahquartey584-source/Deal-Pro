@@ -18,6 +18,16 @@ import { loadJson, saveJson } from './store.js';
 const HOME = 'https://www.linkedin.com/messaging/';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hash = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
+/** A person's name only: LinkedIn rows also contain their headline and hidden button labels. */
+export function cleanName(raw) {
+  return String(raw || '')
+    .replace(/Open the options list in your conversation with[\s\S]*$/i, '')
+    .replace(/Status is (online|offline|reachable)[\s\S]*$/i, '')
+    .split(/\n|\s{2,}| · | \| /)[0]
+    .replace(/,\s*$/, '')
+    .trim()
+    .slice(0, 60);
+}
 const isLoginUrl = (u) => /\/(login|checkpoint|uas\/|authwall|signup)/.test(u);
 
 /** Read the open conversation from the page: { me, title, messages: [{ name, time, other, fromMe, text }] } oldest first. */
@@ -84,7 +94,7 @@ export function readListInPage() {
     return {
       threadId: idFrom(li),
       row: i,
-      name: pick(li, ['[class*="participant-names"]', 'h3', '[class*="__title"]', '[class*="name"]']) || text.split('\n')[0].trim(),
+      name: (pick(li, ['[class*="participant-names"]', 'h3', '[class*="__title"]', '[class*="name"]']) || text.split('\n')[0].trim()).split('\n')[0].trim(),
       snippet: pick(li, ['[class*="message-snippet"]', '[class*="snippet"]', 'p']),
       unread: !!li.querySelector('[class*="unread"], .notification-badge--show') || /unread/i.test(li.className) || /\bunread\b/i.test(li.getAttribute('aria-label') || ''),
       sponsored: /\bSponsored\b/.test(text),
@@ -263,7 +273,7 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
   async function readThread(threadId) {
     await openThread(threadId);
     const read = await page.evaluate(readThreadInPage);
-    if (read.title) names.set(threadId, read.title);
+    if (read.title) names.set(threadId, cleanName(read.title));
     return shape(threadId, read);
   }
 
@@ -304,7 +314,7 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
         error = null;
         const firstRun = !saved.snippets.__done;
         for (const t of list) {
-          if (t.name) names.set(t.threadId, t.name);
+          if (t.name) names.set(t.threadId, cleanName(t.name));
           const changed = saved.snippets[t.threadId] !== t.snippet;
           saved.snippets[t.threadId] = t.snippet;
           if (t.sponsored || t.group) continue;
@@ -420,7 +430,7 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     showWindow: () => windowState('normal'),
     status: () => ({ enabled: cfg().enabled === true, state: cfg().enabled === true ? state : 'off', error, me, lastPoll, visible }),
     isLinkedIn: (chatId) => String(chatId).startsWith('li:'),
-    remember: (threadId, name) => names.set(threadId, name),
+    remember: (threadId, name) => names.set(threadId, cleanName(name)),
     profileDir: path.resolve(dir),
   };
 }

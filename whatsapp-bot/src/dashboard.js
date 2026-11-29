@@ -99,6 +99,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/linkedin/check': () => bot.linkedinCheck(),
           '/api/linkedin/show': () => bot.linkedinShow(),
           '/api/ask': () => bot.ask(body.text),
+          '/api/full-pack': () => bot.sendFullPack(String(body.chatId), body.index),
           '/api/run-messages': () => bot.runMessages(),
           '/api/fb/group': () => bot.fbSaveGroup(body),
           '/api/fb/group/remove': () => bot.fbRemoveGroup(String(body.id)),

@@ -376,6 +376,12 @@ What changes:
 
 (Direct with Meta instead of 360dialog: set `"provider": "meta"` and `phoneNumberId`, put your permanent token in `WHATSAPP_TOKEN`, and on the mailbox site set `VERIFY_TOKEN` and `APP_SECRET` and use `https://YOUR-MAILBOX.netlify.app/wa` as the webhook. Meta's own sign-up doesn't keep the number on the WhatsApp app.)
 
+## The AI (your Claude subscription)
+
+The bot's replies, its understanding of what you tell it, and the deal searches all run on **your Claude subscription** through Claude Code on this Mac, so there's no per-message bill. Replies use Claude Sonnet; small jobs (short notes, summaries, matching) use the lighter Haiku. Deal searches use Sonnet too, so they don't use up the Claude limit your replies need.
+
+OpenAI is only a backup: if Claude can't answer (for example your Claude limit is reached) and an OpenAI key is set, that one reply uses OpenAI's cheap gpt-5-mini. To never use OpenAI, set `"ai": { "openaiFallback": false }` (replies then wait until Claude is available again). The dashboard's **AI** card shows how many replies used each.
+
 ## Talking to the bot (in Qp Homebase, or "Ask the bot" on the dashboard)
 
 Just text it in plain English. OpenAI works out what you mean and does it, for example:
