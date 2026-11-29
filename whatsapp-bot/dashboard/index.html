@@ -366,9 +366,9 @@ function render() {
   const probs = [];
   if (s.whatsapp.status === 'disconnected') probs.push('WhatsApp is disconnected');
   if (s.whatsapp.status === 'ready' && !s.whatsapp.homebaseFound) probs.push(`no WhatsApp group called "${s.whatsapp.homebaseChat}" was found`);
-  if (!s.services.openai.keySet) probs.push('the OpenAI key isn\'t set');
+  if (s.services.ai?.provider === 'openai' && !s.services.openai.keySet) probs.push('the OpenAI key isn\'t set');
   const rp = (s.replyProblems || []);
-  if (rp.some((p) => /\b401\b|api key|expired/i.test(p.error))) probs.push('your OpenAI key is being rejected, so nobody is being answered (make a new key, restart the bot, then press Run Messages)');
+  if (rp.some((p) => /AI didn't answer/i.test(p.error))) probs.push(`the AI isn't answering, so replies are waiting (${rp[0].error.slice(0, 120)}); run diagnostics`);
   else if (rp.length) probs.push(`couldn't answer ${rp.map((p) => p.name).join(', ')} yet (${rp[0].error}); it keeps retrying`);
   if (s.services.claude && !s.services.claude.installed) probs.push('Claude Code isn\'t installed');
   else if (s.services.claude && !s.services.claude.loggedIn) probs.push('Claude Code isn\'t signed in');
@@ -395,7 +395,7 @@ function render() {
     card('WhatsApp', s.whatsapp.status === 'ready' ? true : s.whatsapp.status === 'disconnected' ? false : 'warn', label, s.whatsapp.number ? `${esc(s.whatsapp.name || '')} · +${esc(s.whatsapp.number)}` : s.whatsapp.status === 'waiting-for-scan' ? 'Not linked: scan the QR code' : s.whatsapp.status === 'disconnected' ? 'Reconnecting…' : 'Loading WhatsApp (up to a minute or two)…'),
     card('Alerts group', s.whatsapp.status !== 'ready' ? null : s.whatsapp.homebaseFound, s.whatsapp.homebaseFound ? 'Found' : s.whatsapp.status === 'ready' ? 'Not found' : 'Waiting', `"${esc(s.whatsapp.homebaseChat)}"`),
     card('Claude Code (deal search)', !c ? null : c.installed && c.loggedIn, !c ? 'Checking…' : !c.installed ? 'Not installed' : c.loggedIn ? 'Signed in' : 'Not signed in', c?.version ? esc(c.version) : 'Uses your Claude subscription'),
-    card('OpenAI (chat replies)', s.services.openai.keySet, s.services.openai.keySet ? 'Key set' : 'No key', `Model ${esc(s.services.openai.model)}`),
+    (() => { const ai = s.services.ai || {}; const u = ai.usage || {}; const claude = ai.provider !== 'openai'; return card('AI (replies & chat)', claude ? (s.services.claude?.loggedIn ? (u.lastError && u.claudeFailures && !u.claude ? 'warn' : true) : false) : s.services.openai.keySet, claude ? (s.services.claude?.loggedIn ? 'Claude subscription' : 'Claude not signed in') : 'OpenAI', `${claude ? `Claude ${esc(ai.model || 'sonnet')}` : `OpenAI ${esc(s.services.openai.model)}`} · ${u.claude || 0} Claude / ${u.openai || 0} OpenAI calls since start${u.lastError ? `<br><span class="small" style="color:var(--warn,#e0a800)">${esc(u.lastError.slice(0, 120))}</span>` : ''}`); })(),
     card('Qp Homebase CRM', !s.services.planner ? null : !s.services.planner.enabled ? 'warn' : s.services.planner.reachable && s.services.planner.linked, !s.services.planner ? 'Checking…' : !s.services.planner.enabled ? 'Sync off' : !s.services.planner.reachable ? 'Not running' : s.services.planner.linked ? 'Connected' : 'Dashboard not found', s.services.planner ? `"${esc(s.services.planner.dashboard)}" dashboard · <a href="${esc(s.services.planner.url)}" target="_blank" rel="noopener">open</a>${s.services.planner.error ? `<br><span style="color:var(--bad)">${esc(s.services.planner.error)}</span>` : ''}` : ''),
     (() => {
       const li = s.linkedin || { state: 'off' };

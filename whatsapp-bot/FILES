@@ -38,3 +38,4 @@ mailbox/netlify/functions/mailbox.mts
 wa-host.js
 src/hostclient.js
 scripts/stop-whatsapp.js
+test/homebase.test.js

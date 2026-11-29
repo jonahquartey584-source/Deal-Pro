@@ -1,14 +1,25 @@
-// OpenAI: learning how you text, replying like you, and summaries.
+// The AI: learning how you text, replying like you, understanding you, and summaries.
 import OpenAI from 'openai';
 
+import { spawn } from 'node:child_process';
+import os from 'node:os';
+
+// The bot's AI. By default it uses your Claude subscription through Claude Code on this Mac
+// (no per-message bill). OpenAI is only used if Claude can't answer (e.g. your Claude limit is
+// reached) and an OpenAI key is set, with a small, cheap model. Settings: "ai": { "provider":
+// "claude" | "openai", "claudeModel", "claudeLightModel", "openaiFallback", "fallbackModel" }.
 let client;
 function getClient() {
   // Reads OPENAI_API_KEY from the environment.
   client ??= new OpenAI();
   return client;
 }
+const hasOpenAIKey = () => (process.env.OPENAI_API_KEY || '').startsWith('sk-');
 
-async function callModel({ model, effort, system, prompt, maxTokens, schema }) {
+/** Usage so far (shown on the dashboard): calls per provider since the bot started. */
+export const aiUsage = { claude: 0, openai: 0, claudeFailures: 0, lastError: null, since: new Date().toISOString() };
+
+async function callOpenAI({ model, effort, system, prompt, maxTokens, schema }) {
   const response = await getClient().chat.completions.create({
     model,
     max_completion_tokens: maxTokens,
@@ -19,6 +30,7 @@ async function callModel({ model, effort, system, prompt, maxTokens, schema }) {
     ],
     ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'result', strict: true, schema } } } : {}),
   });
+  aiUsage.openai++;
   const message = response.choices[0]?.message;
   if (!message || message.refusal) return null;
   const text = (message.content ?? '').trim();
@@ -26,18 +38,77 @@ async function callModel({ model, effort, system, prompt, maxTokens, schema }) {
   return schema ? JSON.parse(text) : text;
 }
 
-async function ask({ config, system, prompt, maxTokens = 4000, effort, schema }) {
-  const options = { effort: effort || config.ai?.effort || 'low', system, prompt, maxTokens: maxTokens * 4, schema };
-  const main = config.ai?.model || 'gpt-5.5';
+/** One answer from Claude (your subscription), with no tools, plugins or settings loaded: just the question. */
+function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000 }) {
+  const bin = config.broker?.claudePath || 'claude';
+  const args = ['-p', '--output-format', 'json', '--no-session-persistence', '--model', model, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--system-prompt', system];
+  if (schema) args.push('--json-schema', JSON.stringify(schema));
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(bin, args, { cwd: os.tmpdir(), env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (err) {
+      return reject(err);
+    }
+    let out = '';
+    let errOut = '';
+    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (errOut += d));
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(err.code === 'ENOENT' ? 'Claude Code is not installed' : err.message));
+    });
+    child.on('close', () => {
+      clearTimeout(timer);
+      let res;
+      try {
+        res = JSON.parse(out);
+      } catch {
+        return reject(new Error((errOut || out || 'Claude gave no answer').trim().split('\n').slice(-1)[0].slice(0, 300)));
+      }
+      if (res.is_error) return reject(new Error(String(res.result || res.subtype || 'Claude error').slice(0, 300)));
+      aiUsage.claude++;
+      if (schema) return resolve(res.structured_output ?? (() => { try { return JSON.parse(res.result); } catch { return null; } })());
+      resolve(String(res.result ?? '').trim() || null);
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+/**
+ * Ask the AI. tier "light" = small jobs (short notes, summaries, matching) on a faster, lighter
+ * model; "main" = replies to people and understanding you.
+ */
+async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, tier = 'main' }) {
+  const ai = config.ai ?? {};
+  const provider = (ai.provider || 'claude').toLowerCase();
+  if (provider === 'claude') {
+    const model = tier === 'light' ? ai.claudeLightModel || 'haiku' : ai.claudeModel || 'sonnet';
+    try {
+      return await callClaude({ config, model, system, prompt, schema });
+    } catch (err) {
+      aiUsage.claudeFailures++;
+      aiUsage.lastError = `Claude: ${err.message}`;
+      // Only fall back to OpenAI (cheap model) when Claude can't answer and you've allowed it.
+      if (ai.openaiFallback === false || !hasOpenAIKey()) throw err;
+      console.error(`Claude couldn't answer (${err.message}); using OpenAI ${ai.fallbackModel || 'gpt-5-mini'} for this one`);
+      return callOpenAI({ model: ai.fallbackModel || 'gpt-5-mini', effort: 'low', system, prompt, maxTokens: maxTokens * 4, schema });
+    }
+  }
+  const options = { effort: effort || ai.effort || 'low', system, prompt, maxTokens: maxTokens * 4, schema };
+  const main = tier === 'light' ? ai.fallbackModel || 'gpt-5-mini' : ai.model || 'gpt-5-mini';
   try {
-    return await callModel({ model: main, ...options });
+    return await callOpenAI({ model: main, ...options });
   } catch (err) {
-    const backup = config.ai?.fallbackModel ?? 'gpt-5-mini';
+    const backup = ai.fallbackModel ?? 'gpt-5-mini';
     if (!backup || backup === main || err instanceof OpenAI.AuthenticationError) throw err;
-    console.error(`${main} failed (${err.message}), trying ${backup}`);
-    return callModel({ model: backup, ...options });
+    return callOpenAI({ model: backup, ...options });
   }
 }
+
+/** A tiny test question (for diagnostics). */
+export const askQuick = (config) => ask({ config, system: 'Answer with the single word OK.', prompt: 'Say OK', tier: 'light' });
 
 /**
  * Study your own messages and write a description of how you text.
@@ -256,7 +327,7 @@ Decide what ME does with the latest message(s) from THEM.`;
 export async function summarise({ config, items }) {
   const lines = items.map((i) => `[${i.time}] ${i.contactName}: ${i.text}`).join('\n');
   const system = `You summarise ${config.ownerName}'s WhatsApp messages for them. Group by person, put anything urgent or needing a reply first, and keep it brief. Plain text, no markdown headers.`;
-  return ask({ config, system, prompt: `Messages:\n\n${lines}` });
+  return ask({ config, system, prompt: `Messages:\n\n${lines}`, tier: 'light' });
 }
 
 /** One short message in the owner's style, e.g. the note that goes with a deal pack. */
@@ -267,7 +338,7 @@ ${config.about ? `\nABOUT ${config.ownerName.toUpperCase()}:\n${config.about}\n`
 HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(Copy the style of the ME messages in the conversation.)'}`;
   const prompt = `Conversation so far (latest last):\n${transcript}\n\nWrite the next message from ME: ${instruction}`;
-  return ask({ config, system, prompt, maxTokens: 1000 });
+  return ask({ config, system, prompt, maxTokens: 1000, tier: 'light' });
 }
 
 const MATCH_SCHEMA = {
@@ -296,7 +367,7 @@ export async function matchInvestors({ config, seeker, investors }) {
   if (!investors.length) return [];
   const system = `You match people who need investment with investors from ${config.ownerName}'s own network, for UK property deals. Be strict: a good match fits the strategy, the area (or the investor is open to anywhere), the amount (within their budget) and the finance type. Only return investors scoring 50 or more, best first. Never invent anything about an investor.`;
   const prompt = `NEEDS INVESTMENT:\n${JSON.stringify(seeker)}\n\nINVESTORS:\n${investors.map((i) => JSON.stringify(i)).join('\n')}`;
-  const res = await ask({ config, system, prompt, schema: MATCH_SCHEMA, maxTokens: 3000 });
+  const res = await ask({ config, system, prompt, schema: MATCH_SCHEMA, maxTokens: 3000, tier: 'light' });
   return (res?.matches ?? []).filter((m) => investors.some((i) => i.id === m.investorId));
 }
 
@@ -316,7 +387,7 @@ const PERSON_SCHEMA = {
 export async function readPerson({ config, contactName, history }) {
   const transcript = history.map((m) => `${m.fromMe ? config.ownerName.toUpperCase() : 'THEM'}: ${m.text}`).join('\n');
   const system = `You read ${config.ownerName}'s WhatsApp chats (${config.ownerName} is a UK property deal sourcer) and note who each person is in their property network: an investor (has money, wants deals), someone seeking investment (needs funding, a JV partner or a buyer), both, or other. Only use what the chat says.`;
-  return ask({ config, system, prompt: `Chat with ${contactName}:\n${transcript}`, schema: PERSON_SCHEMA, maxTokens: 2000 });
+  return ask({ config, system, prompt: `Chat with ${contactName}:\n${transcript}`, schema: PERSON_SCHEMA, maxTokens: 2000, tier: 'light' });
 }
 
 /**
@@ -387,7 +458,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -412,6 +483,7 @@ export async function controlAssistant({ config, message, quoted, state }) {
 
 What the actions do:
 - pause / resume: stop / restart all automatic replies. "resume" also catches up on anything missed.
+- answer_chat: make the bot open that person's chat, read the conversation and reply to their latest message(s) right now, in the owner's style ("respond to Mei", "reply to +44 7404 942574", "answer the unknown user"). One action per person. "person" = their name or number exactly as the owner wrote it.
 - catch_up: "run messages" — go back through every chat and answer anything that hasn't been answered (missed, unread, marked unread, archived, while paused or off).
 - include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).
@@ -419,6 +491,7 @@ What the actions do:
 - search_deals: run a new Claude deal search for that client now.
 - relearn: relearn the owner's texting style. digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
+NEVER say you are doing, have done or will do something unless you include the action that does it. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.
 Several actions can go in one go ("resume and include +44…" = resume + include). If they quote an alert, use its number. Use the state below to find numbers and names. If it's only a question, answer it from the state with no actions. If it's unclear who they mean, ask instead of guessing. Never invent people, drafts or numbers. No markdown headers; WhatsApp *bold* is fine.`;
   const prompt = `CURRENT STATE:\n${state}\n\n${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
   return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 2000 });

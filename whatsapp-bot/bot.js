@@ -13,7 +13,7 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { RENTAL_FACT, tidyEmoji, controlAssistant } from './src/ai.js';
+import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick } from './src/ai.js';
 import { createLinkedIn } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createHostClient } from './src/hostclient.js';
@@ -87,7 +87,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 4) return;
+  if (v >= 5) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -102,7 +102,11 @@ function migrateConfig() {
     config.unread = { ...(config.unread || {}), enabled: true, autoMaxAgeHours: Math.max(config.unread?.autoMaxAgeHours ?? 72, 168) };
     if (config.approval) config.approval.autoForEveryone = true;
   }
-  config.configVersion = 4;
+  if (v < 5) {
+    // The AI now runs on your Claude subscription; OpenAI is only a cheap backup.
+    config.ai = { ...(config.ai || {}), provider: 'claude', claudeModel: 'sonnet', claudeLightModel: 'haiku', openaiFallback: true, model: 'gpt-5-mini', fallbackModel: 'gpt-5-mini', effort: 'low' };
+  }
+  config.configVersion = 5;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -395,8 +399,9 @@ async function bookCall(target, call) {
   const number = L?.number || network.get(target.chatId)?.number || target.chatId.replace(/@.*/, '');
   const id = await homebase.addCall({ contactId: L?.contactId, name: target.name, phone: number, date: call.date, start: call.time, minutes: call.minutes || 30, notes: L ? criteriaText(L.details) : '' });
   if (id) {
-    if (L && !L.contactId) {
+    if (L) {
       L.contactId = id;
+      L.callOn = call.date;
       saveJson(paths.leads, leads);
     }
     activity.log('client', `📅 Call with ${target.name} booked: ${callLabel(call)} (follow-up in the Qp Homebase CRM)`, { chatId: target.chatId });
@@ -919,11 +924,17 @@ async function sweepUnread(reason = 'check') {
   // marked as unread, or whose last message is theirs and hasn't been answered gets answered.
   const week = Date.now() - 7 * 86_400_000;
   const startedSweep = Date.now();
+  // A full check ("Run messages", and every start, e.g. after an update) answers every chat whose
+  // last message is theirs and that no reply actually went out to, even if an old draft is sitting
+  // there. The quick check every few minutes only looks at what's new.
+  const deep = reason === 'catch up' || reason === 'start';
+  const repliedTo = (id) => handled[`sent:${id}`];
   try {
     const unanswered = (c) => {
       const lm = c.lastMessage;
       if (!lm) return true; // not loaded: look properly
-      return !lm.fromMe && handled[c.id._serialized] !== lm.id?._serialized;
+      const id = c.id._serialized;
+      return !lm.fromMe && (deep ? repliedTo(id) !== lm.id?._serialized : handled[id] !== lm.id?._serialized);
     };
     const chats = (await within(60_000, client.getChats(), [])).filter(
       // unreadCount is -1 for a chat you marked as unread
@@ -946,9 +957,19 @@ async function sweepUnread(reason = 'check') {
       }
       const msgs = await within(20_000, chat.fetchMessages({ limit: Math.min(Math.max(chat.unreadCount || 0, 1) + 8, 40) }), []);
       const last = [...msgs].reverse().find((m) => !m.fromMe && PERSON_TYPES.has(m.type));
-      if (!last || msgs.at(-1)?.fromMe || handled[chatId] === last.id._serialized) {
+      if (!last || msgs.at(-1)?.fromMe || (!deep && handled[chatId] === last.id._serialized) || (deep && repliedTo(chatId) === last.id._serialized)) {
         report.upToDate++;
         continue; // nothing from them, you already replied, or already answered
+      }
+      if (deep && handled[`notify:${chatId}`] === last.id._serialized) {
+        report.withYou.push(`${label} (a topic you answer yourself)`);
+        continue;
+      }
+      if (deep && handled[chatId] === last.id._serialized) {
+        // Only a draft or alert was made for this one, nothing was sent: answer it properly now.
+        delete handled[chatId];
+        for (const t of alertsByNo.values()) if (t.chatId === chatId && !t.handled) Object.assign(t, { handled: true, superseded: true });
+        saveAlerts();
       }
       if (handled[`fwd:${chatId}`] === last.id._serialized && (config.mode === 'off' || isWaitingOnYou(chatId) || inList({ name: chat.name, number: chatId }, config.excludeList))) {
         report.withYou.push(label);
@@ -958,13 +979,13 @@ async function sweepUnread(reason = 'check') {
       const contact = await within(10_000, chat.getContact(), null);
       const name = contact?.name || contact?.pushname || chat.name || contact?.number || 'Someone';
       const ageHours = (Date.now() / 1000 - last.timestamp) / 3600;
-      const veryOld = ageHours > (config.unread?.autoMaxAgeHours ?? 72);
+      const veryOld = !deep && ageHours > (config.unread?.autoMaxAgeHours ?? 72);
       const isNew = !contact?.isMyContact;
       let delay;
       if (config.approval?.enabled) delay = rand((everyoneAuto() || isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
       else delay = rand(config.replyDelaySeconds ?? [10, 40]);
       // Spread them out so a backlog isn't answered all at once.
-      scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || chatId, isNew, approvalOnly: veryOld });
+      scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || (/@c\.us$/.test(chatId) ? chatId.replace(/@.*/, '') : ''), isNew, approvalOnly: veryOld });
       if (textOf(last)) lastFromThem.set(chatId, describe(last));
       activity.log('in', `${name}${chat.archived ? ' (archived)' : ''}: ${clip(describe(last), 200)} — ${chat.unreadCount > 0 ? 'unread' : chat.unreadCount < 0 ? 'marked unread' : 'not answered'} ${ageHours < 1 ? `${Math.round(ageHours * 60)} min` : `${Math.round(ageHours)} h`}${veryOld ? ', old so it becomes a draft for you' : ''}`, { chatId });
       queued++;
@@ -972,6 +993,11 @@ async function sweepUnread(reason = 'check') {
     if (queued || reason === 'start') activity.log('system', `Missed-message check (${reason}${reason === 'start' && lastAlive ? `, bot was last running ${new Date(lastAlive).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}): ${queued} chat${queued === 1 ? '' : 's'} to answer${chats.some((c) => c.archived) ? ', including archived' : ''}`);
     lastSweepAt = startedSweep;
     if (reason !== 'every few minutes') sweepReport = report;
+    if (reason === 'start' && queued) {
+      const note = `After starting up I checked for missed messages and I'm replying to ${queued}: ${report.replying.map((x) => x.split(':')[0]).join(', ')}.`;
+      logChat('bot', note, 'dashboard');
+      tellMe(note).catch(() => {});
+    }
     return queued;
   } catch (err) {
     console.error('Unread check failed:', err.message);
@@ -985,8 +1011,15 @@ setInterval(() => sweepUnread('every few minutes'), (config.unread?.sweepMinutes
 async function trackProspect(chatId, person, interest) {
   const before = prospects[chatId]?.status;
   const status = interest && interest !== 'none' ? interest : before || 'new';
-  prospects[chatId] = { name: person.name, number: person.number, status, updatedAt: new Date().toISOString(), since: prospects[chatId]?.since || new Date().toISOString() };
+  prospects[chatId] = { ...prospects[chatId], name: person.name, number: person.number, status, updatedAt: new Date().toISOString(), since: prospects[chatId]?.since || new Date().toISOString() };
   saveJson(paths.prospects, prospects);
+  // Deal Pro prospects live in their own "Deal Pro" CRM business in Qp Homebase.
+  const crmStage = { new: 'lead', curious: 'lead', trying: 'contacted', signed_up: 'won', not_interested: 'lost' }[status] || 'lead';
+  const cid = await homebase.upsertContact({ contactId: prospects[chatId].contactId, channel: channelOf(chatId) }, { name: person.name, phone: person.number, notes: `Deal Pro prospect: ${status.replace('_', ' ')}`, crmStage, business: config.qpHomebase?.dealProBusiness || 'Deal Pro', source: 'WhatsApp' });
+  if (cid && prospects[chatId].contactId !== cid) {
+    prospects[chatId].contactId = cid;
+    saveJson(paths.prospects, prospects);
+  }
   if (status === before) return;
   const label = { curious: 'is interested in Deal Pro', trying: 'is trying Deal Pro / signing up', signed_up: 'has signed up to Deal Pro 🎉', not_interested: "isn't interested in Deal Pro right now" }[status];
   if (!label) return;
@@ -1091,12 +1124,12 @@ async function relearn({ announce = true } = {}) {
 }
 
 // ---------- WhatsApp client ----------
-// Stop early with a clear message if the OpenAI key hasn't been set up properly.
-const apiKey = process.env.OPENAI_API_KEY || '';
-if (!apiKey.startsWith('sk-') || apiKey.includes('paste-your-key')) {
-  console.error('\nYour OpenAI key isn\'t set up yet.');
-  console.error('Run this, with your real key between the quotes, then start the bot again:\n');
-  console.error('  sed -i \'\' \'/OPENAI_API_KEY/d\' ~/.zshrc; echo \'export OPENAI_API_KEY="your-key"\' >> ~/.zshrc && source ~/.zshrc\n');
+// The bot's AI runs on your Claude subscription (Claude Code); an OpenAI key is only needed if you
+// choose "ai": { "provider": "openai" }.
+const aiProvider = (config.ai?.provider || 'claude').toLowerCase();
+if (aiProvider === 'openai' && !(process.env.OPENAI_API_KEY || '').startsWith('sk-')) {
+  console.error('\nThe settings say to use OpenAI ("ai": { "provider": "openai" }) but no OpenAI key is set.');
+  console.error('Either set "provider": "claude" (uses your Claude subscription) or save your OpenAI key (see the README).\n');
   process.exit(1);
 }
 
@@ -1264,6 +1297,15 @@ client.on('ready', async () => {
     return;
   }
   startupDone = true;
+  if (homebase.enabled && !handled.__followUpsTidied) {
+    const keep = Object.values(leads).filter((L) => L.contactId && L.callOn && L.callOn >= new Date().toLocaleDateString('en-CA')).map((L) => L.contactId);
+    homebase.clearBotFollowUps(keep).then((n) => {
+      if (n === null) return; // planner not running: try next start
+      handled.__followUpsTidied = true;
+      saveJson(paths.handled, handled);
+      if (n) activity.log('system', `Qp Homebase: removed ${n} follow-up reminder(s) the bot had added (it now only updates the CRM)`);
+    });
+  }
   activity.log('system', `Bot is on as ${client.info.pushname} (+${client.info.wid.user}), mode ${config.mode}. Alerts go to ${home?.name ?? 'Message yourself'}`);
   await tellMe(`Bot is on${config.mode === 'off' ? ' but paused' : ''}. Just text me here if you need anything.`);
 
@@ -1348,7 +1390,7 @@ async function onIncoming(msg, opts = {}) {
   } else {
     delay = config.replyAfterMinutes ? config.replyAfterMinutes * 60_000 : rand(config.replyDelaySeconds ?? [10, 40]);
   }
-  scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || msg.from, isNew, approvalOnly: !!opts.approvalOnly || !!schedule[chatId]?.approvalOnly });
+  scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || (/@c\.us$/.test(msg.from) ? msg.from.replace(/@.*/, '') : ''), isNew, approvalOnly: !!opts.approvalOnly || !!schedule[chatId]?.approvalOnly });
 }
 
 function scheduleReply(chatId, entry) {
@@ -1369,10 +1411,10 @@ function scheduleReply(chatId, entry) {
       } catch (err) {
         replyProblems.set(chatId, { name: entry.name, error: err.message, at: new Date().toISOString() });
         // A dead OpenAI key stops every reply: tell you straight away (once an hour), not chat by chat.
-        if (/\b401\b|api key|incorrect api|expired/i.test(err.message) && Date.now() - keyAlertAt > 3_600_000) {
+        if (/the AI didn't answer/i.test(err.message) && Date.now() - keyAlertAt > 3_600_000) {
           keyAlertAt = Date.now();
-          await tellMe('⚠️ *Your OpenAI key isn\'t working* (rejected or expired), so I can\'t reply to anyone. Make a new key at platform.openai.com/api-keys, save it, restart me, then press Run Messages.').catch(() => {});
-          activity.log('error', 'OpenAI key rejected: no replies can be written until it is replaced');
+          await tellMe(`⚠️ *The AI isn't answering* (${err.message.replace(/^the AI didn't answer: /, '').slice(0, 200)}), so replies are waiting. They go out by themselves once it works again. Run Diagnostics on the dashboard shows what's wrong.`).catch(() => {});
+          activity.log('error', `The AI isn't answering: replies are waiting (${err.message})`);
         }
         // Something went wrong (WhatsApp hiccup, OpenAI down…): never leave them unanswered.
         // Un-mark the message and try again in a couple of minutes; after a few goes, tell you.
@@ -1470,8 +1512,8 @@ async function handleChat(chat, person) {
       config,
       styleGuide: style.guide,
       contactName: person.name,
-      contactExamples: style.chats[chatId]?.samples?.slice(-20) ?? [],
-      generalExamples: sample(style.general ?? [], 25),
+      contactExamples: style.chats[chatId]?.samples?.slice(-10) ?? [],
+      generalExamples: sample(style.general ?? [], 12),
       history,
       dealContext: dealContext(chatId),
       dealProProspect: prospect,
@@ -1511,6 +1553,7 @@ async function handleChat(chat, person) {
   }
   if (result?.action === 'notify') {
     // A topic you always answer yourself (e.g. joint ventures, Qp Digital): no reply, just tell you.
+    if (lastInId) handled[`notify:${chatId}`] = lastInId;
     const topic = (config.notifyTopics ?? []).find((t) => t.name.toLowerCase() === (result.topic || '').toLowerCase());
     waitingOnYou.set(chatId, Date.now());
     const about = result.about || topic?.name || 'their message';
@@ -1567,6 +1610,10 @@ async function handleChat(chat, person) {
     sentAny ||= ok;
   }
   if (!sentAny) return;
+  if (lastInId) {
+    handled[`sent:${chatId}`] = lastInId; // a reply really went out to this message
+    saveJson(paths.handled, handled);
+  }
   countReply(chatId);
   // Once the bot is handling a conversation by itself, it keeps doing so (no going quiet mid-chat).
   if (config.approval?.enabled && !handled[`auto:${chatId}`]) {
@@ -1696,13 +1743,16 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}
     try {
       res = await controlAssistant({ config, message: text, quoted, state: assistantState() });
     } catch (err) {
-      const keyProblem = /401|api key|incorrect|expired/i.test(err.message);
       res = localIntent(text);
-      if (!res) return say(keyProblem ? "⚠️ Your OpenAI key isn't working, so I can only do the basics right now: pause, resume, run messages, status, approve 12, skip 12, set my name to …. Fix the key (Run Diagnostics shows how) and I'll understand everything again." : `I couldn't reach OpenAI just now (${err.message.split('\n')[0]}). Try again in a moment, or use a basic command like "status" or "run messages".`);
-      note = keyProblem ? "\n\n(Your OpenAI key isn't working, so I only understood the basics.)" : '';
+      if (!res) return say(`⚠️ The AI isn't answering right now (${err.message.split('\n')[0]}), so I can only do the basics: pause, resume, run messages, status, approve 12, skip 12, set my name to …. Run Diagnostics shows what's wrong.`);
+      note = "\n\n(The AI isn't answering right now, so I only understood the basics.)";
     }
   }
   if (!res) return say("Sorry, I didn't get that. Try saying it another way.");
+  // Asked to respond / catch up but no action came back: do the catch-up anyway (never just say it).
+  if (!(res.actions || []).length && /\b(respond|reply|answer|missed|catch ?up|run messages|go through)\b/i.test(text)) {
+    res.actions = [{ type: 'catch_up', n: 0, person: '', text: '', exact: false }];
+  }
   const done = [];
   for (const a of res.actions || []) {
     try {
@@ -1715,7 +1765,7 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}
   activity.log('system', `You told the bot: "${clip(text, 120)}"${done.length ? ` → ${done.join('; ')}` : ''}`);
   // Say what was done (and anything that went wrong), so it's always clear something happened.
   const did = done.filter((d) => !d.startsWith('⚠️'));
-  const lines = [res.reply || (did.length ? `Done: ${did.join('; ')}.` : ''), ...done.filter((d) => d.startsWith('⚠️'))].filter(Boolean);
+  const lines = [res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...done.filter((d) => d.startsWith('⚠️'))].filter(Boolean);
   return say((lines.join('\n') || 'Done.') + note);
 }
 
@@ -1732,11 +1782,28 @@ async function runAction(a) {
       saveConfig();
       setTimeout(() => sweepUnread('catch up'), 2000);
       return 'resumed and catching up';
+    case 'answer_chat': {
+      if (!a.person) throw new Error('Who should I answer?');
+      if (waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now, so I can't answer yet.");
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find a chat for "${a.person}".`);
+      const msgs = await within(20_000, (await getChat(who.chatId)).fetchMessages({ limit: 10 }), []);
+      if (!msgs.length) throw new Error(`I couldn't read ${who.name}'s chat.`);
+      if (msgs.at(-1).fromMe) return `${who.name}: the last message there is already yours, nothing to answer`;
+      // Answer it properly now: forget any draft or "already handled" mark for their latest message.
+      delete handled[who.chatId];
+      for (const t of alertsByNo.values()) if (t.chatId === who.chatId && !t.handled) Object.assign(t, { handled: true, superseded: true });
+      saveAlerts();
+      const contact = await within(10_000, (await getChat(who.chatId)).getContact(), null);
+      scheduleReply(who.chatId, { dueAt: Date.now() + 3000, name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false });
+      return `answering ${who.name} now (reading the chat first)`;
+    }
     case 'catch_up': {
       if (waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now, so I can't go through messages yet. Link it on the Overview first.");
       for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
       const n = await sweepUnread('catch up');
-      return `catching up on ${n || 0} chat(s)`;
+      const r = sweepReport;
+      return n ? `replying now to ${n} chat${n === 1 ? '' : 's'}: ${r.replying.map((x) => x.split(':')[0]).join(', ')}` : `checked ${r?.checked ?? 0} chats: nothing unanswered${r?.withYou?.length ? ` (waiting for you: ${r.withYou.join(', ')})` : ''}`;
     }
     case 'include':
     case 'exclude':
@@ -2112,7 +2179,7 @@ const dashboardApi = {
       },
       linkedin: linkedin.status(),
       replyProblems: [...replyProblems.entries()].map(([chatId, p]) => ({ chatId, ...p })),
-      services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5.5' } },
+      services: { ...services, openai: { keySet: (process.env.OPENAI_API_KEY || '').startsWith('sk-'), model: config.ai?.model || 'gpt-5-mini' }, ai: { provider: (config.ai?.provider || 'claude').toLowerCase(), model: config.ai?.claudeModel || 'sonnet', usage: aiUsage } },
       queue: { scheduledReplies: Object.keys(schedule).length, searchesRunning: searchRuns.filter((r) => r.status === 'running').length },
       approvals,
       needsYou,
@@ -2409,17 +2476,17 @@ const dashboardApi = {
       else add('WhatsApp', `Homebase chat "${config.homebaseChat}"`, !!homebaseId, homebaseId ? 'Found' : 'Not found — alerts go to your "Message yourself" chat', `Create a WhatsApp group called exactly "${config.homebaseChat}" with this number in it, then restart the WhatsApp connection.`, 'restart-whatsapp');
     }
 
-    const key = process.env.OPENAI_API_KEY || '';
-    if (!key.startsWith('sk-')) {
-      add('OpenAI (chat replies)', 'API key', false, 'Not set', 'Set it in Terminal (see the README), then restart the bot.');
-    } else {
-      try {
-        const m = await new OpenAI({ timeout: 15_000, maxRetries: 0 }).models.retrieve(config.ai?.model || 'gpt-5.5');
-        add('OpenAI (chat replies)', 'API key and model', true, `Key works · model ${m.id}`);
-      } catch (err) {
-        const status = err?.status;
-        const offline = !status;
-        add('OpenAI (chat replies)', 'API key and model', false, status === 401 ? 'The key was rejected (deleted or mistyped)' : status === 404 ? `Model "${config.ai?.model}" isn't available on your account` : offline ? `Can't reach OpenAI (${err.message})` : err.message, status === 404 ? 'Change "ai.model" in the settings, e.g. to gpt-5-mini.' : offline ? "Check this Mac's internet connection, then run diagnostics again." : status === 429 ? 'Your OpenAI account is out of credit or rate-limited: check billing at platform.openai.com.' : 'Create a new key at platform.openai.com/api-keys and save it again (see the README), then restart the bot.');
+    // The AI that writes replies: a real test question (a few seconds).
+    {
+      const t0 = Date.now();
+      const usingClaude = (config.ai?.provider || 'claude') === 'claude';
+      const answer = await askQuick(config).catch((err) => ({ error: err.message }));
+      const ok = !answer?.error;
+      add('AI (replies and chat)', usingClaude ? 'Claude subscription answering' : 'OpenAI answering', ok, ok ? `Works (${((Date.now() - t0) / 1000).toFixed(1)}s) · ${usingClaude ? `Claude ${config.ai?.claudeModel || 'sonnet'} for replies, ${config.ai?.claudeLightModel || 'haiku'} for small jobs` : `OpenAI ${config.ai?.model || 'gpt-5-mini'}`} · since start: ${aiUsage.claude} Claude, ${aiUsage.openai} OpenAI calls` : answer.error, usingClaude ? (/limit/i.test(answer?.error || '') ? 'Your Claude usage limit is reached; it works again when it resets. Meanwhile OpenAI (cheap model) answers if a key is set.' : 'In Terminal run `claude`, sign in with your Claude account, then type /exit. Then run diagnostics again.') : 'Check the OpenAI key (see the README).');
+      if (usingClaude) {
+        const keyOk = (process.env.OPENAI_API_KEY || '').startsWith('sk-');
+        if (config.ai?.openaiFallback === false) warn('AI (replies and chat)', 'Backup if Claude is unavailable', 'Off: if your Claude limit is reached, replies wait until it resets', 'Set "ai": { "openaiFallback": true } and an OpenAI key to have a cheap backup.');
+        else checks.push({ area: 'AI (replies and chat)', name: 'Backup if Claude is unavailable', ok: keyOk ? true : 'warn', detail: keyOk ? `OpenAI ${config.ai?.fallbackModel || 'gpt-5-mini'} (only used if Claude can't answer)` : 'None (no OpenAI key): if your Claude limit is reached, replies wait until it resets', fix: '', action: '' });
       }
     }
 
