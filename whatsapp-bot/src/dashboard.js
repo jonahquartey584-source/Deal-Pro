@@ -13,12 +13,12 @@ class HttpError extends Error {
   }
 }
 
-async function readBody(req) {
+async function readBody(req, limit = 1_000_000) {
   let size = 0;
   const chunks = [];
   for await (const c of req) {
     size += c.length;
-    if (size > 1_000_000) throw new HttpError(413, 'Too large');
+    if (size > limit) throw new HttpError(413, 'Too large (photos must be under about 15 MB in total)');
     chunks.push(c);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -71,6 +71,12 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
         });
         return;
       }
+      if (req.method === 'GET' && url.pathname.startsWith('/uploads/')) {
+        const file = bot.uploadPath(decodeURIComponent(url.pathname.slice('/uploads/'.length)));
+        if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Not found');
+        res.writeHead(200, { 'Content-Type': file.endsWith('.png') ? 'image/png' : file.endsWith('.webp') ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'no-store' });
+        return fs.createReadStream(file).pipe(res);
+      }
       if (req.method === 'GET' && url.pathname.startsWith('/packs/')) {
         const file = bot.packPath(decodeURIComponent(url.pathname.slice('/packs/'.length)));
         if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Not found');
@@ -79,7 +85,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
       }
 
       if (req.method === 'POST') {
-        const body = await readBody(req);
+        const body = await readBody(req, url.pathname === '/api/ask' ? 20_000_000 : 1_000_000);
         const routes = {
           '/api/approve': () => bot.approve(Number(body.n), String(body.text ?? '✅'), body.call && typeof body.call === 'object' ? body.call : null),
           '/api/skip': () => bot.skip(Number(body.n)),
@@ -98,7 +104,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/linkedin/connect': () => bot.linkedinConnect(),
           '/api/linkedin/check': () => bot.linkedinCheck(),
           '/api/linkedin/show': () => bot.linkedinShow(),
-          '/api/ask': () => bot.ask(body.text),
+          '/api/ask': () => bot.ask(body.text, body.images),
           '/api/full-pack': () => bot.sendFullPack(String(body.chatId), body.index),
           '/api/run-messages': () => bot.runMessages(),
           '/api/fb/group': () => bot.fbSaveGroup(body),

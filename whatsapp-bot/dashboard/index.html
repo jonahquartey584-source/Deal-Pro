@@ -119,6 +119,10 @@
   .askchat .you { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
   .askchat .bot { align-self: flex-start; background: rgba(255,255,255,.07); border-bottom-left-radius: 4px; }
   .askchat .t { font-size: 11px; opacity: .6; margin-top: 2px; }
+  .askchat .b img { display: block; max-width: 220px; max-height: 220px; border-radius: 10px; margin: 2px 0 6px; }
+  .pic { position: relative; } .pic img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; display: block; }
+  .pic button { position: absolute; top: -6px; right: -6px; border: 0; border-radius: 50%; width: 20px; height: 20px; background: var(--brand); color: #fff; cursor: pointer; font-size: 12px; line-height: 20px; padding: 0; }
+  .askchat.drag { outline: 2px dashed var(--brand); }
   .askchat .typing { opacity: .6; font-style: italic; }
   .chips { margin-top: 8px; gap: 6px; flex-wrap: wrap; }
   .chips button { font-size: 12.5px; padding: 4px 10px; }
@@ -163,7 +167,8 @@
     <div class="panel" style="margin-bottom:12px"><h2>Chat with the bot</h2><div class="body">
       <div class="askchat" id="askLog"><div class="meta-line">Say what you want in plain English. It's the same as texting the bot in Qp Homebase, and those messages show here too.</div></div>
       <div class="row chips" id="askChips"></div>
-      <div class="row" style="margin-top:8px"><input id="askText" placeholder="e.g. who's waiting on me? · run messages · pause · send draft 12" style="flex:1;min-width:200px" autocomplete="off"><button class="btn primary" id="askBtn">Send</button></div></div></div>
+      <div id="askPics" class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="askAttach" title="Attach photos (or paste / drag them in)">📎</button><input type="file" id="askFile" accept="image/*" multiple style="display:none"><input id="askText" placeholder="e.g. who's waiting on me? · send this to Mei · remember Raul is a cash buyer" style="flex:1;min-width:200px" autocomplete="off"><button class="btn primary" id="askBtn">Send</button></div></div></div>
     <div class="grid cards" id="statusCards"></div>
     <div style="height:12px"></div>
     <div class="panel"><h2>Deal sourcing pipeline</h2><div class="body"><div class="pipeline" id="pipeline"></div></div></div>
@@ -407,7 +412,8 @@ function render() {
   ].join('');
 
   // pipeline counts
-  $('#pipeline').innerHTML = STAGES.map(([id, l]) => `<button class="stage" onclick="${id === 'searching' ? "show('searches')" : `stageFilter='${id}';show('clients');renderClients()`}"><div class="n">${s.clients.filter((x) => x.stage === id && chOk(x.chatId)).length}</div><div class="l">${l}</div></button>`).join('');
+  const hiddenN = s.clients.filter((x) => !chOk(x.chatId)).length;
+  $('#pipeline').innerHTML = (hiddenN ? `<div class="banner warn" style="grid-column:1/-1;margin:0 0 8px">Filter on: ${hiddenN} client${hiddenN === 1 ? '' : 's'} not shown. <button class="btn small" onclick="setCh('all')">Show all</button></div>` : '') + STAGES.map(([id, l]) => `<button class="stage" onclick="${id === 'searching' ? "show('searches')" : `stageFilter='${id}';show('clients');renderClients()`}"><div class="n">${s.clients.filter((x) => x.stage === id && chOk(x.chatId)).length}</div><div class="l">${l}</div></button>`).join('');
 
   // approvals
   const ap = s.approvals.filter((a) => chOk(a.chatId));
@@ -419,7 +425,7 @@ function render() {
   if (apKey !== lastApKey) {
     lastApKey = apKey;
     $('#approvals').innerHTML = ap.length ? ap.map((a) => `<div class="item">
-        <div class="top">${a.call ? '<span class="pill info">Wants a call</span>' : ''}<b>${esc(a.name)}</b>${chTag(a.chatId)}<span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+        <div class="top">${a.call ? '<span class="pill info">Wants a call</span>' : ''}<b>${esc(a.name)}</b>${chTag(a.chatId)}<span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" data-chat="${esc(a.chatId)}" data-name="${esc(a.name)}">View chat</button></div>
         <div class="quote">${esc(a.latest || '')}</div>
         ${a.call ? `<div class="row" style="margin:6px 0">${a.call.when ? `<span class="small muted">They said: “${esc(a.call.when)}”</span>` : ''}
           <label style="margin:0">Date</label><input type="date" id="cd${a.n}" value="${esc(a.call.date || '')}" style="width:auto">
@@ -439,7 +445,7 @@ function render() {
   if (nyKey !== lastNyKey) {
     lastNyKey = nyKey;
     $('#needsYou').innerHTML = ny.length ? ny.map((a) => `<div class="item">
-      <div class="top"><b>${esc(a.name)}</b>${chTag(a.chatId)}<span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" onclick="openClientChat('${esc(a.chatId)}','${esc(a.name)}')">View chat</button></div>
+      <div class="top"><b>${esc(a.name)}</b>${chTag(a.chatId)}<span class="small muted">#${a.n} · ${ago(a.at)}</span><div class="spacer"></div><button class="btn small" data-chat="${esc(a.chatId)}" data-name="${esc(a.name)}">View chat</button></div>
       <div class="quote">${esc((a.body || '').replace(/\*/g, ''))}</div>
       <textarea id="r${a.n}" placeholder="Type your reply to ${esc(a.name)}…"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn primary" onclick="approve(${a.n}, false, 'r', this)">Send reply</button><button class="btn" onclick="skip(${a.n}, this)">Dealt with it</button></div></div>`).join('') : '<div class="empty">Nothing needs you right now.</div>';
@@ -479,21 +485,58 @@ function renderAsk(pending) {
   const box = $('#askLog');
   if (!askItems.length && !pending) return;
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  box.innerHTML = askItems.map((m) => `<div class="b ${m.who === 'you' ? 'you' : 'bot'}">${esc(m.text)}<div class="t">${hhmm(m.at)}${m.via === 'whatsapp' ? ' · WhatsApp' : ''}</div></div>`).join('') + (pending ? '<div class="b bot typing">…</div>' : '');
+  box.innerHTML = askItems.map((m) => `<div class="b ${m.who === 'you' ? 'you' : 'bot'}">${(m.photos || []).map((f) => `<img src="/uploads/${encodeURIComponent(f)}" alt="">`).join('')}${(m.localPhotos || []).map((u) => `<img src="${u}" alt="">`).join('')}${m.text === '(photo attached)' ? '' : esc(m.text)}<div class="t">${hhmm(m.at)}${m.via === 'whatsapp' ? ' · WhatsApp' : ''}</div></div>`).join('') + (pending ? '<div class="b bot typing">…</div>' : '');
   if (atBottom || pending) box.scrollTop = box.scrollHeight;
 }
 async function loadAsk() {
   try { const r = await api('/api/ask/history'); askItems = r.log || []; renderAsk(); } catch {}
 }
+// Photos: picked, pasted or dragged in; shrunk on this computer first so they send quickly.
+let askPics = [];
+function renderPics() {
+  $('#askPics').innerHTML = askPics.map((u, i) => `<div class="pic"><img src="${u}" alt=""><button title="Remove" onclick="askPics.splice(${i},1);renderPics()">×</button></div>`).join('');
+}
+function shrink(file) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => resolve(null);
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function addPics(files) {
+  for (const f of [...files].filter((x) => /^image\//.test(x.type)).slice(0, 6 - askPics.length)) {
+    const u = await shrink(f);
+    if (u) askPics.push(u);
+  }
+  renderPics();
+}
+$('#askAttach').addEventListener('click', () => $('#askFile').click());
+$('#askFile').addEventListener('change', (e) => { addPics(e.target.files); e.target.value = ''; });
+$('#askText').addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addPics(fs); } });
+['dragover', 'dragenter'].forEach((ev) => $('#askLog').addEventListener(ev, (e) => { e.preventDefault(); $('#askLog').classList.add('drag'); }));
+['dragleave', 'drop'].forEach((ev) => $('#askLog').addEventListener(ev, (e) => { e.preventDefault(); $('#askLog').classList.remove('drag'); if (ev === 'drop') addPics(e.dataTransfer.files); }));
+
 async function ask(textIn) {
   const text = (textIn ?? $('#askText').value).trim();
-  if (!text) return;
+  const images = textIn ? [] : askPics.slice();
+  if (!text && !images.length) return;
   $('#askText').value = '';
+  askPics = [];
+  renderPics();
   $('#askBtn').disabled = true;
-  askItems.push({ who: 'you', text, at: new Date().toISOString(), via: 'dashboard' });
+  askItems.push({ who: 'you', text: text || '(photo attached)', localPhotos: images, at: new Date().toISOString(), via: 'dashboard' });
   renderAsk(true);
   try {
-    const r = await api('/api/ask', { text });
+    const r = await api('/api/ask', { text, images });
     askItems = r.log || [...askItems, { who: 'bot', text: r.reply, at: new Date().toISOString() }];
     refresh();
   } catch (err) {
@@ -688,14 +731,17 @@ $('#scanBtn').addEventListener('click', async () => { if (!confirm('Read your re
 function renderClients() {
   if (!S) return;
   const q = $('#clientFilter').value.trim().toLowerCase();
+  const hidden = S.clients.filter((c) => !chOk(c.chatId)).length;
+  $('#hiddenNote')?.remove();
+  if (hidden) $('#kanban').insertAdjacentHTML('beforebegin', `<div id="hiddenNote" class="banner warn" style="margin-bottom:10px">Showing ${CH === 'linkedin' ? 'LinkedIn' : 'WhatsApp'} only: <b>${hidden} client${hidden === 1 ? '' : 's'} hidden</b>. <button class="btn small" onclick="setCh('all')">Show all</button></div>`);
   const list = S.clients.filter((c) => chOk(c.chatId)).filter((c) => !q || `${c.name} ${c.number} ${Object.values(c.details).join(' ')}`.toLowerCase().includes(q));
   $('#kanban').innerHTML = STAGES.map(([id, l, hint]) => {
     const items = list.filter((c) => c.stage === id);
     return `<div class="col" style="${stageFilter && stageFilter !== id ? 'opacity:.55' : ''}"><h3>${l} <span class="pill muted">${items.length}</span></h3><div class="list">
-      ${items.map((c) => `<button class="client" onclick="openClient('${esc(c.chatId)}')"><b>${esc(c.name)}</b>${chTag(c.chatId)}${c.rental ? '<span class="ch" style="background:rgba(255,255,255,.08)">Rental</span>' : ''}
+      ${items.map((c) => `<button class="client" data-client="${esc(c.chatId)}"><b>${esc(c.name)}</b>${chTag(c.chatId)}${c.rental ? '<span class="ch" style="background:rgba(255,255,255,.08)">Rental</span>' : ''}
         <div class="c">${esc([c.details.strategy, c.details.areas, c.details.budget].filter(Boolean).join(' · ') || 'No criteria yet')}</div>
         ${c.stage === 'searching' ? (() => { const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running'); const last = r?.steps?.filter((x) => x.kind !== 'note').at(-1); return `<div class="c" style="color:var(--ink)"><span class="dot" style="display:inline-block;color:var(--brand-hi);margin-right:6px"></span>${r ? `Claude · ${dur(Date.now() - Date.parse(r.startedAt))} · ${esc(last ? last.text : 'starting…')}` : 'Queued — waiting for Claude'}</div>`; })() : ''}
-        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
+        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''}${c.packs.some((p) => p.files?.full) ? ' (full details ready)' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
     </div></div>`;
   }).join('');
 }
@@ -704,7 +750,7 @@ const PROS = { new: ['muted', 'New'], curious: ['info', 'Interested'], trying: [
 function renderProspects() {
   const list = (S.prospects || []).filter((p) => chOk(p.chatId));
   $('#prosCount').textContent = list.length;
-  $('#prospects').innerHTML = list.length ? list.map((p) => { const [c, l] = PROS[p.status] || ['muted', p.status]; return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${p.number ? '+' + esc(p.number) : ''}</div></td><td><span class="pill ${c}">${l}</span></td><td class="small">${ago(p.updatedAt)}</td><td><button class="btn small" onclick="openClientChat('${esc(p.chatId)}','${esc(p.name)}')">View chat</button></td></tr>`; }).join('') : '<tr><td colspan="4" class="empty">No prospects yet. Label chats "Deal Pro prospect" in WhatsApp Business and they show here once they message.</td></tr>';
+  $('#prospects').innerHTML = list.length ? list.map((p) => { const [c, l] = PROS[p.status] || ['muted', p.status]; return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${p.number ? '+' + esc(p.number) : ''}</div></td><td><span class="pill ${c}">${l}</span></td><td class="small">${ago(p.updatedAt)}</td><td><button class="btn small" data-chat="${esc(p.chatId)}" data-name="${esc(p.name)}">View chat</button></td></tr>`; }).join('') : '<tr><td colspan="4" class="empty">No prospects yet. Label chats "Deal Pro prospect" in WhatsApp Business and they show here once they message.</td></tr>';
 }
 
 function clientForm(c) {
@@ -740,11 +786,11 @@ function drawerLiveHtml(c) {
   return r ? liveRunHtml(r) : '<div class="banner warn">Queued: Claude starts this search when the one before it finishes.</div>';
 }
 function openClient(chatId) {
-  openClientId = chatId;
   const c = S.clients.find((x) => x.chatId === chatId);
-  if (!c) return;
+  if (!c) return openClientChat(chatId, (S.searches.find((r) => r.chatId === chatId) || {}).name || '');
+  openClientId = chatId;
   const stage = STAGES.find(([id]) => id === c.stage) || STAGES[0];
-  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(c.name)}</h2><span class="pill">${stage[1]}</span><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div>
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(c.name)}</h2><span class="pill">${stage[1]}</span><div class="spacer"></div>${openRealLink(c.chatId, c.number)}<button class="btn" onclick="closeDrawer()">Close</button></div>
     <p class="muted small">${c.channel === 'linkedin' ? 'LinkedIn' : `WhatsApp +${esc(c.number || '')}`} · updated ${ago(c.updatedAt)} ${c.auto ? '· handled automatically' : '· replies need your approval'}${c.proceedWith ? `<br>🎯 Wants: ${esc(c.proceedWith)}` : ''}</p>
     <div class="row">
       <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">Run Claude Search</button>
@@ -764,7 +810,7 @@ function openClient(chatId) {
 
 async function openClientChat(chatId, name) {
   if (S.clients.some((c) => c.chatId === chatId)) return openClient(chatId);
-  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(name)}</h2><div class="spacer"></div><button class="btn" onclick="closeDrawer()">Close</button></div><h3>Conversation</h3><div class="chat" id="chatBox"><div class="muted small">Loading…</div></div>`;
+  $('#sheet').innerHTML = `<div class="row"><h2 style="margin:0">${esc(name || 'Conversation')}</h2><div class="spacer"></div>${openRealLink(chatId)}<button class="btn" onclick="closeDrawer()">Close</button></div><h3>Conversation</h3><div class="chat" id="chatBox"><div class="muted small">Loading…</div></div>`;
   $('#drawer').classList.add('on');
   loadChat(chatId);
 }
@@ -774,12 +820,26 @@ async function loadChat(chatId) {
     const r = await api('/api/chat?id=' + encodeURIComponent(chatId));
     const box = $('#chatBox');
     if (!box) return;
+    if (r.note) { box.innerHTML = `<div class="muted small">${esc(r.note)}</div>`; return; }
     box.innerHTML = r.messages.length ? r.messages.map((m) => `<div class="msg ${m.fromMe ? 'me' : 'them'}">${esc(m.text)}<span class="t">${new Date(m.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`).join('') : '<div class="muted small">No messages yet.</div>';
     box.scrollTop = box.scrollHeight;
   } catch (err) { const box = $('#chatBox'); if (box) box.innerHTML = `<div class="muted small">${esc(err.message)}</div>`; }
 }
 
 function closeDrawer() { $('#drawer').classList.remove('on'); openClientId = null; }
+// "View chat" and client buttons: one click handler that works whatever is in the name.
+document.addEventListener('click', (e) => {
+  const v = e.target.closest('[data-chat]');
+  if (v) { e.preventDefault(); return openClientChat(v.dataset.chat, v.dataset.name || ''); }
+  const c = e.target.closest('[data-client]');
+  if (c) { e.preventDefault(); return openClient(c.dataset.client); }
+});
+/** A button that opens the real conversation: your WhatsApp app, or LinkedIn. */
+function openRealLink(chatId, number) {
+  if (String(chatId).startsWith('li:')) return `<a class="btn small" href="https://www.linkedin.com/messaging/thread/${encodeURIComponent(chatId.slice(3))}/" target="_blank" rel="noopener">Open in LinkedIn ↗</a>`;
+  const d = String(number || (/@c\.us$/.test(chatId) ? chatId : '')).replace(/@.*/, '').replace(/\D/g, '');
+  return d ? `<a class="btn small" href="whatsapp://send?phone=${d}">Open in WhatsApp ↗</a>` : '';
+}
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
@@ -885,12 +945,12 @@ function renderSearches() {
       : r.status === 'nodeals' ? `<span class="small">${esc(r.summary || '')}</span>` : '<span class="muted">Claude is searching…</span>';
     const secs = r.seconds ?? Math.round((Date.now() - Date.parse(r.startedAt)) / 1000);
     const log = r.steps?.length ? `<details style="margin-top:6px"><summary class="small muted" style="cursor:pointer">What Claude did (${r.stepCount} steps)</summary>${stepsHtml(r.steps)}</details>` : r.stepCount ? `<div class="small muted">${r.stepCount} steps</div>` : '';
-    return `<tr><td><span class="pill ${cls}">${label}</span></td><td><a href="#" onclick="openClient('${esc(r.chatId)}');return false">${esc(r.name)}</a></td><td class="small">${esc(crit)}<div class="muted">model: ${esc(r.model)}</div></td><td class="small">${new Date(r.startedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td class="small">${Math.floor(secs / 60)}m ${secs % 60}s</td><td>${result}${log}</td></tr>`;
+    return `<tr><td><span class="pill ${cls}">${label}</span></td><td><a href="#" data-client="${esc(r.chatId)}">${esc(r.name)}</a></td><td class="small">${esc(crit)}<div class="muted">model: ${esc(r.model)}</div></td><td class="small">${new Date(r.startedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td class="small">${Math.floor(secs / 60)}m ${secs % 60}s</td><td>${result}${log}</td></tr>`;
   }).join('') : '<tr><td colspan="6" class="empty">No searches yet. They start automatically once a client has given a strategy, areas and budget.</td></tr>';
 }
 
 // ---------- activity ----------
-function logRow(i) { return `<div class="e t-${esc(i.type)}"><span class="t">${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}${i.chatId && i.type !== 'system' ? ` <a href="#" class="small" onclick="openClientChat('${esc(i.chatId)}','');return false">chat</a>` : ''}</span></div>`; }
+function logRow(i) { return `<div class="e t-${esc(i.type)}"><span class="t">${hhmm(i.at)}</span><span class="ic"></span><span class="x">${esc(i.text)}${i.chatId && i.type !== 'system' ? ` <a href="#" class="small" data-chat="${esc(i.chatId)}" data-name="">chat</a>` : ''}</span></div>`; }
 function renderLogs() {
   const shown = logItems.filter((i) => chOk(i.chatId));
   $('#liveLog').innerHTML = shown.slice(-25).reverse().map(logRow).join('') || '<div class="empty">Nothing yet.</div>';

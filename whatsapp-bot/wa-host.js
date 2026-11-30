@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import wweb from 'whatsapp-web.js';
 import { profilePaths, readProfileArg, currentUserAgent, normalisePhone } from './src/login.js';
@@ -58,6 +58,39 @@ const client = new Client({
   ...(linkPhone ? { pairWithPhoneNumber: { phoneNumber: linkPhone, showNotification: true } } : {}),
   puppeteer: { headless: !showWindow, defaultViewport: null, executablePath, args: process.env.CHROME_NO_SANDBOX ? ['--no-sandbox'] : [] },
 });
+
+// A Chrome left over from an earlier run (or an older bot version) can still hold WhatsApp's login
+// folder, and then WhatsApp can't open ("The browser is already running for …"). Close it first.
+const profileDir = path.resolve(paths.authDir, paths.clientId ? `session-${paths.clientId}` : 'session');
+function freeProfile() {
+  let freed = 0;
+  try {
+    const own = client.pupBrowser?.process?.()?.pid;
+    const lines = execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n');
+    for (const line of lines) {
+      const m = line.trim().match(/^(\d+)\s+(.*)$/);
+      if (!m || !m[2].includes(profileDir) || Number(m[1]) === own || Number(m[1]) === process.pid) continue;
+      if (!/chrome|chromium/i.test(m[2])) continue;
+      try {
+        process.kill(Number(m[1]), 'SIGTERM');
+        freed++;
+      } catch {
+        // already gone
+      }
+    }
+  } catch {
+    // ps not available
+  }
+  for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try {
+      fs.rmSync(path.join(profileDir, f), { force: true });
+    } catch {
+      // not there
+    }
+  }
+  if (freed) log(`Closed ${freed} leftover Chrome process(es) that were holding WhatsApp's login.`);
+  return freed;
+}
 
 let status = 'starting'; // starting | waiting-for-scan | linking | ready | needs-link | disconnected
 let lastQr = null;
@@ -166,6 +199,7 @@ client.on('disconnected', (reason) => {
   setTimeout(() => reopen('reconnecting'), 10_000);
 });
 
+let failures = 0;
 async function reopen(why) {
   if (reopening) return;
   reopening = true;
@@ -175,11 +209,17 @@ async function reopen(why) {
   emit('starting', why);
   try {
     await client.destroy().catch(() => {});
+    freeProfile();
+    await new Promise((r) => setTimeout(r, 1500));
     await client.initialize();
+    failures = 0;
   } catch (err) {
     status = 'disconnected';
+    failures++;
+    if (/already running/i.test(err.message) && freeProfile()) failures = Math.min(failures, 1);
     emit('error', `Couldn't open WhatsApp: ${err.message.split('\n')[0]}`);
-    setTimeout(() => reopen('trying again'), 30_000);
+    // Wait longer after each failure (30s, 1m, 2m … up to 10m), so it never floods the log.
+    setTimeout(() => reopen('trying again'), Math.min(30_000 * 2 ** (failures - 1), 600_000));
   } finally {
     reopening = false;
   }
@@ -245,6 +285,7 @@ async function shutdown() {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
+freeProfile();
 client.initialize().catch((err) => {
   log("Couldn't start WhatsApp:", err.message.split('\n')[0]);
   status = 'disconnected';

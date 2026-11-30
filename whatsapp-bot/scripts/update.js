@@ -64,8 +64,23 @@ try {
   const downloaded = [];
   for (const f of files) {
     if (f.includes('..') || path.isAbsolute(f)) throw new Error(`unexpected file name ${f}`);
+    if (/\.(json|jsonl)$/.test(f) && !/^(package(-lock)?|.*\.example)\.json$/.test(path.basename(f))) throw new Error(`the update tried to replace your data file ${f}; nothing was changed`);
     downloaded.push([f, await get(f)]);
   }
+  // A copy of all your data first (clients, alerts, memory, settings, chats with the bot…), so an
+  // update can never lose anything. Kept in the "backups" folder (the last 10 updates).
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const backupDir = path.join(here, 'backups', stamp);
+  fs.mkdirSync(backupDir, { recursive: true });
+  let backedUp = 0;
+  for (const f of fs.readdirSync(here)) {
+    if (!/\.(json|jsonl)$/.test(f) || /^package(-lock)?\.json$/.test(f) || /\.example\.json$/.test(f)) continue;
+    fs.copyFileSync(path.join(here, f), path.join(backupDir, f));
+    backedUp++;
+  }
+  const old = fs.readdirSync(path.join(here, 'backups')).sort();
+  for (const d of old.slice(0, Math.max(0, old.length - 10))) fs.rmSync(path.join(here, 'backups', d), { recursive: true, force: true });
+  console.log(`Backed up ${backedUp} data files to backups/${stamp}`);
   for (const [f, data] of downloaded) {
     const dest = path.join(here, f);
     fs.mkdirSync(path.dirname(dest), { recursive: true });

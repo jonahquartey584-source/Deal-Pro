@@ -13,9 +13,10 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused } from './src/ai.js';
+import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
+import { createMemory } from './src/memory.js';
 import { createHostClient } from './src/hostclient.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
@@ -142,6 +143,7 @@ const reminders = new Map(); // chatId -> timer for "you still need to respond" 
 const handled = loadJson(paths.handled, {}); // chatId -> id of the last incoming message already answered or drafted
 const network = createNetwork(paths.network); // investors and people seeking investment, remembered
 const facebook = createFacebook(paths.facebook); // Facebook groups you post in
+const memory = createMemory(path.join(here, `memory${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`)); // what the bot has learned
 const prospects = loadJson(paths.prospects, {}); // chatId -> { name, status, updatedAt }: chats labelled as Deal Pro prospects
 
 /** The line that ends every Facebook post: your WhatsApp number. */
@@ -285,8 +287,21 @@ async function alreadySent(chat, text) {
   const windowSec = (config.duplicateWindowHours ?? 6) * 3600;
   const recent = await chat.fetchMessages({ limit: 20 }).catch(() => []);
   const norm = (t) => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return recent.some((m) => m.fromMe && norm(m.body) === norm(text) && Date.now() / 1000 - m.timestamp < windowSec);
+  const words = (t) => new Set(norm(t).replace(/[^a-z0-9£ ]/g, ' ').split(' ').filter((w) => w.length > 2));
+  const mine = words(text);
+  // The same message, or one that says nearly the same thing, sent recently in this chat.
+  const similar = (body) => {
+    const theirs = words(body);
+    if (mine.size < 4 || theirs.size < 4) return false;
+    let shared = 0;
+    for (const w of mine) if (theirs.has(w)) shared++;
+    return shared / Math.min(mine.size, theirs.size) >= 0.7;
+  };
+  return recent.some((m) => m.fromMe && Date.now() / 1000 - m.timestamp < windowSec && (norm(m.body) === norm(text) || (Date.now() / 1000 - m.timestamp < 3 * 3600 && similar(m.body))));
 }
+
+// One reply at a time per chat: a second one waits until the first has gone out (no double answers).
+const replying = new Set();
 
 /**
  * How long a person takes to type this: a quick phone typist (about 6-7 characters a second,
@@ -753,6 +768,14 @@ _They haven't been told. The bot searches again if they change what they want or
       caption: `${BOT_TAG} 📦 *Deal pack for ${L.name}* (${res.deals.length} deals, ${deals.reduce((n, d) => n + d.photoData.length, 0)} photos)${auto ? ' — sent' : ' — waiting for your approval'}\n\n${list}\n\n_Your copy has the listing links; theirs (an HTML file) doesn't. Preview theirs on the dashboard._`,
     })
     .catch(() => tellMe(`📦 *Deal pack for ${L.name}*\n\n${list}`));
+  // The full details (after NDA) as an HTML file for you too, kept under their name in the pipeline.
+  if (!cloudMode)
+    await client
+      .sendMessage(homebaseId || myId, new MessageMedia('text/html', fs.readFileSync(path.join(paths.packsDir, files.full)).toString('base64'), `Full details for ${L.name} (after NDA).html`), {
+        sendMediaAsDocument: true,
+        caption: `${BOT_TAG} 📄 *Full details for ${L.name}* (addresses, listings, evidence). Send it to them once they've signed the NDA: tell me "send ${L.name} the full details".`,
+      })
+      .catch(() => {});
 }
 
 /** After the NDA: send the client the full details of their latest pack (or pack number `index`). */
@@ -844,11 +867,12 @@ async function runMatching(seekerId) {
   if (!network.isSeeker(seeker)) return;
   const needKey = needText(seeker);
   // Investors not yet matched with this need.
-  const candidates = network.investors(seekerId).filter((i) => {
-    const m = network.findMatch(seekerId, i.id);
-    return !m || (m.needKey !== needKey && ['suggested', 'dismissed'].includes(m.status));
-  });
+  // Each investor is suggested once per person (a reworded need isn't a new one), at most once a day.
+  if (Date.now() - (handled[`matchrun:${seekerId}`] || 0) < 24 * 3_600_000) return;
+  const candidates = network.investors(seekerId).filter((i) => !network.findMatch(seekerId, i.id) && !skippedChats.has(i.id));
   if (!candidates.length) return;
+  handled[`matchrun:${seekerId}`] = Date.now();
+  saveJson(paths.handled, handled);
   const found = await matchInvestors({
     config,
     seeker: { need: seeker.seeking, summary: seeker.summary || '' },
@@ -907,6 +931,7 @@ async function scanNetwork() {
     const id = chat.id._serialized;
     const known = network.get(id);
     scanState.done++;
+    if (await within(10_000, isSkipped(chat), false)) continue; // labelled Skip
     if (known && known.source !== 'scan' && Date.now() - Date.parse(known.updatedAt || 0) < 7 * 86_400_000) continue;
     try {
       const msgs = await chat.fetchMessages({ limit: 60 });
@@ -943,9 +968,14 @@ async function isProspect(chat) {
   return (await chatLabels(chat)).some((n) => want.includes(n));
 }
 
+const skippedChats = new Set(); // chats labelled Skip (also kept out of the network and matching)
 async function isSkipped(chat) {
   const skip = (config.skipLabels ?? ['Skip']).map((x) => String(x).trim().toLowerCase());
-  return (await chatLabels(chat)).some((n) => skip.includes(n));
+  const id = chat.id._serialized;
+  const yes = (await chatLabels(chat)).some((n) => skip.includes(n)) || inList({ number: id, name: chat.name }, config.blockList);
+  if (yes) skippedChats.add(id);
+  else skippedChats.delete(id);
+  return yes;
 }
 
 // ---------- unread and archived chats ----------
@@ -996,7 +1026,7 @@ async function sweepUnread(reason = 'check') {
       const label = chat.name || chatId.replace(/@.*/, '');
       const problem = replyProblems.get(chatId);
       if (problem) report.failing.push(`${label}: ${problem.error}`);
-      if (pending.has(chatId)) {
+      if (pending.has(chatId) || replying.has(chatId)) {
         if (!problem) report.alreadyQueued.push(label);
         continue; // already about to be answered
       }
@@ -1153,7 +1183,7 @@ async function isControlChat(chat) {
 async function relearn({ announce = true } = {}) {
   if (announce) await tellMe('Reading your chats to learn how you text… this takes a few minutes.');
   const chats = await client.getChats();
-  const skip = (c) => c.id._serialized === homebaseId || c.id._serialized === myId || inList({ name: c.name }, config.blockList);
+  const skip = (c) => c.id._serialized === homebaseId || c.id._serialized === myId || inList({ name: c.name }, config.blockList) || skippedChats.has(c.id._serialized);
   const fresh = await collectSamples(chats, {
     maxChats: config.learn?.chats ?? 60,
     messagesPerChat: config.learn?.messagesPerChat ?? 300,
@@ -1414,6 +1444,7 @@ async function onIncoming(msg, opts = {}) {
   const chat = await msg.getChat();
   const chatId = chat.id._serialized;
   if (chatId === homebaseId) return;
+  if (await within(10_000, isSkipped(chat), false)) return; // labelled Skip: ignored completely
 
   const contact = await msg.getContact();
   const name = contact.name || contact.pushname || contact.number || 'Someone';
@@ -1448,6 +1479,8 @@ function scheduleReply(chatId, entry) {
       pending.delete(chatId);
       delete schedule[chatId];
       saveJson(paths.schedule, schedule);
+      if (replying.has(chatId)) return scheduleReply(chatId, { ...entry, dueAt: Date.now() + 20_000 });
+      replying.add(chatId);
       const before = handled[chatId];
       try {
         const chat = await getChat(chatId);
@@ -1473,6 +1506,8 @@ function scheduleReply(chatId, entry) {
         } else {
           await alert(chatId, entry.name, `⚠️ I couldn't answer *${entry.name}* after several tries (${err.message}). Please reply to them yourself.`).catch(() => {});
         }
+      } finally {
+        replying.delete(chatId);
       }
     }, Math.max(entry.dueAt - Date.now(), 5_000)),
   );
@@ -1551,6 +1586,23 @@ async function handleChat(chat, person) {
 
   // Let the AI reply as you, or hold.
   const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) })).filter((m) => !m.text.startsWith(BOT_TAG));
+
+  // Only deal sourcing and Deal Pro: anything else (friends, family, other business) is left for you.
+  const known = leads[chatId] || prospect || handled[`topic:${chatId}`] === 'yes' || network.get(chatId);
+  if (!known && config.onlyDealChats !== false) {
+    const relevant = await isAboutDeals({ config, history }).catch(() => true);
+    if (!relevant) {
+      handled[`topic:${chatId}`] = 'no';
+      saveJson(paths.handled, handled);
+      if (handled[`topiclog:${chatId}`] !== lastInId) {
+        handled[`topiclog:${chatId}`] = lastInId;
+        activity.log('system', `${person.name}: not about deal sourcing or Deal Pro, so the bot left it for you`, { chatId });
+      }
+      return;
+    }
+    handled[`topic:${chatId}`] = 'yes';
+    saveJson(paths.handled, handled);
+  }
   let result;
   try {
     result = await replyAsOwner({
@@ -1563,6 +1615,7 @@ async function handleChat(chat, person) {
       dealContext: dealContext(chatId),
       dealProProspect: prospect,
       channel: channelOf(chatId),
+      memory: memory.forReply(chatId),
     });
   } catch (err) {
     console.error('AI request failed:', err.message);
@@ -1639,7 +1692,7 @@ async function handleChat(chat, person) {
 
   // Emojis like a person: not the same one every message, and not on every message.
   const myRecent = recent.filter((m) => m.fromMe).slice(-8).map((m) => m.body || '');
-  const toSend = tidyEmoji(result.messages, myRecent);
+  const toSend = humanise(tidyEmoji(result.messages, myRecent));
   const since = Date.now();
   const readMs = Math.min(1200 + latest.length * 25, 6000) * (0.8 + Math.random() * 0.4); // reading their message first
   let sentAny = false;
@@ -1655,6 +1708,12 @@ async function handleChat(chat, person) {
     sentAny ||= ok;
   }
   if (!sentAny) return;
+  // Every few messages, refresh what the bot knows about this person (cheap, in the background).
+  handled[`seen:${chatId}`] = (handled[`seen:${chatId}`] || 0) + theirNew.length;
+  if (handled[`seen:${chatId}`] >= 6) {
+    handled[`seen:${chatId}`] = 0;
+    readPerson({ config, contactName: person.name, history }).then((r) => r?.summary && memory.setSummary(chatId, person.name, r.summary)).catch(() => {});
+  }
   // Any older draft for this chat is now out of date: close it, so it can't be approved and sent twice.
   let closed = false;
   for (const t of alertsByNo.values()) if (t.chatId === chatId && t.draft && !t.handled && !t.call) Object.assign(t, { handled: true, superseded: true }), (closed = true);
@@ -1736,8 +1795,10 @@ async function findChat(who) {
 // ---------- talking to the bot (Qp Homebase and the dashboard's chat) ----------
 const chatLogFile = path.join(here, `assistant${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
 const chatLog = loadJson(chatLogFile, []); // [{ at, who: 'you' | 'bot', text, via }]
-function logChat(who, text, via) {
-  chatLog.push({ at: new Date().toISOString(), who, text: String(text).slice(0, 4000), via });
+const uploadsDir = path.join(here, 'chat-uploads'); // photos you attach in the chat
+fs.mkdirSync(uploadsDir, { recursive: true });
+function logChat(who, text, via, photos = []) {
+  chatLog.push({ at: new Date().toISOString(), who, text: String(text).slice(0, 4000), via, ...(photos.length ? { photos } : {}) });
   if (chatLog.length > 200) chatLog.splice(0, chatLog.length - 200);
   saveJson(chatLogFile, chatLog);
 }
@@ -1779,18 +1840,50 @@ function localIntent(raw) {
 }
 
 /** Talk to the bot in plain English. Answers in Qp Homebase, or returns the answer (dashboard). */
-async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}) {
-  logChat('you', text, via);
+/** What the chat needs to know about anyone mentioned: their recent messages, criteria and packs. */
+async function mentionedContext(text) {
+  const t = String(text).toLowerCase();
+  const d = t.replace(/\D/g, '');
+  const people = [];
+  for (const [id, L] of Object.entries(leads)) {
+    const nm = String(L.name || '').toLowerCase();
+    if ((nm.length >= 3 && t.includes(nm)) || (d.length >= 9 && numDigits(L.number || id).endsWith(d.slice(-10)))) people.push([id, L.name]);
+  }
+  for (const m of t.matchAll(/\+?\d[\d\s]{8,}\d/g)) {
+    const who = await findChat(m[0]).catch(() => null);
+    if (who && !people.some(([id]) => id === who.chatId)) people.push([who.chatId, who.name]);
+  }
+  const out = [];
+  for (const [id, name] of people.slice(0, 2)) {
+    const L = leads[id];
+    const hist = await within(15_000, channelHistory(id, 15), []);
+    out.push(`ABOUT ${name}:\n${L ? `Pipeline: ${L.stage} · ${criteriaText(L.details || {}).replace(/\n/g, ' · ')}\n${(L.packs || []).map((p, i) => `Pack #${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${p.deals.map((x, j) => `${j + 1}. ${x.title}, ${x.area}, ${x.price}`).join(' | ')}${p.files?.full ? ' · full details (after NDA) ready' : ''}`).join('\n')}\n` : ''}${memory.person(id)?.summary ? `What you know: ${memory.person(id).summary}\n` : ''}Recent chat (latest last):\n${hist.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${clip(m.text, 200)}`).join('\n')}`);
+  }
+  return out.join('\n\n');
+}
+
+async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', images = [] } = {}) {
+  // Photos you attached are kept (to show in the chat and to send on if you ask).
+  const saved = images.slice(0, 6).map((url, i) => {
+    const m = String(url).match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);
+    if (!m) return null;
+    const file = `${Date.now()}-${i}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
+    fs.writeFileSync(path.join(uploadsDir, file), Buffer.from(m[2], 'base64'));
+    return file;
+  }).filter(Boolean);
+  const history = chatLog.slice(-12).map((m) => `${m.who === 'you' ? 'OWNER' : 'YOU'}: ${clip(m.text, 300)}${m.photos ? ` [${m.photos.length} photo(s)]` : ''}`).join('\n');
+  logChat('you', text, via, saved);
   const say = async (msg) => {
     logChat('bot', msg, via);
     return reply(msg);
   };
   // Simple commands are done straight away; anything else goes to OpenAI.
-  let res = quoted ? null : localIntent(text);
+  let res = quoted || images.length ? null : localIntent(text);
   let note = '';
   if (!res) {
     try {
-      res = await controlAssistant({ config, message: text, quoted, state: assistantState() });
+      const context = await mentionedContext(`${text} ${quoted || ''}`).catch(() => '');
+      res = await controlAssistant({ config, message: text, quoted, state: `${assistantState()}${memory.instructions().length ? `\n\nYOUR STANDING INSTRUCTIONS: ${memory.instructions().map((i) => i.text).join(' | ')}` : ''}${context ? `\n\n${context}` : ''}`, history, images: images.slice(0, 6) });
     } catch (err) {
       res = localIntent(text);
       if (!res) return say(`⚠️ The AI isn't answering right now (${err.message.split('\n')[0]}), so I can only do the basics: pause, resume, run messages, status, approve 12, skip 12, set my name to …. Run Diagnostics shows what's wrong.`);
@@ -1805,7 +1898,7 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}
   const done = [];
   for (const a of res.actions || []) {
     try {
-      const out = await runAction(a);
+      const out = await runAction(a, { images: images.slice(0, 6) });
       if (out) done.push(out);
     } catch (err) {
       done.push(`⚠️ ${err.message}`);
@@ -1821,7 +1914,33 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp' } = {}
 }
 
 /** Carry out one thing the owner asked for in plain English. Returns a short note of what happened. */
-async function runAction(a) {
+/** Send a photo (data: URL) to a chat on WhatsApp or LinkedIn. */
+async function sendImage(chatId, dataUrl, caption = '', name = 'photo') {
+  const m = String(dataUrl).match(/^data:(image\/[a-z+]+);base64,(.+)$/);
+  if (!m) throw new Error('not a photo');
+  const ext = m[1].split('/')[1].replace('jpeg', 'jpg');
+  if (channelOf(chatId) === 'linkedin') {
+    const file = path.join(uploadsDir, `${name}-${Date.now()}.${ext}`);
+    fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+    return linkedin.chat(chatId).sendFile(file);
+  }
+  botMedia.add(chatId);
+  return client.sendMessage(chatId, new MessageMedia(m[1], m[2], `${name}.${ext}`), caption ? { caption } : {});
+}
+
+/** Photos of the deals in a client's latest pack (from the pack file), grouped by deal. */
+function packPhotos(chatId) {
+  const L = leads[chatId];
+  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  if (!pack) return null;
+  const file = [pack.files.full, pack.files.client].find((f) => f && /\.html$/.test(f) && fs.existsSync(path.join(paths.packsDir, f)));
+  if (!file) return null;
+  const html = fs.readFileSync(path.join(paths.packsDir, file), 'utf8');
+  const seen = new Set();
+  return html.split('class="acts"').map((part) => [...part.matchAll(/src="(data:image\/[a-z+]+;base64,[^"]+)"/g)].map((x) => x[1]).filter((u) => !seen.has(u) && seen.add(u)));
+}
+
+async function runAction(a, ctx = {}) {
   const target = a.n ? alertsByNo.get(a.n) : null;
   switch (a.type) {
     case 'pause':
@@ -1848,6 +1967,35 @@ async function runAction(a) {
       const contact = await within(10_000, (await getChat(who.chatId)).getContact(), null);
       scheduleReply(who.chatId, { dueAt: Date.now() + 3000, name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false });
       return `answering ${who.name} now (reading the chat first)`;
+    }
+    case 'remember': {
+      const who = a.person ? await findChat(a.person) : null;
+      if (a.person && !who) throw new Error(`I couldn't find ${a.person}.`);
+      memory.remember(a.text, who?.chatId || null, who?.name || '');
+      return who ? `noted about ${who.name}: "${clip(a.text, 120)}"` : `I'll always remember: "${clip(a.text, 120)}"`;
+    }
+    case 'forget': {
+      const n = memory.forget(a.text);
+      return n ? `forgot ${n} rule(s) about "${clip(a.text, 60)}"` : `nothing saved matched "${clip(a.text, 60)}"`;
+    }
+    case 'send_attached_photos': {
+      if (!ctx.images?.length) throw new Error('Attach the photo(s) to your message first.');
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find ${a.person}.`);
+      for (const [i, img] of ctx.images.entries()) await sendImage(who.chatId, img, i === 0 ? a.text : '');
+      return `sent ${ctx.images.length} photo(s) to ${who.name}`;
+    }
+    case 'send_property_photos': {
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find ${a.person}.`);
+      const groups = packPhotos(who.chatId);
+      if (!groups?.some((g) => g.length)) throw new Error(`I don't have photos from a deal pack for ${who.name}.`);
+      const pick = a.n && groups[a.n - 1]?.length ? groups[a.n - 1] : groups.flat();
+      const photos = pick.slice(0, 6);
+      const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them ${photos.length} more photos of ${a.n ? `deal ${a.n}` : 'the properties'} from their deal pack. One short line.` }).catch(() => null)) || 'here are some more photos';
+      await sendText(who.chatId, note);
+      for (const img of photos) await sendImage(who.chatId, img, '', 'property');
+      return `sent ${who.name} ${photos.length} photo(s)${a.n ? ` of deal ${a.n}` : ''}`;
     }
     case 'send_full_details': {
       const who = await findChat(a.person);
@@ -2029,6 +2177,8 @@ async function answer(target, rawText) {
   if (!approved) {
     addSample(style, target.chatId, chat.name, { them: lastFromThem.get(target.chatId) ?? null, me: text });
     saveStyleSoon();
+    // You changed the bot's draft: remember what it wrote and what you sent instead, to learn from.
+    if (target.draft?.length) memory.correction({ chatName: target.name, them: target.latest || '', draft: target.draft.join(' / '), final: text });
   }
   activity.log('approved', `${approved ? 'Approved draft' : 'Your reply'} sent to ${target.name}: ${toSend.join(' / ')}`, { chatId: target.chatId });
   await tellMe(`${approved ? 'Draft approved and sent' : 'Sent'} to ${target.name}.`);
@@ -2309,10 +2459,11 @@ const dashboardApi = {
       throw new HttpError(409, err.message);
     }
   },
-  async ask(text) {
-    const t = String(text || '').trim().slice(0, 2000);
+  async ask(text, images = []) {
+    const pics = (Array.isArray(images) ? images : []).filter((u) => /^data:image\/(jpeg|png|webp);base64,/.test(String(u))).slice(0, 6);
+    const t = String(text || '').trim().slice(0, 2000) || (pics.length ? '(photo attached)' : '');
     if (!t) throw new HttpError(400, 'Type something.');
-    const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard' });
+    const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard', images: pics });
     return { reply: answer || 'Done.', log: chatLog.slice(-60) };
   },
   askHistory() {
@@ -2405,12 +2556,13 @@ const dashboardApi = {
   },
 
   async chat(chatId) {
-    if (waStatus !== 'ready' && !String(chatId).startsWith('li:')) throw new HttpError(409, 'WhatsApp is not connected yet.');
+    if (waStatus !== 'ready' && !String(chatId).startsWith('li:')) return { name: leads[chatId]?.name || '', messages: [], note: "WhatsApp isn't connected right now, so the conversation can't be loaded here. Use \"Open in WhatsApp\" to see it in the app." };
     if (!/^([\w.-]+@(c\.us|lid|g\.us)|li:[\w=%.-]+)$/.test(chatId)) throw new HttpError(400, 'Unknown chat');
-    if (channelOf(chatId) === 'linkedin' && linkedin.status().state !== 'ready') return { name: leads[chatId]?.name || '', messages: [] };
+    if (channelOf(chatId) === 'linkedin' && linkedin.status().state !== 'ready') return { name: leads[chatId]?.name || '', messages: [], note: "LinkedIn isn't connected right now. Use \"Open in LinkedIn\" to see the conversation there." };
     const chat = await getChat(chatId).catch(() => null);
     if (!chat) return { name: leads[chatId]?.name || '', messages: [] };
-    const msgs = await chat.fetchMessages({ limit: 40 });
+    const msgs = await within(30_000, chat.fetchMessages({ limit: 40 }), null);
+    if (!msgs) return { name: chat.name, messages: [], note: "The conversation didn't load in time. Try again, or use \"Open in WhatsApp\"." };
     return { name: chat.name, messages: msgs.map((m) => ({ fromMe: m.fromMe, text: describe(m), at: fmtTime(m.timestamp) })) };
   },
 
@@ -2506,6 +2658,10 @@ const dashboardApi = {
     return { ok: true };
   },
 
+  uploadPath(name) {
+    const file = path.basename(String(name));
+    return /^[\w-]+\.(jpg|png|webp)$/.test(file) ? path.join(uploadsDir, file) : null;
+  },
   packPath(name) {
     const file = path.basename(String(name));
     return /\.(pdf|html)$/.test(file) ? path.join(paths.packsDir, file) : null;

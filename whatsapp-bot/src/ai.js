@@ -21,14 +21,14 @@ const hasOpenAIKey = () => (process.env.OPENAI_API_KEY || '').startsWith('sk-');
 /** Usage so far (shown on the dashboard): calls per provider since the bot started. */
 export const aiUsage = { claude: 0, openai: 0, claudeFailures: 0, lastError: null, since: new Date().toISOString(), claudeEquivUsd: 0, openaiTokens: 0 };
 
-async function callOpenAI({ model, effort, system, prompt, maxTokens, schema }) {
+async function callOpenAI({ model, effort, system, prompt, maxTokens, schema, images = [] }) {
   const response = await getClient().chat.completions.create({
     model,
     max_completion_tokens: maxTokens,
     reasoning_effort: effort,
     messages: [
       { role: 'system', content: system },
-      { role: 'user', content: prompt },
+      { role: 'user', content: images.length ? [{ type: 'text', text: prompt }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] : prompt },
     ],
     ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'result', strict: true, schema } } } : {}),
   });
@@ -42,9 +42,11 @@ async function callOpenAI({ model, effort, system, prompt, maxTokens, schema }) 
 }
 
 /** One answer from Claude (your subscription), with no tools, plugins or settings loaded: just the question. */
-function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000 }) {
+function callClaude({ config, model, system, prompt, schema, images = [], timeoutMs = 120_000 }) {
   const bin = config.broker?.claudePath || 'claude';
-  const args = ['-p', '--output-format', 'json', '--no-session-persistence', '--model', model, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--system-prompt', system];
+  // Photos are sent as image blocks, which needs the streaming input format.
+  const streaming = images.length > 0;
+  const args = ['-p', '--output-format', streaming ? 'stream-json' : 'json', ...(streaming ? ['--verbose', '--input-format', 'stream-json'] : []), '--no-session-persistence', '--model', model, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--system-prompt', system];
   if (schema) args.push('--json-schema', JSON.stringify(schema));
   return new Promise((resolve, reject) => {
     let child;
@@ -66,7 +68,8 @@ function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000
       clearTimeout(timer);
       let res;
       try {
-        res = JSON.parse(out);
+        res = streaming ? out.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } }).find((e) => e.type === 'result') : JSON.parse(out);
+        if (!res) throw new Error('no result');
       } catch {
         return reject(new Error((errOut || out || 'Claude gave no answer').trim().split('\n').slice(-1)[0].slice(0, 300)));
       }
@@ -76,7 +79,10 @@ function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000
       if (schema) return resolve(res.structured_output ?? (() => { try { return JSON.parse(res.result); } catch { return null; } })());
       resolve(String(res.result ?? '').trim() || null);
     });
-    child.stdin.end(prompt);
+    if (streaming) {
+      const content = [...images.map((url) => { const m = String(url).match(/^data:(image\/[a-z+]+);base64,(.+)$/); return m ? { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } } : null; }).filter(Boolean), { type: 'text', text: prompt }];
+      child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+    } else child.stdin.end(prompt);
   });
 }
 
@@ -84,30 +90,30 @@ function callClaude({ config, model, system, prompt, schema, timeoutMs = 120_000
  * Ask the AI. tier "light" = small jobs (short notes, summaries, matching) on a faster, lighter
  * model; "main" = replies to people and understanding you.
  */
-async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, tier = 'main' }) {
+async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, tier = 'main', images = [] }) {
   const ai = config.ai ?? {};
   const provider = (ai.provider || 'openai').toLowerCase();
   if (provider === 'claude') {
     const model = tier === 'light' ? ai.claudeLightModel || 'haiku' : ai.claudeModel || 'sonnet';
     try {
-      return await callClaude({ config, model, system, prompt, schema });
+      return await callClaude({ config, model, system, prompt, schema, images });
     } catch (err) {
       aiUsage.claudeFailures++;
       aiUsage.lastError = `Claude: ${err.message}`;
       // Only fall back to OpenAI (cheap model) when Claude can't answer and you've allowed it.
       if (ai.openaiFallback === false || !hasOpenAIKey()) throw err;
       console.error(`Claude couldn't answer (${err.message}); using OpenAI ${ai.fallbackModel || 'gpt-5-mini'} for this one`);
-      return callOpenAI({ model: ai.fallbackModel || 'gpt-5-mini', effort: 'low', system, prompt, maxTokens: maxTokens * 4, schema });
+      return callOpenAI({ model: ai.fallbackModel || 'gpt-5-mini', effort: 'low', system, prompt, maxTokens: maxTokens * 4, schema, images });
     }
   }
   // OpenAI first. If it can't answer (out of credit, key rejected, down), the same question goes
   // straight to your Claude subscription, so nobody waits for a reply.
-  const options = { effort: effort || ai.effort || 'low', system, prompt, maxTokens: maxTokens * 4, schema };
+  const options = { effort: effort || ai.effort || 'low', system, prompt, maxTokens: maxTokens * 4, schema, images };
   const main = tier === 'light' ? ai.lightModel || 'gpt-5-mini' : ai.model || 'gpt-5-mini';
   const useClaude = async (why) => {
     if (ai.claudeFallback === false) throw new Error(why);
     const model = tier === 'light' ? ai.claudeLightModel || 'haiku' : ai.claudeModel || 'sonnet';
-    return callClaude({ config, model, system, prompt, schema });
+    return callClaude({ config, model, system, prompt, schema, images });
   };
   if (!hasOpenAIKey()) return useClaude('No OpenAI key set');
   if (Date.now() < openaiPausedUntil) return useClaude(aiUsage.lastError || 'OpenAI unavailable');
@@ -292,7 +298,7 @@ export { LEAD_FIELDS };
  * Decide what to do with the latest message in a chat, written in the owner's style.
  * Returns { action: "reply" | "hold" | "notify", messages, reason, topic, about, suggestedReply, lead }.
  */
-export async function replyAsOwner({ config, styleGuide, contactName, contactExamples, generalExamples, history, dealContext = '', dealProProspect = false, channel = 'whatsapp' }) {
+export async function replyAsOwner({ config, styleGuide, contactName, contactExamples, generalExamples, history, dealContext = '', dealProProspect = false, channel = 'whatsapp', memory = '' }) {
   const transcript = history.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${m.text}`).join('\n');
   const examples = (list) => list.map((s) => `${s.them ? `THEM: ${s.them}\n` : ''}ME: ${s.me}`).join('\n---\n');
   const notifyTopics = config.notifyTopics ?? [];
@@ -311,6 +317,8 @@ Rules for writing:
 - Talk to this person the way ME talks to them in the examples, not the way you'd talk to anyone else.
 - If ME usually splits a reply into several short messages, return several; otherwise return one.
 - Never sound like an assistant. No "Sure!", "Certainly", "I hope this helps", no explaining.
+- Keep it SHORT and human, like a busy person texting from their phone: usually ONE message, at most two. Each message under about 25 words, except when you're actually solving their property problem (finance, refurb, licensing, planning, numbers, next steps), where up to about 60 words is fine, still in texting style. Ask ONE question at a time, never a list of questions. Don't repeat back what they said, don't over-thank, don't summarise. Don't re-ask anything they've already answered in the chat.
+- Never use the long dash "—", bullet points, "Quick Q", "Quick question", "Perfect, thanks for that", "Just to confirm", "I hope this helps" or anything that sounds like a customer-service bot.
 - Emojis: use them the way ME really does, which is far less than you think. Most messages have none. At most one emoji in the whole reply, never the same emoji ME used in the last few messages of this chat, and never one stuck on the end of every sentence. When unsure, leave it out.
 - Vary how you start and phrase things; don't repeat openers ("Ah okay", "Nice one") ME already used in this chat.
 ${notifyTopics.length ? `
@@ -331,7 +339,7 @@ BE A PROBLEM SOLVER. When they bring a problem or a question, try to actually so
 CALLS: if they want a call or meeting, fill in "callRequest" (work out the date from TODAY below). ${config.ownerName} confirms every call personally, so your reply (action "reply") is a DRAFT ${config.ownerName} approves: if they gave a day and time, confirm it naturally ("Saturday at 2pm works, speak then"); if not, ask what day and time suit them. Never confirm a call without it being approved.
 TODAY: ${new Date().toLocaleString('en-GB', { timeZone: 'Europe/London', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} (UK time).
 
-Always fill in "lead" with what this person has told you across the whole conversation about the property they want, and "role", "investorProfile" and "seeking" with what they've told you about investing or needing investment.${dealContext ? `\n\nWHERE THINGS STAND WITH THIS PERSON:\n${dealContext}` : ''}`;
+${memory ? `${memory}\n\n` : ''}Always fill in "lead" with what this person has told you across the whole conversation about the property they want, and "role", "investorProfile" and "seeking" with what they've told you about investing or needing investment.${dealContext ? `\n\nWHERE THINGS STAND WITH THIS PERSON:\n${dealContext}` : ''}`;
 
   const prompt = `${contactExamples.length ? `How ME usually texts ${contactName}:\n${examples(contactExamples)}\n\n` : ''}More examples of how ME texts other people:
 ${examples(generalExamples)}
@@ -479,7 +487,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -499,12 +507,16 @@ const CONTROL_SCHEMA = {
  * The owner texting the bot in plain English in Qp Homebase ("pause for an hour", "reply to
  * everyone you missed", "send Elena's draft", "who's waiting on me?"). Returns { reply, actions }.
  */
-export async function controlAssistant({ config, message, quoted, state }) {
+export async function controlAssistant({ config, message, quoted, state, history = '', images = [] }) {
   const system = `You are the assistant inside ${config.ownerName}'s WhatsApp and LinkedIn bot. ${config.ownerName} talks to you in the "${config.homebaseChat || 'Qp Homebase'}" WhatsApp group in plain English. Work out what they want, choose the actions to do it, and write a short reply.
 
 What the actions do:
 - pause / resume: stop / restart all automatic replies. "resume" also catches up on anything missed.
 - answer_chat: make the bot open that person's chat, read the conversation and reply to their latest message(s) right now, in the owner's style ("respond to Mei", "reply to +44 7404 942574", "answer the unknown user"). One action per person. "person" = their name or number exactly as the owner wrote it.
+- send_attached_photos: send the photo(s) the owner attached to this message to "person" (text = an optional caption, exact words).
+- send_property_photos: send "person" more photos of the properties from their latest deal pack (n = deal number if they name one, else 0), with a short note in the owner's style.
+- remember: save something to always keep in mind. person = who it's about (empty for a general rule, e.g. "always mention Deal Pro to agents"); text = the fact or rule, written clearly.
+- forget: stop following a saved rule or fact; text = words from it.
 - send_full_details: after a client has signed the NDA, send them the full details (addresses, listings, evidence) of their latest deal pack ("send Mei the full details"). n = pack number if they name one, else 0.
 - catch_up: "run messages" — go back through every chat and answer anything that hasn't been answered (missed, unread, marked unread, archived, while paused or off).
 - include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
@@ -515,6 +527,35 @@ What the actions do:
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
 NEVER say you are doing, have done or will do something unless you include the action that does it. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.
 Several actions can go in one go ("resume and include +44…" = resume + include). If they quote an alert, use its number. Use the state below to find numbers and names. If it's only a question, answer it from the state with no actions. If it's unclear who they mean, ask instead of guessing. Never invent people, drafts or numbers. No markdown headers; WhatsApp *bold* is fine.`;
-  const prompt = `CURRENT STATE:\n${state}\n\n${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
-  return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 2000 });
+  const prompt = `CURRENT STATE:\n${state}\n\n${history ? `YOUR CONVERSATION WITH ${config.ownerName.toUpperCase()} SO FAR (latest last; use it to understand follow-ups like "I didn't ask that" or "do it now"):\n${history}\n\n` : ''}${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${images.length ? `THEY ATTACHED ${images.length} PHOTO(S) (shown to you). Look at them: they may be a screenshot to read, or photos to send to someone.\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
+  return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 2000, images });
+}
+
+/**
+ * Makes a reply look typed by a person: no long dashes, at most two short messages.
+ */
+export function humanise(messages) {
+  const out = messages
+    .map((m) => String(m).replace(/\s*—\s*/g, ', ').replace(/\s*–\s*/g, ' - ').replace(/^(quick q(uestion)?|just to confirm)[,:]?\s*/i, '').replace(/,\s*,/g, ',').trim())
+    .filter(Boolean);
+  if (out.length <= 2) return out;
+  return [out[0], out.slice(1).join(' ')].map((m) => (m.length > 400 ? m.slice(0, 400).replace(/\s+\S*$/, '') : m));
+}
+
+const TOPIC_SCHEMA = {
+  type: 'object',
+  properties: { relevant: { type: 'boolean' }, why: { type: 'string', description: 'A few words.' } },
+  required: ['relevant', 'why'],
+  additionalProperties: false,
+};
+
+/**
+ * Is this conversation about deal sourcing / property / Deal Pro? (A cheap check before writing a
+ * reply, so personal chats and anything unrelated are left alone.)
+ */
+export async function isAboutDeals({ config, history }) {
+  const transcript = history.slice(-10).map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${m.text}`).join('\n');
+  const system = `${config.ownerName || 'The owner'} is a UK property deal sourcer and runs Deal Pro (a property deal-finding platform). Decide if the latest messages from THEM are about property in a business sense: deals, investing, deal sourcing, rentals or rooms to rent, rent-to-rent, serviced accommodation, buying/selling property, landlords, property finance, investors, JVs, or Deal Pro. Personal chat, family, friends, other businesses, spam and general small talk are NOT relevant.`;
+  const r = await ask({ config, system, prompt: `${transcript}\n\nIs this relevant?`, schema: TOPIC_SCHEMA, maxTokens: 300, tier: 'light' });
+  return r ? r.relevant : true;
 }

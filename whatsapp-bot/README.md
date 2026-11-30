@@ -384,9 +384,18 @@ Deal searches always use your Claude subscription (Sonnet). The dashboard's **AI
 
 To use Claude first and OpenAI as the backup instead, set `"ai": { "provider": "claude" }`.
 
+## Memory and learning
+
+The bot adapts as you use it (kept on this Mac in `memory.business.json`):
+- **It learns from your corrections.** When you change a draft before sending (or send your own words instead), it saves what it wrote next to what you sent, and writes like your version from then on.
+- **It remembers what you tell it.** "remember Raul is a cash buyer", "always mention Deal Pro to letting agents". Say "forget …" to drop one.
+- **It keeps short notes on each client**, refreshed every few messages, and keeps learning your texting style from every message you send yourself.
+
+Replies are short and human (usually one message, one question at a time), and it only answers chats about deal sourcing, property or Deal Pro: anything else, and anyone labelled **Skip**, is left for you.
+
 ## Talking to the bot (in Qp Homebase, or "Ask the bot" on the dashboard)
 
-Just text it in plain English. OpenAI works out what you mean and does it, for example:
+Just text it in plain English, or attach photos in the dashboard chat (📎, paste or drag). It remembers the conversation and reads the chat of anyone you mention. For example:
 
 - "run messages" (or the **Run Messages** button at the top of the dashboard): goes through every chat from the last 7 days (unread, marked unread, archived, or simply not answered) and replies wherever it should, then shows what it found
 
@@ -398,6 +407,8 @@ Just text it in plain English. OpenAI works out what you mean and does it, for e
 - "stop replying to Mum" / "you can reply to +44 7763 349435 again"
 - "who's waiting on me?" / "how's the pipeline looking?"
 - "run a new search for Daniel"
+- "send this to Mei" (with a photo attached) · "send Mei more photos of deal 2"
+- "send Raul the full details" (after the NDA) · "remember Raul is a cash buyer"
 
 Swipe-replying to an alert with your own words still sends those words to the person.
 

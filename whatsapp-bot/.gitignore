@@ -31,3 +31,6 @@ mailbox/.netlify/
 .wa-host*.json
 wa-host*.log
 assistant*.json
+backups/
+chat-uploads/
+memory*.json
