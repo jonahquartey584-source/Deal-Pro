@@ -1,0 +1,501 @@
+<title>Deal Pro Bot Fix-it Handbook</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a service manual. Sticky contents rail on wide screens, one entry per Diagnostics check, each with symptom, cause and numbered fix steps. */
+:root {
+  --bg: #f5f7f6; --surface: #ffffff; --ink: #17211e; --muted: #5a6964; --line: #dbe3e0;
+  --accent: #0d6b57; --accent-soft: #e1f0eb; --code-bg: #eef2f1;
+  --ok: #1d7a46; --warn: #a76300; --bad: #b3261e; --warn-soft: #fbf0dd; --bad-soft: #fbe5e3;
+  --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111816; --surface: #18211e; --ink: #e4ece9; --muted: #98a8a2; --line: #2b3733;
+  --accent: #5cc5a8; --accent-soft: #1b3a32; --code-bg: #0c1210;
+  --ok: #5fcf8d; --warn: #f0b45a; --bad: #ff8a80; --warn-soft: #3a2c14; --bad-soft: #3c1d1a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111816; --surface: #18211e; --ink: #e4ece9; --muted: #98a8a2; --line: #2b3733;
+  --accent: #5cc5a8; --accent-soft: #1b3a32; --code-bg: #0c1210;
+  --ok: #5fcf8d; --warn: #f0b45a; --bad: #ff8a80; --warn-soft: #3a2c14; --bad-soft: #3c1d1a; color-scheme: dark }
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 16px }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--body); margin: 0 }
+.wrap { max-width: 1120px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 40px }
+@media (max-width: 820px) { .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px } nav.toc { position: static !important; max-height: none !important } }
+header.top { grid-column: 1 / -1; display: grid; gap: 10px; border-bottom: 2px solid var(--ink); padding-bottom: 20px }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent) }
+h1 { font: 800 clamp(28px, 5vw, 44px)/1.05 var(--display); margin: 0; letter-spacing: -.01em; text-wrap: balance }
+.lede { max-width: 66ch; color: var(--muted); margin: 0 }
+.how { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted) }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px }
+.dot.ok { background: var(--ok) } .dot.warn { background: var(--warn) } .dot.bad { background: var(--bad) }
+nav.toc { position: sticky; top: 16px; align-self: start; max-height: calc(100vh - 32px); overflow: auto; font-size: 13.5px }
+nav.toc input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); margin-bottom: 14px }
+nav.toc input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px }
+nav.toc a { color: var(--ink); text-decoration: none; display: block; padding: 3px 8px; border-radius: 4px }
+nav.toc a:hover, nav.toc a:focus-visible { background: var(--accent-soft); color: var(--accent); outline: none }
+nav.toc .grp { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 12px 8px 4px }
+main { min-width: 0; display: grid; gap: 44px }
+section > h2 { font: 800 22px/1.2 var(--display); margin: 0 0 6px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap }
+section > h2 .area { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted) }
+section > p.intro { margin: 0 0 16px; color: var(--muted); max-width: 70ch }
+.entries { display: grid; gap: 12px }
+article { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: grid; gap: 8px; min-width: 0 }
+article:target { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+article h3 { font: 600 16px/1.3 var(--body); margin: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap }
+.tag { font: 500 11px/1 var(--mono); padding: 4px 7px; border-radius: 4px; white-space: nowrap }
+.tag.bad { background: var(--bad-soft); color: var(--bad) } .tag.warn { background: var(--warn-soft); color: var(--warn) }
+.says { font-size: 13.5px; color: var(--muted); margin: 0 }
+.says b { color: var(--ink); font-weight: 500 }
+article ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 4px }
+article p { margin: 0 }
+.btnname { font-weight: 600; white-space: nowrap }
+code { font: 13px var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere }
+.cmd { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: var(--code-bg); overflow: hidden; margin: 2px 0 }
+.cmd pre { margin: 0; padding: 9px 12px; font: 13px/1.5 var(--mono); overflow-x: auto; flex: 1; min-width: 0 }
+.cmd button { font: 500 12px var(--body); border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--accent); padding: 0 12px; cursor: pointer }
+.cmd button:hover, .cmd button:focus-visible { background: var(--accent-soft); outline: none }
+.note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 6px 6px 0; font-size: 14px }
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 520px }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top }
+th { font: 500 11px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted) }
+tr:last-child td { border-bottom: 0 }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap }
+.hidden-by-search { display: none }
+.empty-search { color: var(--muted); font-style: italic }
+footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 14px }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.5</span>
+    <h1>Fix-it handbook</h1>
+    <p class="lede">Run Diagnostics on the dashboard (localhost:4322 → Diagnostics). Every check that isn't green has an entry here with the same name. Find it, follow the steps in order, then press <span class="btnname">Run Diagnostics</span> again to confirm it's fixed.</p>
+    <div class="how"><span><span class="dot ok"></span>Green: working</span><span><span class="dot warn"></span>Amber: working, worth a look</span><span><span class="dot bad"></span>Red: broken, fix first</span></div>
+  </header>
+
+  <nav class="toc" aria-label="Contents">
+    <label for="q" class="eyebrow" style="display:block;margin-bottom:6px">Search the fixes</label>
+    <input id="q" type="search" placeholder="e.g. QR, credit, LinkedIn" autocomplete="off">
+    <ol>
+      <li class="grp">Start here</li>
+      <li><a href="#first-steps">First three things to try</a></li>
+      <li><a href="#commands">Terminal commands</a></li>
+      <li class="grp">Diagnostics checks</li>
+      <li><a href="#computer">Computer</a></li>
+      <li><a href="#whatsapp">WhatsApp</a></li>
+      <li><a href="#ai">AI (replies and chat)</a></li>
+      <li><a href="#search">Claude (deal search)</a></li>
+      <li><a href="#homebase">Qp Homebase planner</a></li>
+      <li><a href="#linkedin">LinkedIn</a></li>
+      <li><a href="#settings">Settings</a></li>
+      <li class="grp">Other problems</li>
+      <li><a href="#credits">Claude credits running out</a></li>
+      <li><a href="#behaviour">Bot behaving wrongly</a></li>
+      <li><a href="#data">Missing clients or data</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <section id="first-steps">
+      <h2>First three things to try</h2>
+      <p class="intro">Most problems clear with one of these. Try them in order before working through a specific entry.</p>
+      <div class="entries">
+        <article>
+          <h3>1. Press the Fix button next to the check</h3>
+          <p>Many red checks have a button beside them (<span class="btnname">Restart WhatsApp</span>, <span class="btnname">Clear stuck searches</span>, <span class="btnname">Relearn style</span>, <span class="btnname">Set name</span>). Press it, wait 30 seconds, then run Diagnostics again.</p>
+        </article>
+        <article>
+          <h3>2. Restart the bot</h3>
+          <p>In the Terminal window running the bot, press <code>Ctrl</code>+<code>C</code>. Then start it again:</p>
+          <div class="cmd"><pre>cd ~/whatsapp-bot && npm run show -- business</pre><button type="button">Copy</button></div>
+          <p>WhatsApp stays linked through a restart. You should not need to scan the QR code again.</p>
+        </article>
+        <article>
+          <h3>3. Update to the latest version</h3>
+          <p>Stop the bot (<code>Ctrl</code>+<code>C</code>), update, then start it again. Updates back up your data to <code>backups/</code> first and never overwrite your clients, settings or chats.</p>
+          <div class="cmd"><pre>cd ~/whatsapp-bot && npm run update</pre><button type="button">Copy</button></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="computer">
+      <h2><span class="area">Area</span> Computer</h2>
+      <p class="intro">The Mac the bot runs on.</p>
+      <div class="entries">
+        <article id="node-js">
+          <h3>Node.js <span class="tag bad">red</span></h3>
+          <p class="says">Shows <b>Version 18…</b> or lower. The bot needs Node 20 or newer.</p>
+          <ol class="steps">
+            <li>Download the LTS installer from nodejs.org and install it.</li>
+            <li>Close Terminal completely, open a new window, and check with <code>node -v</code>.</li>
+            <li>Start the bot again.</li>
+          </ol>
+        </article>
+        <article id="bot-folder-can-be-written-to">
+          <h3>Bot folder can be written to <span class="tag bad">red</span></h3>
+          <p class="says">The bot can't save clients, chats or settings. Usually the folder sits somewhere protected (Desktop on iCloud, Downloads, an external drive).</p>
+          <ol class="steps">
+            <li>Stop the bot.</li>
+            <li>Move the <code>whatsapp-bot</code> folder straight into your home folder so it is <code>~/whatsapp-bot</code>.</li>
+            <li>If the disk is full, free some space. Then start the bot again.</li>
+          </ol>
+        </article>
+        <article id="browser-for-whatsapp">
+          <h3>Browser for WhatsApp <span class="tag bad">red</span></h3>
+          <p class="says">The hidden Chrome that runs WhatsApp isn't running. Only shown when the separate WhatsApp connection is turned off.</p>
+          <ol class="steps">
+            <li>Press <span class="btnname">Restart WhatsApp</span>.</li>
+            <li>If it stays red, reinstall the browser, then restart the bot:</li>
+          </ol>
+          <div class="cmd"><pre>cd ~/whatsapp-bot && npx puppeteer browsers install chrome</pre><button type="button">Copy</button></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="whatsapp">
+      <h2><span class="area">Area</span> WhatsApp</h2>
+      <p class="intro">WhatsApp runs in its own background process, so it stays signed in when the bot restarts or updates.</p>
+      <div class="entries">
+        <article id="connection">
+          <h3>Connection <span class="tag bad">red</span></h3>
+          <p class="says">What it says tells you what to do:</p>
+          <ul style="margin:0;padding-left:20px;display:grid;gap:6px">
+            <li><b>Waiting for you to scan the QR code</b>: the phone unlinked the bot. On your phone open WhatsApp Business → Settings → Linked devices → Link a device, and scan the QR code on the dashboard Overview.</li>
+            <li><b>Starting…</b> or <b>Linking…</b> for more than 3 minutes: press <span class="btnname">Restart WhatsApp</span>. The bot also retries on its own after 3 minutes.</li>
+            <li><b>Disconnected</b>, or <b>last problem: The browser is already running</b>: an old Chrome is holding the WhatsApp profile. Stop the bot, run the command below, then start the bot.</li>
+          </ul>
+          <div class="cmd"><pre>cd ~/whatsapp-bot && npm run stop-whatsapp -- business</pre><button type="button">Copy</button></div>
+          <p class="note">If you keep being asked to scan: keep the phone online and charged, don't remove the bot under Linked devices, and don't open WhatsApp Web for the same number in another browser. WhatsApp unlinks devices it hasn't heard from for about 14 days.</p>
+        </article>
+        <article id="chats-loading">
+          <h3>Chats loading <span class="tag bad">red</span></h3>
+          <p class="says">Connected, but the chat list didn't load in 30 seconds, so the bot can't read messages.</p>
+          <ol class="steps">
+            <li>Press <span class="btnname">Restart WhatsApp</span> and wait about 30 seconds.</li>
+            <li>Still red: stop the bot, run <code>npm run stop-whatsapp -- business</code>, then start the bot again. You won't need to scan.</li>
+            <li>After it's back, press <span class="btnname">Run messages</span> on the Overview to answer anything missed. The bot also does this by itself on every start.</li>
+          </ol>
+        </article>
+        <article id="homebase-chat">
+          <h3>Homebase chat "Qp Homebase" <span class="tag bad">red</span></h3>
+          <p class="says">The group where the bot sends approvals and alerts wasn't found, so alerts go to your "Message yourself" chat instead.</p>
+          <ol class="steps">
+            <li>In WhatsApp Business, create a group named exactly <code>Qp Homebase</code> (same spelling and capitals) with your business number in it.</li>
+            <li>Press <span class="btnname">Restart WhatsApp</span>.</li>
+          </ol>
+        </article>
+        <article id="alerts-to-your-personal-whatsapp">
+          <h3>Alerts to your personal WhatsApp <span class="tag bad">red</span></h3>
+          <p class="says">Only in the official Cloud API mode (off by default). No number is set for alerts.</p>
+          <ol class="steps">
+            <li>Open <code>config.business.json</code> and set <code>"cloud": { "ownerNumber": "+44…" }</code> to your personal number.</li>
+            <li>Restart the bot.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="ai">
+      <h2><span class="area">Area</span> AI (replies and chat)</h2>
+      <p class="intro">Replies, the dashboard chat and draft rewrites use OpenAI first. If OpenAI fails or runs out of credit, your Claude subscription takes over straight away.</p>
+      <div class="entries">
+        <article id="ai-answering">
+          <h3>OpenAI answering / Claude subscription answering <span class="tag bad">red</span></h3>
+          <p class="says">The test question got no answer from either AI. Replies wait in the queue until this is fixed; nothing is lost.</p>
+          <ol class="steps">
+            <li>Read the error shown. <b>401 / invalid key</b>: replace the key (next entry). <b>429 / quota / insufficient</b>: top up OpenAI.</li>
+            <li>Check the Claude backup is signed in (see <a href="#signed-in-to-your-claude-account">Signed in to your Claude account</a>).</li>
+            <li>Check the Mac has internet, then run Diagnostics again.</li>
+          </ol>
+        </article>
+        <article id="openai-first-choice">
+          <h3>OpenAI (first choice) <span class="tag warn">amber</span></h3>
+          <p class="says"><b>No OpenAI key set</b> or <b>Not answering (…)</b>. Claude is covering, which uses your subscription faster.</p>
+          <ol class="steps">
+            <li>Out of credit: top up at platform.openai.com → Settings → Billing. The bot tries OpenAI again every 30 minutes on its own.</li>
+            <li>Key expired or missing: create a new key at platform.openai.com → API keys, then save it in Terminal (paste your key between the quotes):</li>
+          </ol>
+          <div class="cmd"><pre>sed -i '' '/OPENAI_API_KEY/d' ~/.zshrc; echo 'export OPENAI_API_KEY="paste-your-key-here"' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div>
+          <p>Then restart the bot from that same Terminal window. Never paste the key into a chat.</p>
+        </article>
+        <article id="claude-subscription-backup">
+          <h3>Claude subscription (backup) <span class="tag warn">amber</span></h3>
+          <p class="says">Claude Code isn't signed in, so nothing answers if OpenAI runs out. Or it's switched off in the settings.</p>
+          <ol class="steps">
+            <li>Sign in: see <a href="#signed-in-to-your-claude-account">Signed in to your Claude account</a>.</li>
+            <li>If it says <b>Off</b>: in <code>config.business.json</code> set <code>"ai": { "claudeFallback": true }</code> and restart.</li>
+          </ol>
+        </article>
+        <article id="backup-if-claude-is-unavailable">
+          <h3>Backup if Claude is unavailable <span class="tag warn">amber</span></h3>
+          <p class="says">Only when Claude is set as the first choice. No OpenAI key, so replies wait if your Claude limit is reached.</p>
+          <ol class="steps">
+            <li>Add an OpenAI key (see <a href="#openai-first-choice">OpenAI (first choice)</a>), or switch back to OpenAI first by removing <code>"provider": "claude"</code> from <code>"ai"</code> in <code>config.business.json</code>.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="search">
+      <h2><span class="area">Area</span> Claude (deal search)</h2>
+      <p class="intro">Deal searches always use your Claude subscription through Claude Code. They are the biggest use of your Claude allowance, so they are capped (see <a href="#credits">Claude credits running out</a>).</p>
+      <div class="entries">
+        <article id="claude-code-installed">
+          <h3>Claude Code installed <span class="tag bad">red</span></h3>
+          <p class="says"><b>Not found</b>. Searches and the Claude backup can't run.</p>
+          <div class="cmd"><pre>npm install -g --prefix ~/.local @anthropic-ai/claude-code</pre><button type="button">Copy</button></div>
+          <p>Then sign in (next entry) and restart the bot.</p>
+        </article>
+        <article id="signed-in-to-your-claude-account">
+          <h3>Signed in to your Claude account <span class="tag bad">red</span></h3>
+          <p class="says"><b>Not signed in</b>.</p>
+          <ol class="steps">
+            <li>In Terminal type <code>claude</code> and press Enter.</li>
+            <li>Sign in with your Claude account in the browser window it opens.</li>
+            <li>Back in Terminal, type <code>/exit</code>. Run Diagnostics again.</li>
+          </ol>
+          <p class="note">Keep this Terminal session for signing in only. Long conversations in Claude Code draw on the same allowance the bot uses.</p>
+        </article>
+        <article id="deal-search-switched-on">
+          <h3>Deal search switched on <span class="tag bad">red</span></h3>
+          <p class="says"><b>Off</b>. Clients get replies but no deal packs.</p>
+          <ol class="steps"><li>In <code>config.business.json</code> set <code>"broker": { "enabled": true }</code> and restart.</li></ol>
+        </article>
+        <article id="searches-stuck">
+          <h3>Searches stuck <span class="tag warn">amber</span></h3>
+          <p class="says">A search has been running for over 35 minutes. Searches now stop themselves at 20 minutes, so this is rare.</p>
+          <ol class="steps">
+            <li>Press <span class="btnname">Clear stuck searches</span>.</li>
+            <li>They run again on the client's next message, or press <span class="btnname">Run search</span> on the client.</li>
+          </ol>
+        </article>
+        <article id="recent-search-failure">
+          <h3>Recent search failure <span class="tag warn">amber</span></h3>
+          <p class="says">A search failed in the last 24 hours. The error is shown.</p>
+          <ol class="steps">
+            <li><b>…limit…</b>: your Claude usage limit was hit. It works again after the limit resets (shown on claude.ai → Settings → Usage). Nothing to fix in the bot.</li>
+            <li><b>Timed out</b>: press <span class="btnname">Run search</span> on the client once. If it times out again, narrow the client's criteria (fewer areas).</li>
+            <li><b>Not signed in</b>: see <a href="#signed-in-to-your-claude-account">Signed in to your Claude account</a>.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="homebase">
+      <h2><span class="area">Area</span> Qp Homebase planner</h2>
+      <p class="intro">The bot adds clients only to the Deal sourcing and Deal Pro CRM in Qp Homebase. It never creates duplicates.</p>
+      <div class="entries">
+        <article id="planner-app-reachable-crm">
+          <h3>Planner app reachable (CRM) <span class="tag bad">red</span></h3>
+          <p class="says"><b>Can't reach http://127.0.0.1:4321</b>.</p>
+          <ol class="steps">
+            <li>Start Qp Homebase on this Mac and check it opens at 127.0.0.1:4321.</li>
+            <li>If it's open and still red, read the error after the dash: it says why. Then run Diagnostics again.</li>
+          </ol>
+          <p>Clients are kept in the bot while the planner is closed and are added once it's back.</p>
+        </article>
+        <article id="crm-dashboard">
+          <h3>"Deal sourcing" CRM dashboard <span class="tag bad">red</span></h3>
+          <p class="says"><b>Not connected</b>. The planner is running, but the CRM to put clients in wasn't found.</p>
+          <ol class="steps">
+            <li>In Qp Homebase, make sure the CRM business is named <code>Deal sourcing</code> (and <code>Deal Pro</code> for Deal Pro prospects).</li>
+            <li>Run Diagnostics again.</li>
+          </ol>
+        </article>
+        <article id="planner-sync">
+          <h3>Planner sync <span class="tag warn">amber</span></h3>
+          <p class="says"><b>Turned off in the settings</b>.</p>
+          <ol class="steps"><li>In <code>config.business.json</code> set <code>"qpHomebase": { "enabled": true }</code> and restart.</li></ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="linkedin">
+      <h2><span class="area">Area</span> LinkedIn</h2>
+      <div class="entries">
+        <article id="connected">
+          <h3>Connected <span class="tag bad">red</span></h3>
+          <p class="says">Signed out, or the inbox couldn't be read.</p>
+          <ol class="steps">
+            <li>Press <span class="btnname">Connect LinkedIn</span> on the LinkedIn tab and sign in in the window that opens. Use your email and password; Google sign-in is often blocked in that window.</li>
+            <li>Do any security check LinkedIn asks for in that window, then leave it minimised. Don't close it.</li>
+            <li><b>Can't read the inbox</b>: press <span class="btnname">Show window</span> to see what LinkedIn is showing (a pop-up or new layout). Close it, then run Diagnostics again.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="settings">
+      <h2><span class="area">Area</span> Settings</h2>
+      <div class="entries">
+        <article id="your-name">
+          <h3>Your name <span class="tag bad">red</span></h3>
+          <p class="says">Still "Your name". It's used in replies and on deal packs.</p>
+          <ol class="steps"><li>Press <span class="btnname">Set name</span> and type <code>Jonah</code>.</li></ol>
+        </article>
+        <article id="learned-texting-style">
+          <h3>Learned texting style <span class="tag bad">red</span></h3>
+          <p class="says"><b>Not learned yet</b>. Replies won't sound like you.</p>
+          <ol class="steps"><li>Press <span class="btnname">Relearn style</span>. It reads your own sent messages and takes a minute.</li></ol>
+        </article>
+        <article id="replies-running-late">
+          <h3>Replies running late <span class="tag warn">amber</span></h3>
+          <p class="says">Some replies are more than 5 minutes overdue.</p>
+          <ol class="steps">
+            <li>Check the AI checks above are green; late replies usually mean the AI isn't answering.</li>
+            <li>Press <span class="btnname">Restart WhatsApp</span>.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="credits">
+      <h2>Claude credits running out</h2>
+      <p class="intro">Your Claude subscription has one shared allowance. Three things draw on it: the bot's deal searches, the Claude backup when OpenAI is down, and any chats you have with Claude yourself, including long Claude Code sessions.</p>
+      <div class="entries">
+        <article>
+          <h3>Built-in limits (version 3.5)</h3>
+          <div class="tablewrap"><table>
+            <thead><tr><th>Limit</th><th>Setting</th><th>Default</th></tr></thead>
+            <tbody>
+              <tr><td>Automatic searches across all clients, per 24 hours</td><td><code>broker.maxSearchesPerDay</code></td><td class="num">6</td></tr>
+              <tr><td>Automatic searches per client, per 24 hours</td><td><code>broker.maxSearchesPerClientPerDay</code></td><td class="num">2</td></tr>
+              <tr><td>Longest a search may run</td><td><code>broker.searchTimeoutMinutes</code></td><td class="num">20 min</td></tr>
+              <tr><td>Deals per pack</td><td><code>broker.dealsPerPack</code></td><td class="num">4</td></tr>
+            </tbody>
+          </table></div>
+          <p>Also: a search runs again only when a client's criteria really change (not when they reword them); the same client can't be queued twice; and restarts and updates never repeat a search. When the daily cap is reached, you get one message in Qp Homebase and further searches wait until the next day. <span class="btnname">Run search</span> on the dashboard always works if you want one anyway.</p>
+        </article>
+        <article>
+          <h3>If the allowance still runs out quickly</h3>
+          <ol class="steps">
+            <li>Run Diagnostics and check <a href="#openai-first-choice">OpenAI (first choice)</a> is green. If OpenAI is out of credit, Claude answers every message, which uses the allowance fast. Topping up OpenAI is the biggest saving.</li>
+            <li>Look at the AI line in Diagnostics: <b>since start: N Claude, N OpenAI</b>. A high Claude count means OpenAI isn't answering.</li>
+            <li>Keep your own Claude Code sessions short.</li>
+            <li>To save more, lower <code>maxSearchesPerDay</code> in <code>config.business.json</code> (for example to 3) and restart.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="behaviour">
+      <h2>Bot behaving wrongly</h2>
+      <p class="intro">Tell the bot in the dashboard chat, in plain English. It remembers corrections.</p>
+      <div class="entries">
+        <article>
+          <h3>Not answering a chat</h3>
+          <ol class="steps">
+            <li>Check the chat isn't labelled <code>Skip</code> in WhatsApp Business. Skip chats are fully ignored.</li>
+            <li>The bot only answers chats about deal sourcing or Deal Pro. To include someone anyway, type in the chat: <code>include Name</code>.</li>
+            <li>The bot pauses a chat while you're typing in it, and carries on 3 minutes after your last message.</li>
+            <li>Press <span class="btnname">Run messages</span> on the Overview to sweep every unread chat.</li>
+          </ol>
+        </article>
+        <article>
+          <h3>Replies sound wrong or too long</h3>
+          <ol class="steps">
+            <li>Edit the draft before approving: the edit is saved as a correction and future replies follow it.</li>
+            <li>Use the rewrite box on a draft (for example "shorter, no emoji").</li>
+            <li>Type in the chat: <code>remember: keep replies under two lines</code>.</li>
+          </ol>
+        </article>
+        <article>
+          <h3>Useful chat commands</h3>
+          <div class="tablewrap"><table>
+            <thead><tr><th>Type this</th><th>What happens</th></tr></thead>
+            <tbody>
+              <tr><td><code>pause</code> / <code>resume</code></td><td>Stops or restarts all automatic replies</td></tr>
+              <tr><td><code>status</code></td><td>What the bot is doing right now</td></tr>
+              <tr><td><code>check messages</code></td><td>Same as Run messages</td></tr>
+              <tr><td><code>search deals for Name</code></td><td>Runs a deal search for that client now</td></tr>
+              <tr><td><code>send Name the full details</code></td><td>Sends the after-NDA pack</td></tr>
+              <tr><td><code>remember Name is a cash buyer</code></td><td>Saves a note used in future replies</td></tr>
+              <tr><td><code>exclude Name</code> / <code>include Name</code></td><td>Stops or starts the bot for that chat</td></tr>
+            </tbody>
+          </table></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="data">
+      <h2>Missing clients or data</h2>
+      <div class="entries">
+        <article>
+          <h3>A client disappeared from the pipeline</h3>
+          <ol class="steps">
+            <li>Check the channel filter at the top of the pipeline is on <b>All</b>, not WhatsApp or LinkedIn only.</li>
+            <li>Restart the bot. On start it rebuilds any client who was sent a deal pack but is missing.</li>
+            <li>Still missing: restore from the backup taken before the last update (next entry).</li>
+          </ol>
+        </article>
+        <article>
+          <h3>Restore a backup</h3>
+          <p>Each update copies your data files to <code>~/whatsapp-bot/backups/</code> in a folder named by date and time. The last 10 updates are kept.</p>
+          <ol class="steps">
+            <li>Stop the bot.</li>
+            <li>Open the newest folder in <code>backups/</code> and copy the file you need (for example <code>leads.business.json</code>) back into <code>~/whatsapp-bot/</code>, replacing the current one.</li>
+            <li>Start the bot.</li>
+          </ol>
+          <div class="cmd"><pre>open ~/whatsapp-bot/backups</pre><button type="button">Copy</button></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="commands">
+      <h2>Terminal commands</h2>
+      <p class="intro">Run these in Terminal on the Mac. Stop the bot with <code>Ctrl</code>+<code>C</code> first unless the command says otherwise.</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Command</th><th>Use it to</th></tr></thead>
+        <tbody>
+          <tr><td><code>cd ~/whatsapp-bot && npm run show -- business</code></td><td>Start the bot</td></tr>
+          <tr><td><code>npm run update</code></td><td>Get the latest version (backs up your data first)</td></tr>
+          <tr><td><code>npm run version</code></td><td>See which version you have</td></tr>
+          <tr><td><code>npm run stop-whatsapp -- business</code></td><td>Close a stuck WhatsApp connection (no new QR needed)</td></tr>
+          <tr><td><code>claude</code> then <code>/exit</code></td><td>Sign in to your Claude account</td></tr>
+          <tr><td><code>npm test</code></td><td>Check the bot's own code is healthy</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <p class="empty-search" id="noresults" hidden>Nothing matches. Try a single word such as "QR" or "OpenAI".</p>
+    <footer>Open this page any time from Diagnostics → <b>Fix-it handbook</b>, or at localhost:4322/handbook while the bot is running.</footer>
+  </main>
+</div>
+
+<script>
+(function () {
+  document.querySelectorAll('.cmd button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var pre = b.previousElementSibling, text = pre.textContent;
+      var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); };
+      var select = function () { var r = document.createRange(); r.selectNodeContents(pre); var s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Press ⌘C'; };
+      try { navigator.clipboard.writeText(text).then(done, select); } catch (e) { select(); }
+    });
+  });
+  var q = document.getElementById('q');
+  q.addEventListener('input', function () {
+    var term = q.value.trim().toLowerCase(), any = false;
+    document.querySelectorAll('main section').forEach(function (sec) {
+      var hits = 0;
+      sec.querySelectorAll('article').forEach(function (a) {
+        var on = !term || a.textContent.toLowerCase().indexOf(term) !== -1;
+        a.classList.toggle('hidden-by-search', !on);
+        if (on) hits++;
+      });
+      var secHit = !term || hits || sec.textContent.toLowerCase().indexOf(term) !== -1;
+      sec.classList.toggle('hidden-by-search', !secHit);
+      if (secHit) any = true;
+    });
+    document.getElementById('noresults').hidden = any;
+  });
+})();
+</script>

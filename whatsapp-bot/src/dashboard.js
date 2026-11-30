@@ -56,6 +56,11 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
       }
 
       if (req.method === 'GET' && url.pathname === '/') return send(200, html(), 'text/html; charset=utf-8');
+      if (req.method === 'GET' && url.pathname === '/handbook') {
+        const file = path.join(path.dirname(page), 'handbook.html');
+        if (!fs.existsSync(file)) throw new HttpError(404, 'Handbook missing: run npm run update');
+        return send(200, '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>' + fs.readFileSync(file, 'utf8') + '</body></html>', 'text/html; charset=utf-8');
+      }
       if (req.method === 'GET' && url.pathname === '/api/state') return send(200, await bot.state());
       if (req.method === 'GET' && url.pathname === '/api/ask/history') return send(200, bot.askHistory());
       if (req.method === 'GET' && url.pathname === '/api/activity') return send(200, activity.list(300));

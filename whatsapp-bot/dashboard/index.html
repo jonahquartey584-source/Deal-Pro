@@ -274,6 +274,7 @@
     <div class="row" style="margin-bottom:12px">
       <h1 class="page" style="margin:0">Diagnostics</h1>
       <div class="spacer"></div>
+      <a class="btn" href="/handbook" target="_blank" rel="noopener" style="text-decoration:none">Fix-it handbook</a>
       <button class="btn primary" id="diagRun">Run Diagnostics</button>
     </div>
     <p class="muted" style="margin-top:0">Checks WhatsApp, the browser, OpenAI, Claude Code, the Qp Homebase planner and your settings, and tells you how to fix anything that's wrong.</p>
@@ -984,6 +985,12 @@ async function startLog() {
 }
 
 // ---------- diagnostics ----------
+function helpId(name) {
+  if (/^Homebase chat/.test(name)) return 'homebase-chat';
+  if (/CRM dashboard/.test(name)) return 'crm-dashboard';
+  if (/answering$/.test(name)) return 'ai-answering';
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
 async function runDiag(jump) {
   if (jump) show('diagnostics');
   $('#diagOut').innerHTML = '<div class="panel"><div class="empty">Running checks… (up to 30 seconds)</div></div>';
@@ -993,7 +1000,7 @@ async function runDiag(jump) {
     const areas = [...new Set(r.checks.map((c) => c.area))];
     const bad = r.checks.filter((c) => c.ok === false).length, warn = r.checks.filter((c) => c.ok === 'warn').length;
     $('#diagOut').innerHTML = `<div class="banner ${bad ? 'bad' : warn ? 'warn' : ''}" style="${!bad && !warn ? 'background:var(--ok-soft);color:var(--ok)' : ''}">${bad ? `<b>${bad} problem${bad > 1 ? 's' : ''} found.</b> Follow the fixes below.` : warn ? `<b>Working, with ${warn} thing${warn > 1 ? 's' : ''} to look at.</b>` : '<b>Everything is working.</b>'} <span class="small">Checked ${hhmm(r.at)}</span></div>` +
-      areas.map((a) => `<div class="panel" style="margin-bottom:12px"><h2>${esc(a)}</h2><div class="body">${r.checks.filter((c) => c.area === a).map((c) => `<div class="check"><span class="sd ${c.ok === true ? 'ok' : c.ok === 'warn' ? 'warn' : 'bad'}"></span><div><b>${esc(c.name)}</b> <span class="muted">— ${esc(c.detail)}</span>${c.ok !== true && c.fix ? `<div class="fix">${esc(c.fix)}</div>` : ''}</div><div>${c.ok !== true && c.action ? `<button class="btn small" onclick="fix('${esc(c.action)}')">${{ 'restart-whatsapp': 'Restart WhatsApp', 'clear-stuck-searches': 'Clear stuck searches', relearn: 'Relearn style', 'set-name': 'Set name' }[c.action] || 'Fix'}</button>` : ''}</div></div>`).join('')}</div></div>`).join('');
+      areas.map((a) => `<div class="panel" style="margin-bottom:12px"><h2>${esc(a)}</h2><div class="body">${r.checks.filter((c) => c.area === a).map((c) => `<div class="check"><span class="sd ${c.ok === true ? 'ok' : c.ok === 'warn' ? 'warn' : 'bad'}"></span><div><b>${esc(c.name)}</b> <span class="muted">— ${esc(c.detail)}</span>${c.ok !== true && c.fix ? `<div class="fix">${esc(c.fix)}</div>` : ''}${c.ok !== true ? ` <a class="small" href="/handbook#${helpId(c.name)}" target="_blank" rel="noopener">How to fix this →</a>` : ''}</div><div>${c.ok !== true && c.action ? `<button class="btn small" onclick="fix('${esc(c.action)}')">${{ 'restart-whatsapp': 'Restart WhatsApp', 'clear-stuck-searches': 'Clear stuck searches', relearn: 'Relearn style', 'set-name': 'Set name' }[c.action] || 'Fix'}</button>` : ''}</div></div>`).join('')}</div></div>`).join('');
   } catch (err) {
     $('#diagOut').innerHTML = `<div class="banner bad">⚠️ Diagnostics couldn't run: ${esc(err.message)}. Is the bot still running in Terminal?</div>`;
   } finally { $('#diagRun').disabled = false; }

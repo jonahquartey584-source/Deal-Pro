@@ -98,6 +98,7 @@
     "claudePath": "claude",
     "searchTimeoutMinutes": 20,
     "maxSearchesPerClientPerDay": 2,
+    "maxSearchesPerDay": 6,
     "packFormat": "html"
   },
   "_broker_help": "packFormat \"html\": clients get one pre-NDA HTML file with all the deals and their photos (no addresses or links), ending \"Found by Deal Pro\"; \"pdf\" sends a PDF instead. Once an investor has given their strategy, areas and budget, Claude (your Claude subscription, through Claude Code on this Mac) searches live listings and the bot sends them a deal pack. If they want something different or ask for more, it searches again. When they want to go ahead, the bot steps back and alerts you. The client's pack has no listing links (pre-NDA); your copy in Qp Homebase does. brand = the name at the top of the pack.",
@@ -147,5 +148,5 @@
 
   "ai": { "provider": "openai", "model": "gpt-5-mini", "lightModel": "gpt-5-mini", "claudeFallback": true, "claudeModel": "sonnet", "claudeLightModel": "haiku", "effort": "low" },
   "_ai_help": "Replies use your OpenAI key first (gpt-5-mini: good and cheap; gpt-5.5 is better but much dearer). The moment OpenAI can't answer (out of credit, key rejected), the bot uses your Claude subscription instead, and keeps doing so for 30 minutes before trying OpenAI again. claudeFallback false = never use Claude for replies. provider \"claude\" = Claude first, OpenAI as the backup.",
-  "configVersion": 7
+  "configVersion": 8
 }

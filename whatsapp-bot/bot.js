@@ -88,7 +88,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 7) return;
+  if (v >= 8) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -113,12 +113,14 @@ function migrateConfig() {
     // OpenAI first (cheap, good gpt-5-mini); your Claude subscription the moment OpenAI can't answer.
     config.ai = { ...(config.ai || {}), provider: 'openai', model: 'gpt-5-mini', lightModel: 'gpt-5-mini', claudeFallback: true, claudeModel: 'sonnet', claudeLightModel: 'haiku', effort: 'low' };
   }
-  if (v < 7 && config.broker) {
+  if (v < 8 && config.broker) {
     // Shorter, leaner deal searches (they use your Claude subscription).
     if ((config.broker.searchTimeoutMinutes ?? 35) > 20) config.broker.searchTimeoutMinutes = 20;
     config.broker.maxSearchesPerClientPerDay ??= 2;
+    config.broker.maxSearchesPerDay ??= 6;
+    if ((config.broker.dealsPerPack ?? 4) > 4) config.broker.dealsPerPack = 4;
   }
-  config.configVersion = 7;
+  config.configVersion = 8;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -625,6 +627,17 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
   const changed = criteriaKey(L.details) !== L.searchedKey;
   if (!changed && result?.dealIntent !== 'more') return;
   const today = (L.searchLog || []).filter((t) => Date.now() - t < 24 * 3_600_000);
+  // A cap on all automatic searches in a day (Claude subscription), whatever the number of clients.
+  const allToday = Object.values(leads).flatMap((x) => x.searchLog || []).filter((t) => Date.now() - t < 24 * 3_600_000).length;
+  if (allToday >= (config.broker?.maxSearchesPerDay ?? 6)) {
+    if (handled.__searchCapNote !== new Date().toDateString()) {
+      handled.__searchCapNote = new Date().toDateString();
+      saveJson(paths.handled, handled);
+      await tellMe(`🔎 ${allToday} deal searches today already, so I'm not starting more automatically (to save your Claude allowance). ${L.name} is waiting: use Run search on the dashboard if you want it now.`).catch(() => {});
+    }
+    activity.log('search', `${L.name}: daily search limit reached (${allToday} today); use Run search to force one`, { chatId });
+    return;
+  }
   if (today.length >= (config.broker?.maxSearchesPerClientPerDay ?? 2)) {
     activity.log('search', `${L.name}: not searching again yet (already ${today.length} searches today); use Run search to force one`, { chatId });
     return;
@@ -669,14 +682,17 @@ function scheduleSearchRetry(chatId) {
   );
 }
 
+const queuedSearches = new Set();
 function queueSearch(chatId) {
   const L = leads[chatId];
+  if (queuedSearches.has(chatId)) return; // already waiting for its turn: never search twice
+  queuedSearches.add(chatId);
   delete L.retryAt;
   L.searchLog = [...(L.searchLog || []).filter((t) => Date.now() - t < 7 * 86_400_000), Date.now()];
   L.stage = 'searching';
   L.searchedKey = criteriaKey(L.details);
   saveJson(paths.leads, leads);
-  searchChain = searchChain.then(() => runSearch(chatId)).catch((err) => console.error('Deal search error:', err));
+  searchChain = searchChain.then(() => runSearch(chatId)).catch((err) => console.error('Deal search error:', err)).finally(() => queuedSearches.delete(chatId));
 }
 
 async function runSearch(chatId) {

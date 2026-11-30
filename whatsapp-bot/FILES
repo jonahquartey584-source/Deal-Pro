@@ -6,6 +6,7 @@ bot.js
 config.business.example.json
 config.example.json
 dashboard/index.html
+dashboard/handbook.html
 package-lock.json
 package.json
 scripts/reset.js
