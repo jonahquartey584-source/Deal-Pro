@@ -13,7 +13,7 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals } from './src/ai.js';
+import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
@@ -303,6 +303,24 @@ async function alreadySent(chat, text) {
 // One reply at a time per chat: a second one waits until the first has gone out (no double answers).
 const replying = new Set();
 
+// Deal Pro is mentioned once per client: after that, only if they ask about it.
+const DEAL_PRO = /deal\s?pro|usedealpro/i;
+function dealProMentioned(chatId, recent = []) {
+  if (handled[`dealpro:${chatId}`]) return true;
+  if (recent.some((m) => m.fromMe && DEAL_PRO.test(m.body || ''))) {
+    handled[`dealpro:${chatId}`] = Date.now();
+    return true;
+  }
+  return false;
+}
+/** Take Deal Pro out of a reply if it's already been mentioned and they didn't ask about it. */
+function withoutRepeatDealPro(messages, chatId, recent, latest, prospect) {
+  if (prospect || DEAL_PRO.test(latest || '') || !dealProMentioned(chatId, recent)) return messages;
+  return messages
+    .map((m) => m.split(/(?<=[.!?])\s+/).filter((sentence) => !DEAL_PRO.test(sentence)).join(' ').trim())
+    .filter(Boolean);
+}
+
 /**
  * How long a person takes to type this: a quick phone typist (about 6-7 characters a second,
  * a little faster than average), with natural variation, never longer than about 20 seconds.
@@ -343,6 +361,7 @@ async function botSend(chat, rawText, opts = {}) {
   }
   botSends.add(`${chatId}|${text}`);
   await chat.sendMessage(text);
+  if (DEAL_PRO.test(text)) handled[`dealpro:${chatId}`] = Date.now();
   activity.log('out', `→ ${chat.name || 'them'}: ${text}`, { chatId });
   return true;
 }
@@ -404,7 +423,7 @@ async function alert(chatId, name, body, picture, extra = {}) {
 /** Business number, approval mode: post a drafted reply to Qp Homebase and send nothing until you approve it. */
 const awaitingApproval = new Set(); // chats with a draft waiting for you (so the planner gets one to-do, not many)
 async function askApproval(chatId, person, result, recent, latest, note = '', extra = {}) {
-  const draft = result?.action === 'reply' ? result.messages.map((m) => m.trim()).filter(Boolean) : [];
+  const draft = result?.action === 'reply' ? humanise(result.messages.map((m) => m.trim()).filter(Boolean)) : [];
   const open = [...alertsByNo.values()].find((t) => t.chatId === chatId && t.draft && !t.handled);
   if (open && open.latest === clip(latest, 600)) return; // the same message is already waiting for you
   // A newer message replaces any older draft for this chat, so a stale reply can't be sent.
@@ -904,7 +923,7 @@ async function runMatching(seekerId) {
         styleGuide: style.guide,
         contactName: investor.name,
         history,
-        instruction: `Tell them about an investment opportunity that fits what they look for, and ask if they'd like to hear more. The opportunity: ${needKey}. Do NOT name or describe the other person in a way that identifies them, and don't share any contact details. Keep it short and natural.`,
+        instruction: `Tell them about an investment opportunity that fits what they look for, and ask if they'd like to hear more. The opportunity: ${needKey}. Do NOT name or describe the other person in a way that identifies them, and don't share any contact details. ONE short casual message, two sentences at most, no long dashes, no lists.`,
       }).catch(() => null)) || `Got something that might suit you: ${needKey}. Want me to send over more details?`;
     await alert(
       m.investorId,
@@ -1619,7 +1638,7 @@ async function handleChat(chat, person) {
       dealContext: dealContext(chatId),
       dealProProspect: prospect,
       channel: channelOf(chatId),
-      memory: memory.forReply(chatId),
+      memory: memory.forReply(chatId) + (dealProMentioned(chatId, recent) && !prospect ? `\n\nYou have ALREADY told them about Deal Pro. Do NOT mention Deal Pro or usedealpro.com again unless they ask about it.` : ''),
     });
   } catch (err) {
     console.error('AI request failed:', err.message);
@@ -1696,7 +1715,8 @@ async function handleChat(chat, person) {
 
   // Emojis like a person: not the same one every message, and not on every message.
   const myRecent = recent.filter((m) => m.fromMe).slice(-8).map((m) => m.body || '');
-  const toSend = humanise(tidyEmoji(result.messages, myRecent));
+  const toSend = humanise(withoutRepeatDealPro(tidyEmoji(result.messages, myRecent), chatId, recent, latest, prospect));
+  if (!toSend.length) return;
   const since = Date.now();
   const readMs = Math.min(1200 + latest.length * 25, 6000) * (0.8 + Math.random() * 0.4); // reading their message first
   let sentAny = false;
@@ -2570,6 +2590,22 @@ const dashboardApi = {
     return { name: chat.name, messages: msgs.map((m) => ({ fromMe: m.fromMe, text: describe(m), at: fmtTime(m.timestamp) })) };
   },
 
+  /** Rewrite a waiting draft the way you ask; it becomes the new draft (Approve & Send sends it). */
+  async rewrite(n, text, instruction) {
+    const target = alertsByNo.get(n);
+    if (!target || target.handled) throw new HttpError(404, 'That draft has already been dealt with.');
+    if (!String(instruction || '').trim()) throw new HttpError(400, 'Type how you want it changed, e.g. "shorter" or "ask about their budget".');
+    const history = await channelHistory(target.chatId, 12);
+    const out = await rewriteDraft({ config, styleGuide: style.guide, contactName: target.name, history, draft: String(text || target.draft?.join('\n') || ''), instruction: String(instruction).slice(0, 500) }).catch((err) => {
+      throw new HttpError(502, `The AI couldn't rewrite it: ${err.message}`);
+    });
+    if (!out) throw new HttpError(502, "The AI couldn't rewrite it this time. Try again.");
+    const before = (target.draft || []).join(' / ');
+    target.draft = out.split('\n').filter(Boolean);
+    saveAlerts();
+    memory.correction({ chatName: target.name, them: target.latest || '', draft: before, final: target.draft.join(' / ') });
+    return { text: out };
+  },
   async approve(n, text, call) {
     const target = alertsByNo.get(n);
     if (call && target?.call) {

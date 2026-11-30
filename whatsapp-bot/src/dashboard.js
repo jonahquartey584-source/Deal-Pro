@@ -89,6 +89,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
         const routes = {
           '/api/approve': () => bot.approve(Number(body.n), String(body.text ?? '✅'), body.call && typeof body.call === 'object' ? body.call : null),
           '/api/skip': () => bot.skip(Number(body.n)),
+          '/api/rewrite': () => bot.rewrite(Number(body.n), body.text, body.prompt),
           '/api/mode': () => bot.setMode(String(body.mode)),
           '/api/search': () => bot.search(String(body.chatId)),
           '/api/search/stop': () => bot.stopSearch(String(body.id)),

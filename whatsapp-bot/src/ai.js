@@ -560,3 +560,14 @@ export async function isAboutDeals({ config, history }) {
   const r = await ask({ config, system, prompt: `${transcript}\n\nIs this relevant?`, schema: TOPIC_SCHEMA, maxTokens: 300, tier: 'light' });
   return r ? r.relevant : true;
 }
+
+/** Rewrite a draft the way the owner asks ("shorter", "don't mention Deal Pro"), in their style. */
+export async function rewriteDraft({ config, styleGuide, contactName, history = [], draft, instruction }) {
+  const transcript = history.slice(-12).map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${m.text}`).join('\n');
+  const system = `You are ${config.ownerName}, rewriting a WhatsApp message to ${contactName} exactly the way ${config.ownerName} asks. Write like ${config.ownerName} texts: short, human, casual, no long dashes, no bullet points, at most two short messages (put each on its own line). Never invent facts, prices or promises. Reply with the message text only.
+HOW ${config.ownerName.toUpperCase()} TEXTS:
+${styleGuide || '(Copy the style of the ME messages.)'}`;
+  const prompt = `${transcript ? `Conversation so far (latest last):\n${transcript}\n\n` : ''}Current draft:\n${draft}\n\n${config.ownerName}'s instruction: ${instruction}\n\nThe rewritten message:`;
+  const text = await ask({ config, system, prompt, maxTokens: 1000 });
+  return text ? humanise(String(text).split('\n').filter((l) => l.trim())).join('\n') : null;
+}
