@@ -488,11 +488,11 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
-          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. Otherwise empty.' },
+          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals or ready). Otherwise empty.' },
           exact: { type: 'boolean', description: 'message_person: true if text is the exact wording to send, false if it should be written in the owner\'s style.' },
         },
         required: ['type', 'n', 'person', 'text', 'exact'],
@@ -525,9 +525,10 @@ What the actions do:
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).
 - message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.
 - search_deals: run a new Claude deal search for that client now.
+- set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet) or "ready" (wants to proceed). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
 - relearn: relearn the owner's texting style. digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
-NEVER say you are doing, have done or will do something unless you include the action that does it. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.
+NEVER say you are doing, have done or will do something unless you include the action that does it. Only answer_chat or catch_up reply to people: don't add them unless asked. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.
 Several actions can go in one go ("resume and include +44…" = resume + include). If they quote an alert, use its number. Use the state below to find numbers and names. If it's only a question, answer it from the state with no actions. If it's unclear who they mean, ask instead of guessing. Never invent people, drafts or numbers. No markdown headers; WhatsApp *bold* is fine.`;
   const prompt = `CURRENT STATE:\n${state}\n\n${history ? `YOUR CONVERSATION WITH ${config.ownerName.toUpperCase()} SO FAR (latest last; use it to understand follow-ups like "I didn't ask that" or "do it now"):\n${history}\n\n` : ''}${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${images.length ? `THEY ATTACHED ${images.length} PHOTO(S) (shown to you). Look at them: they may be a screenshot to read, or photos to send to someone.\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
   return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 2000, images });

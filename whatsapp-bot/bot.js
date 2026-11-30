@@ -147,6 +147,8 @@ const botSends = new Set(); // "chatId|text" of messages the bot is sending (so 
 const pending = new Map(); // chatId -> timer, so a burst of messages gets one reply
 const schedule = loadJson(paths.schedule, {}); // chatId -> { dueAt, name, number }: replies waiting to go out (survives restarts)
 const leads = loadJson(paths.leads, {}); // chatId -> last lead details posted to homebase
+// A client who has had a deal pack belongs in "pack sent", not "getting criteria" (a failed re-search used to put them back).
+for (const L of Object.values(leads)) if (L.stage === 'new' && (L.packs || []).length) L.stage = 'sent';
 const reminders = new Map(); // chatId -> timer for "you still need to respond" reminders
 const handled = loadJson(paths.handled, {}); // chatId -> id of the last incoming message already answered or drafted
 const network = createNetwork(paths.network); // investors and people seeking investment, remembered
@@ -172,6 +174,8 @@ const searchRuns = loadJson(paths.searches, []); // every Claude deal search: wh
 const startedAt = new Date().toISOString();
 
 // ---------- the pipeline never loses a client ----------
+/** Where a client goes back to when a search stops: "pack sent" if they've had a pack, else "getting criteria". */
+const restStage = (L) => ((L?.packs || []).length ? 'sent' : 'new');
 const numDigits = (v) => String(v ?? '').replace(/@.*$/, '').replace(/\D/g, '');
 /** Rebuild any client who has had a deal search or pack but is missing from the pipeline. */
 function recoverLeads() {
@@ -721,7 +725,7 @@ function queueSearch(chatId, { force = false } = {}) {
       }
       if (lead.stage === 'searching') {
         const done = run?.status === 'done';
-        Object.assign(lead, done ? { stage: (lead.packs || []).length ? 'sent' : 'new', searchedKey: criteriaKey(lead.details) } : { stage: 'new', searchedKey: null });
+        Object.assign(lead, done ? { stage: restStage(lead), searchedKey: criteriaKey(lead.details) } : { stage: restStage(lead), searchedKey: null });
         saveJson(paths.leads, leads);
       }
       activity.log('error', `${lead.name}'s deal search got stuck and was stopped, so the next search could start. Use Run search to try again.`, { chatId });
@@ -738,7 +742,7 @@ setInterval(() => {
     L.searchRestarts = (L.searchRestarts || 0) + 1;
     if (L.searchRestarts <= 1 && !L.supplier) queueSearch(chatId);
     else {
-      Object.assign(L, { stage: 'new', searchedKey: null, searchRestarts: 0 });
+      Object.assign(L, { stage: restStage(L), searchedKey: null, searchRestarts: 0 });
       saveJson(paths.leads, leads);
       activity.log('search', `${L.name}'s search wasn't running, so it was reset. Use Run search to start it.`, { chatId });
     }
@@ -789,7 +793,7 @@ ${criteriaText(L.details)}`));
   } catch (err) {
     finishRun('failed', { error: err.message });
     activity.log('error', `Deal search for ${L.name} failed: ${err.message}`, { chatId });
-    L.stage = 'new';
+    L.stage = restStage(L);
     L.searchedKey = null; // try again on their next message
     // Your Claude usage limit: run it again by itself once the limit resets (not only when they next message).
     const resetAt = limitResetTime(err.message);
@@ -1509,7 +1513,7 @@ client.on('ready', async () => {
       L.searchRestarts = (L.searchRestarts || 0) + 1;
       if (L.searchRestarts <= 1) queueSearch(chatId);
       else {
-        Object.assign(L, { stage: 'new', searchedKey: criteriaKey(L.details), searchRestarts: 0 });
+        Object.assign(L, { stage: restStage(L), searchedKey: criteriaKey(L.details), searchRestarts: 0 });
         saveJson(paths.leads, leads);
         activity.log('search', `${L.name}'s search was interrupted twice by restarts, so it wasn't started again. Use Run search when you're ready.`, { chatId });
       }
@@ -2177,6 +2181,23 @@ async function runAction(a, ctx = {}) {
       const ok = await sendText(who.chatId, words);
       return ok ? `messaged ${who.name}: "${clip(words, 120)}"` : `⚠️ couldn't message ${who.name}`;
     }
+    case 'set_stage': {
+      const who = await findChat(a.person);
+      if (!who || !leads[who.chatId]) throw new Error(`${a.person} isn't in the pipeline yet.`);
+      const names = { new: 'getting criteria', sent: 'pack sent', nodeals: 'no deals yet', ready: 'wants to proceed' };
+      const stage = String(a.text || '').trim();
+      if (!names[stage]) throw new Error(`I can't move ${who.name} to "${stage}".`);
+      const L = leads[who.chatId];
+      if (L.stage === 'searching') throw new Error(`${who.name}'s search is still running: cancel it on their card first.`);
+      if (stage === 'sent' && !(L.packs || []).length) throw new Error(`${who.name} has no deal pack on record, so I can't mark it sent. Send one with search_deals first.`);
+      L.stage = stage;
+      if (stage === 'sent') L.searchedKey = criteriaKey(L.details); // don't search again for the same criteria
+      L.updatedAt = new Date().toISOString();
+      saveJson(paths.leads, leads);
+      await within(15_000, syncHomebase(who.chatId));
+      activity.log('client', `${who.name} moved to "${names[stage]}" from the chat`, { chatId: who.chatId });
+      return `moved ${who.name} to "${names[stage]}"`;
+    }
     case 'search_deals': {
       const who = await findChat(a.person);
       if (!who || !leads[who.chatId]) throw new Error(`${a.person} isn't in the pipeline yet.`);
@@ -2782,7 +2803,7 @@ const dashboardApi = {
       // not running any more (e.g. the bot restarted): just mark it
       Object.assign(run, { status: 'failed', error: 'Stopped by you from the dashboard.', finishedAt: new Date().toISOString() });
       const L = leads[run.chatId];
-      if (L?.stage === 'searching') Object.assign(L, { stage: 'new', searchedKey: null });
+      if (L?.stage === 'searching') Object.assign(L, { stage: restStage(L), searchedKey: null });
       saveJson(paths.searches, searchRuns);
       saveJson(paths.leads, leads);
     }
@@ -2959,7 +2980,7 @@ const dashboardApi = {
     }
     if (action === 'clear-stuck-searches') {
       for (const r of searchRuns) if (r.status === 'running') Object.assign(r, { status: 'failed', error: 'Cleared from the dashboard', finishedAt: new Date().toISOString() });
-      for (const L of Object.values(leads)) if (L.stage === 'searching') Object.assign(L, { stage: 'new', searchedKey: null });
+      for (const L of Object.values(leads)) if (L.stage === 'searching') Object.assign(L, { stage: restStage(L), searchedKey: null });
       saveJson(paths.searches, searchRuns);
       saveJson(paths.leads, leads);
       searchChain = Promise.resolve();
