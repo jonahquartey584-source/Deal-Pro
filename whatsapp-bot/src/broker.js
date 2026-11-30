@@ -76,10 +76,35 @@ export const criteriaText = (details) =>
     .join('\n');
 
 /** Stable fingerprint of what the investor wants, so a new search runs only when it changes. */
-export const criteriaKey = (details) =>
-  ['lookingFor', 'strategy', 'areas', 'budget', 'finance']
-    .map((k) => String(details[k] || '').toLowerCase().replace(/\s+/g, ' ').trim())
-    .join('|');
+/**
+ * Fingerprint of what the client wants, so a new (expensive) search runs only when it really
+ * changes. The AI re-reads criteria from every message and words them differently ("BTL" vs
+ * "buy to let", "£300k" vs "up to 300k"), so this compares meaning, not wording.
+ */
+export function criteriaKey(details) {
+  const t = (k) => String(details[k] || '').toLowerCase();
+  const STRATS = [
+    ['r2hmo', /r2hmo|rent.?to.?rent.{0,10}hmo/], ['r2sa', /r2sa|rent.?to.?(rent.?)?sa\b|rent.?to.?serviced/], ['r2r', /r2r|rent.?to.?rent/],
+    ['sa', /\bsa\b|serviced/], ['hmo', /hmo|multi.?let/], ['brrr', /brr/], ['flip', /flip/], ['btl', /btl|buy.?to.?let/],
+    ['commercial', /commercial|shop|retail|office/], ['auction', /auction/], ['bmv', /bmv|below market/], ['rental', /rental|to rent|rooms? for|lodg/], ['development', /develop|planning gain|land/],
+  ];
+  let found = STRATS.filter(([, re]) => re.test(`${t('strategy')} ${t('lookingFor')}`)).map(([k]) => k);
+  if (found.includes('r2hmo')) found = found.filter((k) => !['hmo', 'r2r'].includes(k));
+  if (found.includes('r2sa')) found = found.filter((k) => !['sa', 'r2r'].includes(k));
+  if (found.some((k) => k.startsWith('r2'))) found = found.filter((k) => k !== 'rental'); // rent-to-rent isn't a rental search
+  const strategy = found.sort().join(',') || t('strategy').replace(/[^a-z]/g, '');
+  const areas = [...new Set(t('areas').replace(/\b(ideally|around|and|or|area|areas|the|near|in|uk|anywhere)\b/g, ' ').match(/[a-z]{2,}\d*|[a-z]{1,2}\d{1,2}/g) || [])].sort().join(',');
+  const nums = (t('budget').match(/\d[\d,.]*\s*[km]?/g) || []).map((x) => {
+    let n = parseFloat(x.replace(/,/g, ''));
+    if (/m/.test(x)) n *= 1_000_000;
+    else if (/k/.test(x)) n *= 1000;
+    else if (n < 5000 && !/pcm|month|\bpm\b|p\/m|per room/.test(t('budget'))) n *= 1000; // "300" in a purchase budget means £300k
+    return /pcm|month|\bpm\b|p\/m|per room/.test(t('budget')) ? `m${Math.round(n / 100)}` : Math.round(n / 25_000);
+  });
+  const budget = [...new Set(nums)].sort().join('-') || (/open|flexible|no (specific )?budget/.test(t('budget')) ? 'open' : '');
+  const finance = /cash/.test(t('finance')) ? 'cash' : /mortgage|finance|bridg/.test(t('finance')) ? 'mortgage' : '';
+  return [strategy, areas, budget, finance].join('|');
+}
 
 export function isReady(details, config) {
   const need = config.broker?.requiredFields ?? ['strategy', 'areas', 'budget'];
@@ -124,7 +149,8 @@ How to search:
   - An itemised refurbishment breakdown with a contingency, if work is needed.
   - The numbers after all costs, row by row (stamp duty at additional-property rates, legal and survey, fees, refurbishment, holding costs${'${FEE}'}, total cash in, end value or rent, selling costs, profit, ROI / yield / cash flow), and the highest price at which it still works.
 - Use realistic local rents and costs and mark every estimate "(est.)". Never invent facts about a property; say "not found" where you couldn't confirm something.
-${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- If you genuinely cannot find any suitable live deals, return an empty "deals" list and explain why in the summary.`.replace('${FEE}', fee ? `, the sourcing fee (${fee})` : '');
+${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- Be efficient (this runs on the owner's Claude subscription): aim for about 12 web searches and 15 page opens in total, stop once you have enough good deals, and don't re-check pages you've already read.
+- If you genuinely cannot find any suitable live deals, return an empty "deals" list and explain why in the summary.`.replace('${FEE}', fee ? `, the sourcing fee (${fee})` : '');
 }
 
 /**

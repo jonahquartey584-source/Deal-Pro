@@ -88,7 +88,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 6) return;
+  if (v >= 7) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -113,7 +113,12 @@ function migrateConfig() {
     // OpenAI first (cheap, good gpt-5-mini); your Claude subscription the moment OpenAI can't answer.
     config.ai = { ...(config.ai || {}), provider: 'openai', model: 'gpt-5-mini', lightModel: 'gpt-5-mini', claudeFallback: true, claudeModel: 'sonnet', claudeLightModel: 'haiku', effort: 'low' };
   }
-  config.configVersion = 6;
+  if (v < 7 && config.broker) {
+    // Shorter, leaner deal searches (they use your Claude subscription).
+    if ((config.broker.searchTimeoutMinutes ?? 35) > 20) config.broker.searchTimeoutMinutes = 20;
+    config.broker.maxSearchesPerClientPerDay ??= 2;
+  }
+  config.configVersion = 7;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -228,6 +233,18 @@ for (const t of loadJson(paths.alerts, [])) {
 }
 const saveAlerts = () => saveJson(paths.alerts, [...alertsByNo.values()].slice(-500));
 recoverLeads();
+// Search fingerprints saved by older versions (exact wording) → the new one (meaning), so an update
+// doesn't make every client look "changed" and start a search for all of them at once.
+{
+  let moved = 0;
+  for (const L of Object.values(leads)) {
+    if (L.searchedKey && L.searchedKey.split('|').length === 5) {
+      L.searchedKey = criteriaKey(L.details || {});
+      moved++;
+    }
+  }
+  if (moved) saveJson(paths.leads, leads);
+}
 // LinkedIn names saved before names were cleaned up ("Name Director @ … Open the options list…").
 {
   let fixed = 0;
@@ -602,8 +619,18 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
   }
 
   if (L.stage === 'searching' || L.stage === 'ready' || !isReady(L.details, config)) return;
+  // Searches are expensive (your Claude subscription), so they run only when what the client wants
+  // has really changed, or they ask for more/different deals, and at most twice a day per client
+  // (Run search on the dashboard always works).
   const changed = criteriaKey(L.details) !== L.searchedKey;
-  if (changed || result?.dealIntent === 'more') queueSearch(chatId);
+  if (!changed && result?.dealIntent !== 'more') return;
+  const today = (L.searchLog || []).filter((t) => Date.now() - t < 24 * 3_600_000);
+  if (today.length >= (config.broker?.maxSearchesPerClientPerDay ?? 2)) {
+    activity.log('search', `${L.name}: not searching again yet (already ${today.length} searches today); use Run search to force one`, { chatId });
+    return;
+  }
+  if (!changed && today.length && Date.now() - Math.max(...today) < 6 * 3_600_000) return; // asked for "more" again within 6 hours
+  queueSearch(chatId);
 }
 
 /** "…limit · resets 1:30am (Europe/London)" → the next time that is (plus a couple of minutes). */
@@ -645,6 +672,7 @@ function scheduleSearchRetry(chatId) {
 function queueSearch(chatId) {
   const L = leads[chatId];
   delete L.retryAt;
+  L.searchLog = [...(L.searchLog || []).filter((t) => Date.now() - t < 7 * 86_400_000), Date.now()];
   L.stage = 'searching';
   L.searchedKey = criteriaKey(L.details);
   saveJson(paths.leads, leads);
@@ -664,6 +692,7 @@ ${criteriaText(L.details)}`);
   activity.log('search', `🔎 Claude is searching deals for ${L.name} (${short(L.details)})`, { chatId });
   const finishRun = (status, extra = {}) => {
     Object.assign(run, { status, finishedAt: new Date().toISOString(), seconds: Math.round((Date.now() - Date.parse(run.startedAt)) / 1000), ...extra });
+    L.searchRestarts = 0;
     saveJson(paths.searches, searchRuns);
   };
   let res;
@@ -1409,8 +1438,16 @@ client.on('ready', async () => {
 
   // Restart any deal searches that were running when the bot last stopped.
   for (const [chatId, L] of Object.entries(leads)) {
-    if (L.stage === 'searching') queueSearch(chatId);
-    else if (L.retryAt) scheduleSearchRetry(chatId); // waiting for the Claude limit to reset
+    if (L.stage === 'searching') {
+      // Interrupted by a restart: run it again, but only once (frequent restarts shouldn't burn your Claude limit).
+      L.searchRestarts = (L.searchRestarts || 0) + 1;
+      if (L.searchRestarts <= 1) queueSearch(chatId);
+      else {
+        Object.assign(L, { stage: 'new', searchedKey: criteriaKey(L.details), searchRestarts: 0 });
+        saveJson(paths.leads, leads);
+        activity.log('search', `${L.name}'s search was interrupted twice by restarts, so it wasn't started again. Use Run search when you're ready.`, { chatId });
+      }
+    } else if (L.retryAt) scheduleSearchRetry(chatId); // waiting for the Claude limit to reset
     else if (L.stage === 'new' && isReady(L.details || {}, config)) {
       // An earlier search that hit the Claude limit (before retries existed): try again once it has reset.
       const last = searchRuns.filter((r) => r.chatId === chatId).at(-1);

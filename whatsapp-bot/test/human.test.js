@@ -30,3 +30,11 @@ test('saved files survive a damaged write: the backup is used', () => {
   assert.deepEqual(loadJson(f, {}), { a: 1 });
   assert.deepEqual(loadJson(path.join(dir, 'missing.json'), { none: true }), { none: true });
 });
+
+test('deal searches only re-run when what the client wants really changes', async () => {
+  const { criteriaKey: k } = await import('../src/broker.js');
+  assert.equal(k({ strategy: 'BTL', areas: 'London', budget: '£300k', finance: 'cash' }), k({ strategy: 'Buy to let', areas: 'london', budget: 'up to 300,000', finance: 'Cash buyer' }));
+  assert.equal(k({ strategy: 'R2HMO', areas: 'Coventry, ideally CV1', budget: 'open' }), k({ strategy: 'Rent to rent HMO', areas: 'CV1 Coventry', budget: 'open/no specific budget' }));
+  assert.notEqual(k({ strategy: 'BTL', areas: 'London', budget: '300k' }), k({ strategy: 'BTL', areas: 'London', budget: '500k' }));
+  assert.notEqual(k({ strategy: 'BTL', areas: 'London' }), k({ strategy: 'HMO', areas: 'Leeds' }));
+});
