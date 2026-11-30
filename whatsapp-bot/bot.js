@@ -1288,7 +1288,11 @@ client.on('starting', () => {
   waStatus = 'starting';
   startingSince = Date.now();
 });
-client.on('host-error', (m) => activity.log('error', m));
+let lastHostError = '';
+client.on('host-error', (m) => {
+  lastHostError = m;
+  activity.log('error', m);
+});
 client.on('host-status', (st) => {
   if (st && st !== 'ready') waStatus = st; // "ready" is set by the ready handler
 });
@@ -2687,7 +2691,7 @@ const dashboardApi = {
 
     const states = { ready: 'Connected', 'waiting-for-scan': 'Waiting for you to scan the QR code', linking: 'Linking…', starting: 'Starting…', disconnected: 'Disconnected' };
     let waOk = waStatus === 'ready';
-    let waDetail = states[waStatus] || waStatus;
+    let waDetail = (states[waStatus] || waStatus) + (hostMode && waStatus !== 'ready' && lastHostError ? ` · last problem: ${lastHostError.slice(0, 200)}` : '');
     if (waOk) {
       const st = await client.getState().catch(() => null);
       waOk = st === 'CONNECTED';
@@ -2781,7 +2785,8 @@ const dashboardApi = {
       return { ok: true, message: 'Starting WhatsApp: the QR code appears on the Overview in about 30 seconds. Scan it with WhatsApp Business → Linked devices.' };
     }
     if (action === 'restart-whatsapp') {
-      if (!everLoggedIn) throw new HttpError(409, 'Scan the QR code first.');
+      // (With the separate connection, WhatsApp stays linked: restarting never needs a new QR code.)
+      if (!everLoggedIn && !hostMode) throw new HttpError(409, 'Scan the QR code first.');
       activity.log('system', 'Restarting the WhatsApp connection…');
       waStatus = 'starting';
       startingSince = Date.now();

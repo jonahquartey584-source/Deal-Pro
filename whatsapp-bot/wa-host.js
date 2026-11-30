@@ -228,7 +228,7 @@ async function reopen(why) {
 setInterval(() => {
   if (reopening || ['waiting-for-scan', 'needs-link'].includes(status)) return;
   if (client.pupBrowser && !client.pupBrowser.connected) reopen('the window was closed');
-  else if (status === 'starting' && everLoggedIn && Date.now() - startingSince > 4 * 60_000) reopen('loading took too long');
+  else if (['starting', 'linking'].includes(status) && Date.now() - startingSince > 3 * 60_000) reopen('loading took too long');
 }, 15_000).unref();
 
 // ---------- the local connection the bot uses ----------
