@@ -76,7 +76,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
 
 <div class="wrap">
   <header class="top">
-    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.5</span>
+    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.5.1</span>
     <h1>Fix-it handbook</h1>
     <p class="lede">Run Diagnostics on the dashboard (localhost:4322 → Diagnostics). Every check that isn't green has an entry here with the same name. Find it, follow the steps in order, then press <span class="btnname">Run Diagnostics</span> again to confirm it's fixed.</p>
     <div class="how"><span><span class="dot ok"></span>Green: working</span><span><span class="dot warn"></span>Amber: working, worth a look</span><span><span class="dot bad"></span>Red: broken, fix first</span></div>
@@ -99,6 +99,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
       <li><a href="#settings">Settings</a></li>
       <li class="grp">Other problems</li>
       <li><a href="#credits">Claude credits running out</a></li>
+      <li><a href="#pipeline-labels">Pipeline labels</a></li>
       <li><a href="#behaviour">Bot behaving wrongly</a></li>
       <li><a href="#data">Missing clients or data</a></li>
     </ol>
@@ -422,6 +423,24 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
               <tr><td><code>exclude Name</code> / <code>include Name</code></td><td>Stops or starts the bot for that chat</td></tr>
             </tbody>
           </table></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="pipeline-labels">
+      <h2>What the pipeline labels mean</h2>
+      <div class="entries">
+        <article id="in-line">
+          <h3>In line: Claude is on … first</h3>
+          <p>Claude runs one deal search at a time, so other clients wait their turn. Nothing is needed from you. A search that hangs is stopped automatically after 30 minutes so the line keeps moving. To take a client out of the line, open their card and press <span class="btnname">Cancel search</span>.</p>
+        </article>
+        <article id="waiting-for-your-reply">
+          <h3>Waiting for your reply: …</h3>
+          <p>This is about the chat, not the search. The bot told the client "hold on" because the message is one you handle yourself (a call, a JV, Qp Digital, or something it couldn't answer). The reason is shown after the colon. Reply to them yourself, or the bot carries on by itself after about 2 hours.</p>
+        </article>
+        <article id="offering-you-properties">
+          <h3>Offering you properties (no search)</h3>
+          <p>The person is an agent, sourcer, landlord or operator sending you their stock, not an investor looking for deals. No Claude search runs for them, which saves your allowance. If that's wrong, press <span class="btnname">Run Claude Search</span> on their card and they're treated as a client again.</p>
         </article>
       </div>
     </section>

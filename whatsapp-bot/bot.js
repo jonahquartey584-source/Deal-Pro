@@ -139,6 +139,7 @@ let style = loadStyle(STYLE_PATH);
 let myId; // your own chat
 let homebaseId; // where alerts go
 const youRepliedAt = new Map(); // chatId -> Date you last typed there yourself
+const waitingReason = new Map(); // chatId -> why it needs you (shown on the dashboard)
 const waitingOnYou = new Map(); // chatId -> when the bot said "hold on" (it carries on by itself after holdExpiresHours)
 const replyLog = new Map(); // chatId -> [timestamps of bot replies]
 const lastFromThem = new Map(); // chatId -> their latest text (for learning from your own replies)
@@ -524,7 +525,15 @@ function remindLater(chatId, name, about) {
 
 /** Post (or update) a deal sourcing task in homebase when an investor tells us what they want. */
 async function trackLead(chatId, person, lead) {
-  if (!config.leadTasks?.enabled || !lead?.isLead) return;
+  // Someone offering US property (agent, sourcer, landlord, SA operator) isn't a client: never search for them.
+  const existing = leads[chatId];
+  if (lead?.offeringToUs && existing && !existing.supplier && !(existing.packs || []).length && !existing.manual) {
+    Object.assign(existing, { supplier: true, stage: existing.stage === 'searching' ? 'new' : existing.stage });
+    cancelledSearches.add(chatId);
+    saveJson(paths.leads, leads);
+    activity.log('client', `${existing.name} is offering properties to you (not looking for deals), so no deal search runs for them`, { chatId });
+  }
+  if (!config.leadTasks?.enabled || !lead?.isLead || lead.offeringToUs) return;
   const details = Object.fromEntries(LEAD_FIELDS.map((f) => [f, (lead[f] || '').trim()]).filter(([, v]) => v));
   if (!Object.keys(details).length) return;
   const before = JSON.stringify(leads[chatId]?.details ?? {});
@@ -620,7 +629,7 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
     return;
   }
 
-  if (L.stage === 'searching' || L.stage === 'ready' || !isReady(L.details, config)) return;
+  if (L.supplier || L.stage === 'searching' || L.stage === 'ready' || !isReady(L.details, config)) return;
   // Searches are expensive (your Claude subscription), so they run only when what the client wants
   // has really changed, or they ask for more/different deals, and at most twice a day per client
   // (Run search on the dashboard always works).
@@ -682,24 +691,65 @@ function scheduleSearchRetry(chatId) {
   );
 }
 
-const queuedSearches = new Set();
-function queueSearch(chatId) {
+const queuedSearches = new Set(); // in order: the first one is running (or about to)
+const cancelledSearches = new Set();
+function queueSearch(chatId, { force = false } = {}) {
   const L = leads[chatId];
   if (queuedSearches.has(chatId)) return; // already waiting for its turn: never search twice
+  cancelledSearches.delete(chatId);
+  if (force) delete L.supplier;
   queuedSearches.add(chatId);
   delete L.retryAt;
   L.searchLog = [...(L.searchLog || []).filter((t) => Date.now() - t < 7 * 86_400_000), Date.now()];
   L.stage = 'searching';
   L.searchedKey = criteriaKey(L.details);
   saveJson(paths.leads, leads);
-  searchChain = searchChain.then(() => runSearch(chatId)).catch((err) => console.error('Deal search error:', err)).finally(() => queuedSearches.delete(chatId));
+  searchChain = searchChain
+    .then(async () => {
+      const lead = leads[chatId];
+      if (!lead || cancelledSearches.delete(chatId) || lead.stage !== 'searching') return; // cancelled while it waited
+      // A search can never hold up the ones behind it: if anything in it hangs (WhatsApp, the planner,
+      // Claude), it is stopped after the search time limit plus 10 minutes and the next one starts.
+      const limitMs = ((config.broker?.searchTimeoutMinutes ?? 20) + 10) * 60_000;
+      const outcome = await within(limitMs, runSearch(chatId).then(() => 'ok', (err) => (console.error('Deal search error:', err), 'error')), 'stuck');
+      if (outcome !== 'stuck') return;
+      const run = searchRuns.filter((r) => r.chatId === chatId).at(-1);
+      if (run?.status === 'running') {
+        searchProcs.get(run.id)?.kill('SIGTERM');
+        Object.assign(run, { status: 'failed', error: 'Took too long and was stopped so other searches could run', finishedAt: new Date().toISOString() });
+        saveJson(paths.searches, searchRuns);
+      }
+      if (lead.stage === 'searching') {
+        const done = run?.status === 'done';
+        Object.assign(lead, done ? { stage: (lead.packs || []).length ? 'sent' : 'new', searchedKey: criteriaKey(lead.details) } : { stage: 'new', searchedKey: null });
+        saveJson(paths.leads, leads);
+      }
+      activity.log('error', `${lead.name}'s deal search got stuck and was stopped, so the next search could start. Use Run search to try again.`, { chatId });
+    })
+    .catch((err) => console.error('Deal search error:', err))
+    .finally(() => queuedSearches.delete(chatId));
 }
+
+/** Every 5 minutes: a client shown as "searching" that isn't in the queue gets queued again (once) or reset. */
+setInterval(() => {
+  if (waStatus !== 'ready') return;
+  for (const [chatId, L] of Object.entries(leads)) {
+    if (L.stage !== 'searching' || queuedSearches.has(chatId)) continue;
+    L.searchRestarts = (L.searchRestarts || 0) + 1;
+    if (L.searchRestarts <= 1 && !L.supplier) queueSearch(chatId);
+    else {
+      Object.assign(L, { stage: 'new', searchedKey: null, searchRestarts: 0 });
+      saveJson(paths.leads, leads);
+      activity.log('search', `${L.name}'s search wasn't running, so it was reset. Use Run search to start it.`, { chatId });
+    }
+  }
+}, 5 * 60_000).unref();
 
 async function runSearch(chatId) {
   const L = leads[chatId];
-  await syncHomebase(chatId);
-  await tellMe(`🔎 Searching for deals for *${L.name}* (Claude)…
-${criteriaText(L.details)}`);
+  await within(15_000, syncHomebase(chatId));
+  await within(15_000, tellMe(`🔎 Searching for deals for *${L.name}* (Claude)…
+${criteriaText(L.details)}`));
   console.log(`Searching deals for ${L.name}: ${short(L.details)}`);
   const run = { id: Date.now(), chatId, name: L.name, criteria: { ...L.details }, model: config.broker?.model || 'default', startedAt: new Date().toISOString(), status: 'running' };
   searchRuns.push(run);
@@ -1731,6 +1781,7 @@ async function handleChat(chat, person) {
     const topic = (config.notifyTopics ?? []).find((t) => t.name.toLowerCase() === (result.topic || '').toLowerCase());
     waitingOnYou.set(chatId, Date.now());
     const about = result.about || topic?.name || 'their message';
+    waitingReason.set(chatId, `${topic?.name ? topic.name + ': ' : ''}${about}`);
     const suggestion = topic?.suggestReply && result.suggestedReply ? `\n\n💬 *You could say:*\n${result.suggestedReply}` : '';
     const picture = await chatPicture(person, recent, `${topic?.name ?? 'Needs you'} · not replied`);
     await alert(chatId, person.name, `🔔 *${topic?.name ?? 'Needs you'}* — you have to respond to *${person.name}* about ${about}.\n\n"${clip(latest, 300)}"${suggestion}`, picture);
@@ -1758,6 +1809,7 @@ async function handleChat(chat, person) {
     const reason = result?.reason || 'needs you';
     if (!isWaitingOnYou(chatId)) await botSend(chat, config.holdMessage || 'hold on');
     waitingOnYou.set(chatId, Date.now());
+    waitingReason.set(chatId, reason);
     const picture = await chatPicture(person, recent, 'Bot said "hold on"');
     await alert(chatId, person.name, `⏸ *${person.name}*: ${clip(latest)}\n\n*Needs you:* ${reason}\n(I told them "${config.holdMessage || 'hold on'}")`, picture);
     await homebase.addTodo(`Reply to ${person.name}: ${reason}`);
@@ -2434,7 +2486,8 @@ const dashboardApi = {
     const clients = Object.entries(leads)
       .map(([chatId, L]) => ({
         chatId,
-        name: L.name,
+        // WhatsApp's private IDs (…@lid) aren't phone numbers: don't show them as a name.
+        name: chatId.endsWith('@lid') && /^\d{10,}$/.test(String(L.name || '').trim()) ? 'Unsaved contact (number hidden by WhatsApp)' : L.name,
         number: L.number,
         stage: L.stage || 'new',
         details: L.details || {},
@@ -2445,6 +2498,8 @@ const dashboardApi = {
         updatedAt: L.updatedAt,
         packs: (L.packs || []).map((p) => ({ at: p.at, deals: p.deals, files: p.files || null, fullSentAt: p.fullSentAt || null })),
         waitingOnYou: isWaitingOnYou(chatId),
+        waitingFor: isWaitingOnYou(chatId) ? waitingReason.get(chatId) || '' : '',
+        supplier: !!L.supplier,
         channel: channelOf(chatId),
         rental: isRental(L.details || {}),
         recovered: !!L.recovered,
@@ -2476,6 +2531,7 @@ const dashboardApi = {
       approvals,
       needsYou,
       clients,
+      searchQueue: [...queuedSearches],
       searches: searchRuns
         .slice(-40)
         .reverse()
@@ -2699,12 +2755,23 @@ const dashboardApi = {
     if (!isReady(L.details || {}, config)) throw new HttpError(409, `Add their ${(config.broker.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !L.details?.[f]).join(', ')} first.`);
     if (L.stage === 'searching') throw new HttpError(409, 'A search for this client is already running.');
     if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected to send the deal pack.');
-    queueSearch(chatId);
+    queueSearch(chatId, { force: true });
     return { ok: true };
   },
 
   /** Stop a running Claude search. */
-  stopSearch(id) {
+  stopSearch(id, chatId) {
+    if (chatId && !searchRuns.some((r) => r.chatId === chatId && r.status === 'running')) {
+      // Still waiting in the queue: take it out.
+      const L = leads[chatId];
+      if (!L || L.stage !== 'searching') throw new HttpError(404, 'No search is waiting for this client.');
+      cancelledSearches.add(chatId);
+      Object.assign(L, { stage: (L.packs || []).length ? 'sent' : 'new', searchedKey: criteriaKey(L.details) });
+      saveJson(paths.leads, leads);
+      activity.log('search', `Queued search for ${L.name} cancelled from the dashboard`, { chatId });
+      return { ok: true };
+    }
+    if (chatId) id = searchRuns.filter((r) => r.chatId === chatId && r.status === 'running').at(-1).id;
     const run = searchRuns.find((r) => r.id === Number(id));
     if (!run || run.status !== 'running') throw new HttpError(404, 'That search is not running.');
     const child = searchProcs.get(run.id);

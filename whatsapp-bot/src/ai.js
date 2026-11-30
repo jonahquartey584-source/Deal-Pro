@@ -213,12 +213,13 @@ const REPLY_SCHEMA = {
     suggestedReply: { type: 'string', description: 'For "notify": a reply the owner could send, written in their style. Otherwise empty.' },
     lead: {
       type: 'object',
-      description: 'What this person has said they are looking for: an investment deal to buy, or a rental (rooms/flats/houses to rent, for themselves or their clients). Empty strings for anything not mentioned. For a rental, strategy = "Rental" plus what kind (e.g. "Rental - rooms for clients"), budget = the monthly rent, timeline = move-in date and length of stay, notes = number of people/bedrooms etc. isLead false only if they are not looking for any property at all.',
+      description: 'What this person has said they are looking for: an investment deal to buy, or a rental (rooms/flats/houses to rent, for themselves or their clients). Empty strings for anything not mentioned. For a rental, strategy = "Rental" plus what kind (e.g. "Rental - rooms for clients"), budget = the monthly rent, timeline = move-in date and length of stay, notes = number of people/bedrooms etc. isLead false if they are not looking for any property at all, or if they are the one OFFERING property (see offeringToUs).',
       properties: {
         isLead: { type: 'boolean' },
+        offeringToUs: { type: 'boolean', description: 'true if THEY are offering properties or deals to you (an agent, deal sourcer, landlord, or serviced-accommodation / company-let operator telling you about their stock, rents, deposits or takeover terms), rather than looking for property themselves. Then isLead is false.' },
         ...Object.fromEntries(LEAD_FIELDS.map((f) => [f, { type: 'string' }])),
       },
-      required: ['isLead', ...LEAD_FIELDS],
+      required: ['isLead', 'offeringToUs', ...LEAD_FIELDS],
       additionalProperties: false,
     },
     role: {

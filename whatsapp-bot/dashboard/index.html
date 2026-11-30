@@ -742,8 +742,8 @@ function renderClients() {
     return `<div class="col" style="${stageFilter && stageFilter !== id ? 'opacity:.55' : ''}"><h3>${l} <span class="pill muted">${items.length}</span></h3><div class="list">
       ${items.map((c) => `<button class="client" data-client="${esc(c.chatId)}"><b>${esc(c.name)}</b>${chTag(c.chatId)}${c.rental ? '<span class="ch" style="background:rgba(255,255,255,.08)">Rental</span>' : ''}
         <div class="c">${esc([c.details.strategy, c.details.areas, c.details.budget].filter(Boolean).join(' · ') || 'No criteria yet')}</div>
-        ${c.stage === 'searching' ? (() => { const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running'); const last = r?.steps?.filter((x) => x.kind !== 'note').at(-1); return `<div class="c" style="color:var(--ink)"><span class="dot" style="display:inline-block;color:var(--brand-hi);margin-right:6px"></span>${r ? `Claude · ${dur(Date.now() - Date.parse(r.startedAt))} · ${esc(last ? last.text : 'starting…')}` : 'Queued — waiting for Claude'}</div>`; })() : ''}
-        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''}${c.packs.some((p) => p.files?.full) ? ' (full details ready)' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ' · <span style="color:var(--bad)">needs you</span>' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
+        ${c.stage === 'searching' ? (() => { const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running'); const last = r?.steps?.filter((x) => x.kind !== 'note').at(-1); return `<div class="c" style="color:var(--ink)"><span class="dot" style="display:inline-block;color:var(--brand-hi);margin-right:6px"></span>${r ? `Claude · ${dur(Date.now() - Date.parse(r.startedAt))} · ${esc(last ? last.text : 'starting…')}` : queueText(c.chatId)}</div>`; })() : ''}
+        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''}${c.packs.some((p) => p.files?.full) ? ' (full details ready)' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ` · <span style="color:var(--bad)" title="The bot told them to hold on and is waiting for your reply. It carries on by itself after a couple of hours.">waiting for your reply${c.waitingFor ? ': ' + esc(c.waitingFor) : ''}</span>` : ''}${c.supplier ? ' · offering you properties (no search)' : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
     </div></div>`;
   }).join('');
 }
@@ -796,6 +796,7 @@ function openClient(chatId) {
     <p class="muted small">${c.channel === 'linkedin' ? 'LinkedIn' : `WhatsApp +${esc(c.number || '')}`} · updated ${ago(c.updatedAt)} ${c.auto ? '· handled automatically' : '· replies need your approval'}${c.proceedWith ? `<br>🎯 Wants: ${esc(c.proceedWith)}` : ''}</p>
     <div class="row">
       <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">Run Claude Search</button>
+      ${c.stage === 'searching' ? `<button class="btn" onclick="cancelSearch('${esc(c.chatId)}')">Cancel search</button>` : ''}
       ${!c.ready ? '<span class="small muted">Needs strategy, areas and budget first</span>' : ''}
     </div>
     <div id="drawerLive">${drawerLiveHtml(c)}</div>
@@ -940,6 +941,17 @@ function renderClaudeLive() {
   const html = running.map(liveRunHtml).join('');
   $('#claudeLive').innerHTML = html;
   $('#claudeLiveAll').innerHTML = html || '<div class="panel"><div class="empty">Claude isn\'t searching right now. A search starts by itself once a client has given a strategy, areas and budget, or use Run Claude Search on a client.</div></div>';
+}
+function queueText(chatId) {
+  const q = S.searchQueue || [];
+  const i = q.indexOf(chatId);
+  if (i === -1) return 'Not started yet: it starts within 5 minutes, or press Run Claude Search';
+  if (i === 0) return 'Starting now…';
+  const ahead = q.slice(0, i).map((id) => S.clients.find((x) => x.chatId === id)?.name || 'another client');
+  return `In line: Claude does one search at a time and is on ${esc(ahead.join(', '))} first`;
+}
+async function cancelSearch(chatId) {
+  try { await api('/api/search/stop', { chatId }); toast('Search cancelled'); refresh(); } catch (err) { toast(err.message); }
 }
 async function stopSearch(id) {
   if (!confirm('Stop this Claude search? The client is not told; it runs again on their next message, or you can run it again from their card.')) return;
