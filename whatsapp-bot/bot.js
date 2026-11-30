@@ -1857,7 +1857,7 @@ async function mentionedContext(text) {
   for (const [id, name] of people.slice(0, 2)) {
     const L = leads[id];
     const hist = await within(15_000, channelHistory(id, 15), []);
-    out.push(`ABOUT ${name}:\n${L ? `Pipeline: ${L.stage} · ${criteriaText(L.details || {}).replace(/\n/g, ' · ')}\n${(L.packs || []).map((p, i) => `Pack #${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${p.deals.map((x, j) => `${j + 1}. ${x.title}, ${x.area}, ${x.price}`).join(' | ')}${p.files?.full ? ' · full details (after NDA) ready' : ''}`).join('\n')}\n` : ''}${memory.person(id)?.summary ? `What you know: ${memory.person(id).summary}\n` : ''}Recent chat (latest last):\n${hist.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${clip(m.text, 200)}`).join('\n')}`);
+    out.push(`ABOUT ${name}:\n${L ? `Pipeline: ${L.stage} · ${criteriaText(L.details || {}).replace(/\n/g, ' · ')}\n${(L.packs || []).map((p, i) => `Pack #${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${p.deals.map((x, j) => `${j + 1}. ${x.title}, ${x.area}, ${x.price}${x.url ? ` [listed on ${(() => { try { return new URL(x.url).hostname.replace(/^www\./, ''); } catch { return '?'; } })()}: ${x.url}]` : ''}`).join(' | ')}${p.files?.full ? ' · full details (after NDA) ready' : ''}`).join('\n')}\n` : ''}${memory.person(id)?.summary ? `What you know: ${memory.person(id).summary}\n` : ''}Recent chat (latest last):\n${hist.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${clip(m.text, 200)}`).join('\n')}`);
   }
   return out.join('\n\n');
 }

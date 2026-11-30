@@ -517,6 +517,7 @@ What the actions do:
 - send_property_photos: send "person" more photos of the properties from their latest deal pack (n = deal number if they name one, else 0), with a short note in the owner's style.
 - remember: save something to always keep in mind. person = who it's about (empty for a general rule, e.g. "always mention Deal Pro to agents"); text = the fact or rule, written clearly.
 - forget: stop following a saved rule or fact; text = words from it.
+- To answer whether deals are "direct to landlord": use where each deal is listed (shown in the state). openrent.co.uk listings are always direct from the landlord; spareroom.co.uk is often a landlord (check the listing); Rightmove, Zoopla, OnTheMarket and agents' own sites are through an agent. Say which is which, and that the listing link confirms it. To tell a client, use message_person.
 - send_full_details: after a client has signed the NDA, send them the full details (addresses, listings, evidence) of their latest deal pack ("send Mei the full details"). n = pack number if they name one, else 0.
 - catch_up: "run messages" — go back through every chat and answer anything that hasn't been answered (missed, unread, marked unread, archived, while paused or off).
 - include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
