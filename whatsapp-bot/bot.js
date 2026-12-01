@@ -360,7 +360,8 @@ function typingMs(text) {
  * opts.readMs: a pause before typing (reading their message). Returns true if sent.
  */
 async function botSend(chat, rawText, opts = {}) {
-  const text = rawText.trim();
+  // Never send skin-tone emojis (🏽 etc.): plain 👍 only, so nothing shows up as a coloured square.
+  const text = rawText.replace(/\p{Emoji_Modifier}/gu, '').trim();
   const chatId = chat.id._serialized;
   if (!text) return false;
   if (await alreadySent(chat, text)) {

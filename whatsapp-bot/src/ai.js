@@ -479,7 +479,7 @@ export function tidyEmoji(messages, recentMine = []) {
     .map((m) =>
       String(m)
         .replace(EMOJI, (e) => (used.has(e) || kept >= 1 ? '' : (kept++, e)))
-        .replace(/\p{Emoji_Modifier}/gu, (m, i, str) => (i > 0 && /\p{Extended_Pictographic}/u.test(String.fromCodePoint(str.codePointAt(i - 2) ?? 0)) ? m : '')) // a stray skin tone on its own
+        .replace(/\p{Emoji_Modifier}/gu, '') // no skin-tone emojis at all (they can show as a coloured square)
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([.,!?])/g, '$1')
         .trim(),
