@@ -38,3 +38,4 @@ bot-sent*.json
 events*.json
 tasks*.json
 photo-checks*/
+sent-ids*.json

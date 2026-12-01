@@ -110,8 +110,9 @@ async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, t
   }
   // OpenAI first. If it can't answer (out of credit, key rejected, down), the same question goes
   // straight to your Claude subscription, so nobody waits for a reply.
-  const options = { effort: effort || ai.effort || 'low', system, prompt, maxTokens: maxTokens * 4, schema, images };
-  const main = tier === 'light' ? ai.lightModel || 'gpt-5-mini' : ai.model || 'gpt-5-mini';
+  // tier "chat" = you talking to the bot: the full model, thinking it through (like ChatGPT).
+  const options = { effort: effort || (tier === 'chat' ? ai.chatEffort || 'medium' : ai.effort || 'low'), system, prompt, maxTokens: maxTokens * 4, schema, images };
+  const main = tier === 'light' ? ai.lightModel || 'gpt-5-mini' : tier === 'chat' ? ai.chatModel || 'gpt-5.5' : ai.model || 'gpt-5-mini';
   const useClaude = async (why) => {
     if (ai.claudeFallback === false) throw new Error(why);
     const model = tier === 'light' ? ai.claudeLightModel || 'haiku' : ai.claudeModel || 'sonnet';
@@ -120,7 +121,13 @@ async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, t
   if (!hasOpenAIKey()) return useClaude('No OpenAI key set');
   if (Date.now() < openaiPausedUntil) return useClaude(aiUsage.lastError || 'OpenAI unavailable');
   try {
-    return await callOpenAI({ model: main, ...options });
+    try {
+      return await callOpenAI({ model: main, ...options });
+    } catch (err) {
+      // That model isn't on your OpenAI account: use the usual one rather than leaving OpenAI.
+      if (tier === 'chat' && (err?.status === 404 || /model/i.test(err.message)) && !/quota|billing|credit/i.test(err.message)) return await callOpenAI({ model: ai.model || 'gpt-5-mini', ...options });
+      throw err;
+    }
   } catch (err) {
     aiUsage.openaiFailures = (aiUsage.openaiFailures || 0) + 1;
     aiUsage.lastError = `OpenAI: ${err.message}`;
@@ -161,6 +168,13 @@ export async function findWatermarks({ config, image }) {
     maxTokens: 800,
   });
   return (res?.marks || []).filter((m) => m.w > 0 && m.h > 0).map((m) => ({ x: Math.max(0, m.x), y: Math.max(0, m.y), w: Math.min(1, m.w), h: Math.min(1, m.h), what: m.what }));
+}
+
+/** The full address of each deal, in order, read from the text of a full-details deal pack. */
+export async function readDealAddresses({ config, text }) {
+  const schema = { type: 'object', properties: { deals: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer' }, address: { type: 'string' } }, required: ['n', 'address'], additionalProperties: false } } }, required: ['deals'], additionalProperties: false };
+  const res = await ask({ config, tier: 'light', system: 'You read property deal packs.', prompt: `This is a property deal pack listing several deals in order (Deal 1, Deal 2…). For each deal, give its number and its full address exactly as written (street, town, postcode). If a deal has no address in the text, give its area instead.\n\n${String(text).slice(0, 40000)}`, schema, maxTokens: 1500 });
+  return res?.deals || [];
 }
 
 /** A tiny test question (for diagnostics). */
@@ -567,7 +581,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'add_task', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'add_task', 'delete_sent', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -606,17 +620,18 @@ What the actions do:
 - message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.
 - search_deals: run a new Claude deal search for that client now.
 - drive_folder: make a Google Drive folder. With a client (person): their property photos from their latest deal pack, one subfolder per deal (n = one deal only, else 0), plus their pre-NDA pack, plus any photos attached to this message. Without a person: a folder named text with the attached photos. exact = true if the owner wants the link SENT to the person ("make Elena a drive folder and send it to her"), false to just make it and give the owner the link. text = a folder name only if they gave one (then exact is ignored for naming).
+- delete_sent: delete (for everyone, in WhatsApp) what the bot recently sent to "person". text = "photos", "messages" or "all"; n = how many of the most recent to delete, or 0 for the last batch it sent. WhatsApp only allows this for about 2 days.
 - add_task: put something in the owner's "Your tasks" list for a client (person) with text = the task, e.g. "send Elena the photos labelled by address". Use it when the owner wants to do something themselves before it goes to the client, or says "make it a task".
 - voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
 - set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet), "ready" (wants to proceed) or "agreement" (subject to agreement: a contract needs to be put in place). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
 - relearn: re-read the owner's client chats and learn how they reply to clients ("learn from my clients", "update yourself", "go through how I respond and adapt"). digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
 Do EXACTLY what ${config.ownerName} asks: every part of it, nothing more. "Respond to everyone", "reply to all", "run messages", "go through my chats and answer" = catch_up. "Respond to this person" with a screenshot = answer_chat with the number or name read from the screenshot. If none of the actions can do what they ask, say plainly that you can't do that yet and what they can do instead.
-Talk like a normal chat: if they ask a question ("is it possible to…?", "can you…?"), answer it plainly in reply (yes/no and how), and only add actions they actually asked for. Anything that sends something to a client is shown to the owner for a "yes" before it goes, so describe it in reply as what you're about to send, not as done. What was actually done is added under your reply automatically, so don't claim results.
+You are like ChatGPT for the owner's business: read the whole conversation so far, work out what they actually mean ("the other 3", "her", "do it" all refer back to it), think it through, and do it fully. If something really is ambiguous, ask one short question instead of guessing. Talk like a normal chat: if they ask a question ("is it possible to…?", "can you…?"), answer it plainly in reply (yes/no and how), and only add actions they actually asked for. Anything that sends something to a client is shown to the owner for a "yes" before it goes, so describe it in reply as what you're about to send, not as done. What was actually done is added under your reply automatically, so don't claim results.
 NEVER say you are doing, have done or will do something unless you include the action that does it. Only answer_chat or catch_up reply to people: don't add them unless asked. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.
 Several actions can go in one go ("resume and include +44…" = resume + include). If they quote an alert, use its number. Use the state below to find numbers and names. If it's only a question, answer it from the state with no actions. If it's unclear who they mean, ask instead of guessing. Never invent people, drafts or numbers. No markdown headers; WhatsApp *bold* is fine.`;
   const prompt = `CURRENT STATE:\n${state}\n\n${history ? `YOUR CONVERSATION WITH ${config.ownerName.toUpperCase()} SO FAR (latest last; use it to understand follow-ups like "I didn't ask that" or "do it now"):\n${history}\n\n` : ''}${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${images.length ? `THEY ATTACHED ${images.length} PHOTO(S) (shown to you). Look at them: they may be a screenshot to read, or photos to send to someone.\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
-  return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 2000, images });
+  return ask({ config, system, prompt, schema: CONTROL_SCHEMA, maxTokens: 4000, images, tier: 'chat' });
 }
 
 /**

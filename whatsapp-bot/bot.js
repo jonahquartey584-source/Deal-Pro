@@ -13,7 +13,7 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { findWatermarks, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
+import { findWatermarks, readDealAddresses, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
@@ -187,6 +187,23 @@ const photoCleaner = createPhotoCleaner({ config: () => config, findWatermarks, 
 const botSentFile = path.join(here, `bot-sent${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
 const normText = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const botSent = new Set(loadJson(botSentFile, []));
+// The IDs of what the bot sent to each chat recently, so "delete the photos" can take them back.
+const sentIdsFile = path.join(here, `sent-ids${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
+const sentIds = loadJson(sentIdsFile, {});
+function recordSent(chatId, msg, kind) {
+  const id = msg?.id?._serialized || (typeof msg?.id === 'string' ? msg.id : null);
+  if (!id || channelOf(chatId) !== 'whatsapp') return msg;
+  (sentIds[chatId] ??= []).push({ id, kind, at: Date.now() });
+  sentIds[chatId] = sentIds[chatId].filter((x) => Date.now() - x.at < 3 * 86_400_000).slice(-60);
+  saveJson(sentIdsFile, sentIds);
+  return msg;
+}
+async function deleteForEveryone(id) {
+  if (hostMode) return client.call('deleteMessage', id, true);
+  const m = await client.getMessageById(id);
+  if (!m) throw new Error('message not found');
+  return m.delete(true);
+}
 for (const i of activity.list(500)) if (i.type === 'out') botSent.add(normText(String(i.text).replace(/^→ [^:]*: /, '').replace(/ {2}\(written by [^)]*\)$/, '')));
 let botSentSave = null;
 function rememberBotSent(text) {
@@ -413,7 +430,7 @@ async function botSend(chat, rawText, opts = {}) {
     return false;
   }
   botSends.add(`${chatId}|${text}`);
-  await chat.sendMessage(text);
+  recordSent(chatId, await chat.sendMessage(text), 'message');
   rememberBotSent(text);
   if (DEAL_PRO.test(text)) handled[`dealpro:${chatId}`] = Date.now();
   activity.log('out', `→ ${chat.name || 'them'}: ${text}${opts.writtenBy ? `  (written by ${opts.writtenBy})` : ''}`, { chatId });
@@ -1315,7 +1332,7 @@ async function sendPackFile(chatId, file, name) {
     }
   }
   botMedia.add(chatId);
-  return client.sendMessage(chatId, new MessageMedia(html ? 'text/html' : 'application/pdf', fs.readFileSync(file).toString('base64'), `Deals for ${name}.${html ? 'html' : 'pdf'}`), { sendMediaAsDocument: true });
+  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(html ? 'text/html' : 'application/pdf', fs.readFileSync(file).toString('base64'), `Deals for ${name}.${html ? 'html' : 'pdf'}`), { sendMediaAsDocument: true }), 'file');
 }
 
 // LinkedIn inbox (switch it on from the dashboard).
@@ -1879,7 +1896,7 @@ async function sendFileData(chatId, dataUrl, caption = '', filename = 'file') {
     return linkedin.chat(chatId).sendFile(file);
   }
   botMedia.add(chatId);
-  return client.sendMessage(chatId, new MessageMedia(m[1], m[2], filename), { sendMediaAsDocument: true, ...(caption ? { caption } : {}) });
+  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(m[1], m[2], filename), { sendMediaAsDocument: true, ...(caption ? { caption } : {}) }), 'file');
 }
 
 /** The bot told a client something will be done: make it your task (once), so the promise is kept. */
@@ -2409,7 +2426,7 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
     fs.writeFileSync(path.join(uploadsDir, file), Buffer.from(m[2], 'base64'));
     return file;
   }).filter(Boolean);
-  const history = chatLog.slice(-12).map((m) => `${m.who === 'you' ? 'OWNER' : 'YOU'}: ${clip(m.text, 300)}${m.photos ? ` [${m.photos.length} photo(s)]` : ''}`).join('\n');
+  const history = chatLog.slice(-40).map((m) => `${m.who === 'you' ? 'OWNER' : 'YOU'}: ${clip(m.text, 1500)}${m.photos ? ` [${m.photos.length} photo(s)]` : ''}`).join('\n');
   logChat('you', text, via, saved);
   const say = async (msg) => {
     logChat('bot', msg, via);
@@ -2460,7 +2477,7 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
     note += '\n\n(I left the drafts alone: say "approve 12" or "send Mei\'s draft" when you want one sent.)';
   }
   // Anything that sends something to a client waits for your "yes" first, with exactly what will go out.
-  const SENDS = new Set(['send_attached_photos', 'send_property_photos', 'message_person', 'send_full_details']);
+  const SENDS = new Set(['send_attached_photos', 'send_property_photos', 'message_person', 'send_full_details', 'delete_sent']);
   const sends = (res.actions || []).filter((a) => SENDS.has(a.type) || (a.type === 'drive_folder' && a.exact));
   if (sends.length && config.chat?.confirmBeforeSending !== false) {
     const lines = [];
@@ -2476,11 +2493,12 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
       } else if (a.type === 'send_attached_photos') lines.push(`• Send ${name} the ${images.length} photo(s) you attached${a.text ? `, captioned "${a.text}"` : ''}`);
       else if (a.type === 'send_property_photos') {
         const groups = who ? packPhotos(who.chatId) || [] : [];
-        const info = who ? packDealInfo(who.chatId) : [];
+        const info = who ? (a.label === 'address' ? await packDealInfoFull(who.chatId) : packDealInfo(who.chatId)) : [];
         const n = a.n ? groups[a.n - 1]?.length || 0 : groups.flat().length;
         lines.push(`• Send ${name} ${n} photo(s) of ${a.n ? `deal ${a.n}` : 'the properties'} from their pack${a.label === 'address' ? `, each property labelled with its address${info.some((d) => d.address) ? `:\n${info.map((d, i) => (a.n && i !== a.n - 1 ? '' : `   Deal ${i + 1}: ${d.address || d.area}`)).filter(Boolean).join('\n')}` : ' (no addresses found: deal numbers instead)'}` : a.label === 'number' ? ', labelled Deal 1, Deal 2…' : ''}`);
       } else if (a.type === 'send_full_details') lines.push(`• Send ${name} the full details (addresses, listings, evidence) of their deal pack`);
       else if (a.type === 'drive_folder') lines.push(`• Make a Google Drive folder for ${name} and send them the link`);
+      else if (a.type === 'delete_sent') lines.push(`• Delete for everyone the ${a.n ? `last ${a.n}` : 'last batch of'} ${/photo/i.test(a.text || '') ? 'photos' : /message/i.test(a.text || '') ? 'messages' : 'things'} I sent ${name}`);
     }
     pendingSend = { actions: res.actions, images: images.slice(0, 6), at: Date.now() };
     res.actions = [];
@@ -2517,10 +2535,25 @@ async function sendImage(chatId, dataUrl, caption = '', name = 'photo') {
     return linkedin.chat(chatId).sendFile(file);
   }
   botMedia.add(chatId);
-  return client.sendMessage(chatId, new MessageMedia(m[1], m[2], `${name}.${ext}`), caption ? { caption } : {});
+  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(m[1], m[2], `${name}.${ext}`), caption ? { caption } : {}), 'photo');
 }
 
 /** Photos of the deals in a client's latest pack (from the pack file), grouped by deal. */
+/** As packDealInfo, but if the pack's layout hides the addresses, the AI reads them from it (once; kept with the pack). */
+async function packDealInfoFull(chatId) {
+  const out = packDealInfo(chatId);
+  if (!out.length || out.every((d) => d.address)) return out;
+  const L = leads[chatId];
+  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  if (pack?.addresses) return out.map((d, i) => ({ ...d, address: d.address || pack.addresses[i] || '' }));
+  const full = pack?.files?.full && path.join(paths.packsDir, pack.files.full);
+  if (!full || !fs.existsSync(full)) return out;
+  const text = fs.readFileSync(full, 'utf8').replace(/<img[^>]*>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+  const found = await readDealAddresses({ config, text }).catch(() => []);
+  pack.addresses = out.map((_, i) => found.find((f) => f.n === i + 1)?.address || '');
+  saveJson(paths.leads, leads);
+  return out.map((d, i) => ({ ...d, address: d.address || pack.addresses[i] || '' }));
+}
 /** Each deal in a client's latest pack: its area and (from the full details) its address. */
 function packDealInfo(chatId) {
   const L = leads[chatId];
@@ -2575,6 +2608,31 @@ async function runAction(a, ctx = {}) {
       if (!msgs.length) throw new Error(`I couldn't read ${who.name}'s chat.`);
       if (msgs.at(-1).fromMe) return `${who.name}: the last message there is already yours, nothing to answer`;
       return answerNow(who.chatId, who.name);
+    }
+    case 'delete_sent': {
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find ${a.person}.`);
+      if (channelOf(who.chatId) !== 'whatsapp') throw new Error("I can only take messages back on WhatsApp.");
+      const kinds = /photo/i.test(a.text || '') ? ['photo'] : /message|text/i.test(a.text || '') ? ['message'] : ['photo', 'message', 'file'];
+      const list = (sentIds[who.chatId] || []).filter((x) => kinds.includes(x.kind));
+      if (!list.length) throw new Error(`I haven't sent ${who.name} any ${kinds.length === 1 ? kinds[0] + 's' : 'thing'} I can take back (only what the bot sent since this update, from the last 2 days).`);
+      // The last batch: everything sent within 3 minutes of the most recent one.
+      const pick = a.n ? list.slice(-a.n) : list.filter((x) => list.at(-1).at - x.at < 3 * 60_000);
+      let ok = 0;
+      const errs = [];
+      for (const x of pick) {
+        try {
+          await deleteForEveryone(x.id);
+          ok++;
+          sentIds[who.chatId] = sentIds[who.chatId].filter((y) => y.id !== x.id);
+        } catch (err) {
+          errs.push(err.message);
+        }
+      }
+      saveJson(sentIdsFile, sentIds);
+      if (!ok) throw new Error(`I couldn't delete them (${errs[0]}).${/unknown|not a function|call/i.test(errs[0] || '') ? ' Press Restart WhatsApp in Diagnostics once, then ask me again.' : ''}`);
+      activity.log('system', `Deleted ${ok} message(s) the bot had sent to ${who.name}`, { chatId: who.chatId });
+      return `deleted ${ok} ${kinds.length === 1 ? kinds[0] : 'item'}${ok === 1 ? '' : 's'} I sent to ${who.name} (for everyone)${errs.length ? `; ${errs.length} couldn't be deleted` : ''}`;
     }
     case 'add_task': {
       const who = await findChat(a.person);
@@ -2669,7 +2727,7 @@ async function runAction(a, ctx = {}) {
       if (!groups?.some((g) => g.length)) throw new Error(`I don't have photos from a deal pack for ${who.name}.`);
       if (a.label && a.label !== 'none') {
         // One caption per property: its deal number and area, or its address (from the full details).
-        const info = packDealInfo(who.chatId);
+        const info = await packDealInfoFull(who.chatId);
         let sent = 0;
         const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them the photos of ${a.n ? `deal ${a.n}` : 'each property'} from their deal pack, labelled with ${a.label === 'address' ? 'the address' : 'the deal number'}. One short line, no promises.` }).catch(() => null));
         if (!note) throw new Error("the AI didn't answer, so nothing was sent (no fixed messages). Try again in a minute");
@@ -3215,8 +3273,9 @@ const dashboardApi = {
   async task(id) {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
+    const info = await packDealInfoFull(t.chatId);
     const groups = ((await safePackPhotos(t.chatId)) || []).map((photos, i) => {
-      const d = packDealInfo(t.chatId)[i] || {};
+      const d = info[i] || {};
       return { deal: i + 1, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
     }).filter((g) => g.photos.length);
     const draft = (await writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history: await channelHistory(t.chatId, 15), instruction: `You're now doing what you said: ${t.text}. One short line to go with it (the files follow). No new promises.` }).catch(() => null)) || '';

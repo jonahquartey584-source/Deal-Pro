@@ -145,6 +145,10 @@ const calls = {
   getMsgContact: async (id) => serContact(await (await msgById(id)).getContact()),
   getQuoted: async (id) => serMsg(await (await msgById(id)).getQuotedMessage()),
   sendMessage: async (id, c, opts) => serMsg(await client.sendMessage(id, content(c), opts || {})),
+  deleteMessage: async (id, everyone) => {
+    await (await msgById(id)).delete(everyone !== false);
+    return true;
+  },
   restart: () => {
     reopen('restarted from the bot');
     return true;
