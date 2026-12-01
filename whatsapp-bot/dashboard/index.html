@@ -473,7 +473,7 @@ async function runMessages() {
     const list = (t, xs) => xs.length ? `<div style="margin-top:6px"><b>${t} (${xs.length})</b><div class="small">${xs.slice(0, 40).map(esc).join('<br>')}${xs.length > 40 ? '<br>…' : ''}</div></div>` : '';
     $('#runMsgsOut').innerHTML = `<div class="panel" style="margin-bottom:12px"><h2>Run Messages<div class="spacer"></div><button class="btn small" onclick="$('#runMsgsOut').innerHTML=''">Close</button></h2><div class="body">
       <div>Checked <b>${r.checked}</b> chats from the last 7 days. <b>${r.replying.length}</b> to reply to now, ${r.upToDate} already answered.</div>
-      ${list('⚠️ Failing to answer (keeps retrying)', r.failing || [])}${list('Replying now (each is answered in turn, at a human pace)', r.replying)}${list('Already about to be answered', r.alreadyQueued)}${list('Waiting for you (paused, excluded or held)', r.withYou)}${list('Labelled Skip (left alone)', r.skipped)}
+      ${list('⚠️ Failing to answer (keeps retrying)', r.failing || [])}${list('Answering now (the chat lists exactly what was sent when they are done)', r.replying)}${list('Already about to be answered', r.alreadyQueued)}${list('Waiting for you (paused, excluded or held)', r.withYou)}${list('Labelled Skip (left alone)', r.skipped)}
       ${r.replying.length ? '' : '<div class="meta-line" style="margin-top:6px">Nothing was missed.</div>'}</div></div>`;
     refresh();
   } catch (err) { $('#runMsgsOut').innerHTML = `<div class="banner bad">${esc(err.message)}</div>`; }

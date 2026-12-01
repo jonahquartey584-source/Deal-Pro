@@ -1112,7 +1112,7 @@ setInterval(() => {
 }, 60_000).unref();
 
 let sweepStartedAt = 0;
-async function sweepUnread(reason = 'check') {
+async function sweepUnread(reason = 'check', { ownerAsked = false } = {}) {
   if (sweeping && Date.now() - sweepStartedAt > 4 * 60_000) sweeping = false; // a stuck check never blocks the next one
   if (sweeping || waStatus !== 'ready' || (config.unread?.enabled === false && reason !== 'catch up')) return 0;
   sweeping = true;
@@ -1126,6 +1126,7 @@ async function sweepUnread(reason = 'check') {
   // there. The quick check every few minutes only looks at what's new.
   const deep = reason === 'catch up' || reason === 'start';
   const repliedTo = (id) => handled[`sent:${id}`];
+  let batchId = null;
   try {
     const unanswered = (c) => {
       const lm = c.lastMessage;
@@ -1162,7 +1163,8 @@ async function sweepUnread(reason = 'check') {
         report.withYou.push(`${label} (a topic you answer yourself)`);
         continue;
       }
-      if ([...alertsByNo.values()].some((t) => t.chatId === chatId && !t.handled && t.draft?.length)) {
+      // (When you press Run messages or say "respond to everyone", you're asking: those get answered too.)
+      if (!ownerAsked && [...alertsByNo.values()].some((t) => t.chatId === chatId && !t.handled && t.draft?.length)) {
         // A draft is waiting for your approval: it's only ever sent when you say so.
         report.withYou.push(`${label} (draft waiting for your approval)`);
         continue;
@@ -1187,7 +1189,12 @@ async function sweepUnread(reason = 'check') {
       if (config.approval?.enabled) delay = rand((everyoneAuto() || isNew || leads[chatId]?.auto || handled[`auto:${chatId}`]) && !veryOld ? config.approval.instantDelaySeconds ?? [3, 8] : config.approval.draftDelaySeconds ?? [5, 15]);
       else delay = rand(config.replyDelaySeconds ?? [10, 40]);
       // Spread them out so a backlog isn't answered all at once.
-      scheduleReply(chatId, { dueAt: Date.now() + delay + queued * 8_000, name, number: contact?.number || (/@c\.us$/.test(chatId) ? chatId.replace(/@.*/, '') : ''), isNew, approvalOnly: veryOld });
+      if (!batchId && (ownerAsked || reason === 'start')) {
+        batchId = `b${Date.now()}`;
+        replyBatches.set(batchId, { title: ownerAsked ? 'Run messages' : 'After starting up', total: 0, lines: [] });
+      }
+      if (batchId) replyBatches.get(batchId).total++;
+      scheduleReply(chatId, { dueAt: Date.now() + (ownerAsked ? rand([2, 5]) : delay) + queued * 8_000, name, number: contact?.number || (/@c\.us$/.test(chatId) ? chatId.replace(/@.*/, '') : ''), isNew, approvalOnly: veryOld && !ownerAsked, ownerAsked, batch: batchId });
       if (textOf(last)) lastFromThem.set(chatId, describe(last));
       activity.log('in', `${name}${chat.archived ? ' (archived)' : ''}: ${clip(describe(last), 200)} — ${chat.unreadCount > 0 ? 'unread' : chat.unreadCount < 0 ? 'marked unread' : 'not answered'} ${ageHours < 1 ? `${Math.round(ageHours * 60)} min` : `${Math.round(ageHours)} h`}${veryOld ? ', old so it becomes a draft for you' : ''}`, { chatId });
       queued++;
@@ -1196,7 +1203,7 @@ async function sweepUnread(reason = 'check') {
     lastSweepAt = startedSweep;
     if (reason !== 'every few minutes') sweepReport = report;
     if (reason === 'start' && queued) {
-      const note = `After starting up I checked for missed messages and I'm replying to ${queued}: ${report.replying.map((x) => x.split(':')[0]).join(', ')}.`;
+      const note = `After starting up I found ${queued} unanswered chat${queued === 1 ? '' : 's'}: ${report.replying.map((x) => x.split(':')[0]).join(', ')}. I'll tell you what was actually sent once they're done.`;
       logChat('bot', note, 'dashboard');
       tellMe(note).catch(() => {});
     }
@@ -1604,6 +1611,28 @@ async function onIncoming(msg, opts = {}) {
   scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || (/@c\.us$/.test(msg.from) ? msg.from.replace(/@.*/, '') : ''), isNew, approvalOnly: !!opts.approvalOnly || !!schedule[chatId]?.approvalOnly });
 }
 
+/** What really happened in a chat since `started`: the words sent, or why nothing was sent. */
+async function replyOutcome(chatId, person, started) {
+  const chat = await getChat(chatId).catch(() => null);
+  const after = chat ? await within(20_000, chat.fetchMessages({ limit: 6 }), []) : [];
+  const mine = after.filter((m) => m.fromMe && m.timestamp * 1000 >= started - 2000 && !String(m.body || '').startsWith(BOT_TAG));
+  if (mine.length) return { sent: true, text: `✓ ${person.name}: "${clip(mine.map((m) => m.body || '[file]').join(' / '), 140)}"` };
+  return { sent: false, text: `✗ ${person.name}: ${person.outcome || 'nothing was sent (see the Activity log)'}` };
+}
+// A group of replies you asked for (Run messages, "respond to everyone"): when all are done, you get what was actually sent.
+const replyBatches = new Map();
+function batchDone(id, line) {
+  const b = replyBatches.get(id);
+  if (!b) return;
+  b.lines.push(line);
+  if (b.lines.length < b.total) return;
+  replyBatches.delete(id);
+  const sent = b.lines.filter((l) => l.startsWith('✓')).length;
+  const note = `${b.title}: replied to ${sent} of ${b.total}.\n${b.lines.join('\n')}`;
+  logChat('bot', note, 'dashboard');
+  tellMe(note).catch(() => {});
+}
+
 function scheduleReply(chatId, entry) {
   clearTimeout(pending.get(chatId));
   schedule[chatId] = entry;
@@ -1617,11 +1646,16 @@ function scheduleReply(chatId, entry) {
       if (replying.has(chatId)) return scheduleReply(chatId, { ...entry, dueAt: Date.now() + 20_000 });
       replying.add(chatId);
       const before = handled[chatId];
+      const person = { name: entry.name, number: entry.number, isNew: entry.isNew, approvalOnly: entry.approvalOnly, ownerAsked: !!entry.ownerAsked, channel: channelOf(chatId) };
+      const started = Date.now();
       try {
         const chat = await getChat(chatId);
-        await handleChat(chat, { name: entry.name, number: entry.number, isNew: entry.isNew, approvalOnly: entry.approvalOnly, channel: channelOf(chatId) });
+        await handleChat(chat, person);
         replyProblems.delete(chatId);
+        if (entry.batch) batchDone(entry.batch, (await replyOutcome(chatId, person, started).catch(() => ({ text: `? ${entry.name}` }))).text);
       } catch (err) {
+        if (entry.batch && (entry.tries || 0) >= 1) batchDone(entry.batch, `✗ ${entry.name}: ${err.message} (still retrying)`);
+        if (entry.batch && (entry.tries || 0) >= 1) entry = { ...entry, batch: null };
         replyProblems.set(chatId, { name: entry.name, error: err.message, at: new Date().toISOString() });
         // A dead OpenAI key stops every reply: tell you straight away (once an hour), not chat by chat.
         if (/the AI didn't answer/i.test(err.message) && Date.now() - keyAlertAt > 3_600_000) {
@@ -1670,7 +1704,7 @@ async function handleChat(chat, person) {
     oldestReplyInHour: (replyLog.get(chatId) ?? []).find((t) => Date.now() - t < 3_600_000),
   });
   // You asked for this chat to be answered: answer it now, whatever the usual rules say.
-  if (person.forced) Object.assign(decision, { action: 'ai', reason: 'you asked' });
+  if (person.forced || (person.ownerAsked && decision.action !== 'ignore')) Object.assign(decision, { action: 'ai', reason: 'you asked' });
   // Not now (you're texting them, reply limit, quiet hours): try again later instead of going quiet.
   if (decision.action === 'wait') {
     console.log(`${person.name}: waiting (${decision.reason}) until ${decision.until.toLocaleTimeString('en-GB')}`);
@@ -1696,7 +1730,7 @@ async function handleChat(chat, person) {
   const prospect = await isProspect(chat);
   const prospectAuto = prospect && config.prospects?.auto !== false;
   const allAuto = channelOf(chatId) === 'linkedin' ? config.linkedin?.replyToEveryone === true : everyoneAuto();
-  const approvalOnly = !person.forced && config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
+  const approvalOnly = !person.forced && !person.ownerAsked && config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
   if (!theirNew.length) person.outcome = 'the last message in that chat is already yours, so there was nothing to answer';
   if (decision.action === 'ignore' || !theirNew.length) return;
@@ -1708,6 +1742,7 @@ async function handleChat(chat, person) {
     return;
   }
   if (decision.action === 'forward') {
+    person.outcome = `${decision.reason}, so it was sent to you instead`;
     // Sent to you, but NOT marked as answered: when the reason goes away (you resume the bot,
     // include them again, or answer the hold) the missed-message check answers it.
     if (lastInId && handled[`fwd:${chatId}`] === lastInId) return; // already told you about this one
@@ -1731,6 +1766,7 @@ async function handleChat(chat, person) {
   if (!known && !person.forced && config.onlyDealChats !== false) {
     const relevant = await isAboutDeals({ config, history }).catch(() => true);
     if (!relevant) {
+      person.outcome = "it isn't about deal sourcing or Deal Pro, so it was left for you (say \"respond to\" them by name to answer anyway)";
       handled[`topic:${chatId}`] = 'no';
       saveJson(paths.handled, handled);
       if (handled[`topiclog:${chatId}`] !== lastInId) {
@@ -1763,7 +1799,7 @@ async function handleChat(chat, person) {
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
   // You asked for a reply: always send one (never "hold on" or just an alert).
-  if (person.forced && result && (result.action !== 'reply' || !result.messages?.length)) {
+  if ((person.forced || person.ownerAsked) && result && (result.action !== 'reply' || !result.messages?.length)) {
     let words = result.messages?.length ? result.messages : result.suggestedReply ? [result.suggestedReply] : [];
     if (!words.length) {
       const w = await writeAsOwner({ config, styleGuide: style.guide, contactName: person.name, history, instruction: 'Reply to their latest message(s): answer what they asked or said, short and natural. Never agree a price, fee or terms.' }).catch(() => null);
@@ -1799,6 +1835,7 @@ async function handleChat(chat, person) {
   }
   if (result?.action === 'notify') {
     // A topic you always answer yourself (e.g. joint ventures, Qp Digital): no reply, just tell you.
+    person.outcome = `it's about ${result.topic || 'something you answer yourself'}, so it was sent to you`;
     if (lastInId) handled[`notify:${chatId}`] = lastInId;
     const topic = (config.notifyTopics ?? []).find((t) => t.name.toLowerCase() === (result.topic || '').toLowerCase());
     waitingOnYou.set(chatId, Date.now());
@@ -1814,8 +1851,9 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = person.forced || (!person.approvalOnly && (allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing)));
+    const auto = person.forced || person.ownerAsked || (!person.approvalOnly && (allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing)));
     if (!auto) {
+      person.outcome = 'a draft is waiting for your approval on the Overview';
       await askApproval(chatId, person, result, recent, latest);
       // Their criteria still go to Claude: the deal pack then waits for your approval too.
       await brokerStep(chat, person, result, recent);
@@ -1829,6 +1867,7 @@ async function handleChat(chat, person) {
 
   if (!result || result.action === 'hold' || !result.messages?.length) {
     const reason = result?.reason || 'needs you';
+    person.outcome = `the bot said "hold on" and asked you: ${reason}`;
     if (!isWaitingOnYou(chatId)) await botSend(chat, config.holdMessage || 'hold on');
     waitingOnYou.set(chatId, Date.now());
     waitingReason.set(chatId, reason);
@@ -2077,7 +2116,8 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
   const did = done.filter((d) => !d.startsWith('⚠️'));
   const failed = done.filter((d) => d.startsWith('⚠️'));
   // If everything it tried failed, don't show "On it…": just say what went wrong.
-  const lines = [failed.length && !did.length ? '' : res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...failed].filter(Boolean);
+  // When something was done, only the facts are shown (what was actually done or why not), never the AI's own claim.
+  const lines = [(res.actions || []).length ? '' : res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...failed].filter(Boolean);
   return say((lines.join('\n') || 'Done.') + note);
 }
 
@@ -2147,9 +2187,8 @@ async function runAction(a, ctx = {}) {
         replying.delete(who.chatId);
       }
       // Say what actually happened, not what was meant to happen.
-      const after = await within(20_000, chat.fetchMessages({ limit: 5 }), []);
-      const mine = after.filter((m) => m.fromMe && m.timestamp * 1000 >= started - 2000 && !String(m.body || '').startsWith(BOT_TAG));
-      if (mine.length) return `replied to ${who.name}: "${clip(mine.map((m) => m.body).join(' / '), 160)}"`;
+      const out = await replyOutcome(who.chatId, { ...person, name: who.name }, started);
+      if (out.sent) return out.text.replace(/^✓ /, 'replied to ');
       throw new Error(`I didn't send anything to ${who.name}: ${person.outcome || "the AI didn't produce a reply (check the Activity log)"}.`);
     }
     case 'remember': {
@@ -2189,9 +2228,9 @@ async function runAction(a, ctx = {}) {
     case 'catch_up': {
       if (waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now, so I can't go through messages yet. Link it on the Overview first.");
       for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
-      const n = await sweepUnread('catch up');
+      const n = await sweepUnread('catch up', { ownerAsked: true });
       const r = sweepReport;
-      return n ? `replying now to ${n} chat${n === 1 ? '' : 's'}: ${r.replying.map((x) => x.split(':')[0]).join(', ')}` : `checked ${r?.checked ?? 0} chats: nothing unanswered${r?.withYou?.length ? ` (waiting for you: ${r.withYou.join(', ')})` : ''}`;
+      return n ? `going through ${n} chat${n === 1 ? '' : 's'} now (${r.replying.map((x) => x.split(':')[0]).join(', ')}); I'll list what was actually sent when they're done` : `checked ${r?.checked ?? 0} chats: nothing unanswered${r?.withYou?.length ? ` (waiting for you: ${r.withYou.join(', ')})` : ''}`;
     }
     case 'include':
     case 'exclude':
@@ -2471,7 +2510,7 @@ async function handleCommand(body) {
     case '!run':
     case '!catchup':
     case '!missed':
-      return tellMe(`Catching up on ${(await sweepUnread('catch up')) || 0} chat(s).`);
+      return tellMe(`Catching up on ${(await sweepUnread('catch up', { ownerAsked: true })) || 0} chat(s). I'll list what was sent when done.`);
     case '!style':
       return tellMe(style.guide ? `What I've learned about how you text:\n\n${clip(style.guide, 3500)}` : "I haven't learned your style yet. Send !learn.");
     case '!digest': {
@@ -2676,7 +2715,7 @@ const dashboardApi = {
     if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
     for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
     if (sweeping) await sleep(3000);
-    await sweepUnread('catch up');
+    await sweepUnread('catch up', { ownerAsked: true });
     if (linkedin.status().state === 'ready') linkedin.pollNow();
     const r = sweepReport || { checked: 0, replying: [], alreadyQueued: [], skipped: [], withYou: [], failing: [], upToDate: 0 };
     activity.log('system', `Run messages: checked ${r.checked} chats, replying to ${r.replying.length}`);
@@ -3051,7 +3090,7 @@ const dashboardApi = {
     }
     if (action === 'linkedin-connect') return dashboardApi.linkedinConnect();
     if (action === 'run-messages') return dashboardApi.runMessages();
-    if (action === 'catch-up') return { ok: true, message: `Catching up on ${(await sweepUnread('catch up')) || 0} chat(s).` };
+    if (action === 'catch-up') return { ok: true, message: `Catching up on ${(await sweepUnread('catch up', { ownerAsked: true })) || 0} chat(s).` };
     if (action === 'relearn') {
       if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
       relearn().catch((err) => activity.log('error', `Relearning failed: ${err.message}`));
