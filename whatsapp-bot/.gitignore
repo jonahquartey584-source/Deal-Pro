@@ -37,3 +37,4 @@ memory*.json
 bot-sent*.json
 events*.json
 tasks*.json
+photo-checks*/

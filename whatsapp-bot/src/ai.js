@@ -135,6 +135,34 @@ async function ask({ config, system, prompt, maxTokens = 4000, effort, schema, t
 let openaiPausedUntil = 0;
 export const openaiPaused = () => Date.now() < openaiPausedUntil;
 
+/**
+ * Pre-NDA photo check: where are any estate agent logos, watermarks, names, phone numbers or web
+ * addresses in this photo? Returns [{ x, y, w, h }] as fractions of the width/height (empty if none).
+ */
+export async function findWatermarks({ config, image }) {
+  const schema = {
+    type: 'object',
+    properties: {
+      marks: {
+        type: 'array',
+        items: { type: 'object', properties: { what: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } }, required: ['what', 'x', 'y', 'w', 'h'], additionalProperties: false },
+      },
+    },
+    required: ['marks'],
+    additionalProperties: false,
+  };
+  const res = await ask({
+    config,
+    tier: 'light',
+    system: 'You check property photos before they are shared with a client who must not find out the estate agent or the exact property.',
+    prompt: 'Find every estate agent logo, watermark, company name, phone number, web address, "For sale"/"To let" board text, or house number/street sign visible in this photo. For each, give a box around it as fractions of the image: x and y = top-left corner (0 to 1), w and h = width and height (0 to 1). Be generous: the box must cover the whole mark. If there are none, return an empty list.',
+    schema,
+    images: [image],
+    maxTokens: 800,
+  });
+  return (res?.marks || []).filter((m) => m.w > 0 && m.h > 0).map((m) => ({ x: Math.max(0, m.x), y: Math.max(0, m.y), w: Math.min(1, m.w), h: Math.min(1, m.h), what: m.what }));
+}
+
 /** A tiny test question (for diagnostics). */
 export const askQuick = (config) => ask({ config, system: 'Answer with the single word OK.', prompt: 'Say OK', tier: 'light' });
 

@@ -44,3 +44,4 @@ src/memory.js
 test/dashboard-api.test.js
 src/drive.js
 test/drive.test.js
+src/photos.js

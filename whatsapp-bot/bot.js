@@ -13,12 +13,13 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
+import { findWatermarks, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
 import { createHostClient } from './src/hostclient.js';
 import { createDrive } from './src/drive.js';
+import { createPhotoCleaner } from './src/photos.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
@@ -180,6 +181,8 @@ let searchChain = Promise.resolve(); // deal searches run one at a time
 const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const drive = createDrive({ getConfig: () => config }); // Google Drive (through the Drive app on this Mac)
+// Pre-NDA: agent logos, watermarks and names in listing photos are blurred before any client sees them.
+const photoCleaner = createPhotoCleaner({ config: () => config, findWatermarks, getBrowser: () => client.pupBrowser, dir: path.join(here, `photo-checks${paths.profile === 'default' ? '' : `-${paths.profile}`}`), log: console });
 // Every message the bot itself sent, so "Learn from clients" only learns from what YOU wrote.
 const botSentFile = path.join(here, `bot-sent${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
 const normText = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -854,6 +857,16 @@ _They haven't been told. The bot searches again if they change what they want or
   const chat = await getChat(chatId);
   // Photos from the listings go inside the pack itself, so it has no links back to the listing.
   const deals = await embedPhotos(res.deals);
+  // No agent logos or watermarks in what the client sees: blur them, or leave the photo out if it can't be checked.
+  for (const d of deals) {
+    const kept = [];
+    for (const p of d.photoData || []) {
+      const c = await photoCleaner.clean(p).catch(() => null);
+      if (c) kept.push(c);
+    }
+    if (kept.length < (d.photoData || []).length) activity.log('error', `Left out ${(d.photoData || []).length - kept.length} photo(s) of ${d.title} that couldn't be checked for agent logos`, { chatId });
+    d.photoData = kept;
+  }
   const packData = { clientName: L.name, ownerName: config.ownerName, brand: config.broker?.brand || 'Deal Pro', details: L.details, summary: res.summary, deals };
   // The client gets one HTML file (pre-NDA, photos included) that opens on their phone; you get a PDF with the listing links.
   // Official WhatsApp can't send HTML files, so clients get the pre-NDA pack as a PDF there.
@@ -2182,14 +2195,16 @@ async function handleChat(chat, person) {
       return;
     }
     if (!isWaitingOnYou(chatId)) {
-      // Written by the AI in your style (not a fixed phrase); the set phrase is only used if the AI is down.
+      // A short "I'll get back to you" in your style, written by the AI (never a fixed phrase).
       const hold = await writeAsOwner({ config, styleGuide: style.guide, contactName: person.name, history, instruction: "You need to check something before answering properly. Say you'll get back to them shortly, in a few words, in a way that fits what they said. Don't answer the question itself." }).catch(() => null);
-      await botSend(chat, hold || config.holdMessage || 'hold on', { writtenBy: hold ? aiUsage.lastBy : '' });
+      // Written by the AI only: if it can't answer, nothing is sent (you still get the alert below).
+      if (hold) await botSend(chat, hold, { writtenBy: aiUsage.lastBy });
+      person.holdText = hold || '';
     }
     waitingOnYou.set(chatId, Date.now());
     waitingReason.set(chatId, reason);
     const picture = await chatPicture(person, recent, 'Bot said "hold on"');
-    await alert(chatId, person.name, `⏸ *${person.name}*: ${clip(latest)}\n\n*Needs you:* ${reason}\n(I told them "${config.holdMessage || 'hold on'}")`, picture);
+    await alert(chatId, person.name, `⏸ *${person.name}*: ${clip(latest)}\n\n*Needs you:* ${reason}\n${person.holdText ? `(I told them "${person.holdText}")` : "(I haven't replied to them: the AI wasn't available)"}`, picture);
     await homebase.addTodo(`Reply to ${person.name}: ${reason}`);
     remindLater(chatId, person.name, reason);
     await brokerStep(chat, person, result, recent);
@@ -2520,6 +2535,14 @@ function packDealInfo(chatId) {
   }
   return out;
 }
+/** A client's pack photos, with agent logos and watermarks blurred (pre-NDA safe). */
+async function safePackPhotos(chatId) {
+  const groups = packPhotos(chatId);
+  if (!groups) return null;
+  const out = [];
+  for (const g of groups) out.push(await photoCleaner.cleanAll(g));
+  return out;
+}
 function packPhotos(chatId) {
   const L = leads[chatId];
   const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
@@ -2573,7 +2596,7 @@ async function runAction(a, ctx = {}) {
       const L = who ? leads[who.chatId] : null;
       if (L) {
         const pack = [...(L.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
-        const groups = packPhotos(who.chatId) || [];
+        const groups = (await safePackPhotos(who.chatId)) || [];
         groups.forEach((g, i) => {
           if (a.n && i !== a.n - 1) return;
           const area = pack?.deals?.[i]?.area || pack?.deals?.[i]?.title || '';
@@ -2595,7 +2618,8 @@ async function runAction(a, ctx = {}) {
       activity.log('system', `📁 Made a Google Drive folder "${made.name}" (${files.length} file${files.length === 1 ? '' : 's'})${made.link ? `: ${made.link}` : ''}`, who ? { chatId: who.chatId } : {});
       if (!made.link) return `made the folder "${made.name}" in Google Drive (${files.length} files), but Drive hasn't uploaded it yet, so I don't have its link. Is the Google Drive app running? Ask me again in a minute ("send ${who?.name || 'them'} the Drive folder")`;
       if (a.exact && who) {
-        const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them a Google Drive folder${L ? ' with photos of the properties' : ''}. One short line introducing it; the link goes on the next line by itself.` }).catch(() => null)) || 'here you go';
+        const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them a Google Drive folder${L ? ' with photos of the properties' : ''}. One short line introducing it; the link goes on the next line by itself.` }).catch(() => null));
+        if (!note) throw new Error("the AI didn't answer, so nothing was sent (no fixed messages). Try again in a minute");
         await sendText(who.chatId, `${note}\n${made.link}`);
         return `made the Drive folder "${made.name}" (${files.length} files) and sent ${who.name} the link: ${made.link}`;
       }
@@ -2641,13 +2665,14 @@ async function runAction(a, ctx = {}) {
     case 'send_property_photos': {
       const who = await findChat(a.person);
       if (!who) throw new Error(`I couldn't find ${a.person}.`);
-      const groups = packPhotos(who.chatId);
+      const groups = await safePackPhotos(who.chatId);
       if (!groups?.some((g) => g.length)) throw new Error(`I don't have photos from a deal pack for ${who.name}.`);
       if (a.label && a.label !== 'none') {
         // One caption per property: its deal number and area, or its address (from the full details).
         const info = packDealInfo(who.chatId);
         let sent = 0;
-        const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them the photos of ${a.n ? `deal ${a.n}` : 'each property'} from their deal pack, labelled with ${a.label === 'address' ? 'the address' : 'the deal number'}. One short line, no promises.` }).catch(() => null)) || 'here are the photos, labelled';
+        const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them the photos of ${a.n ? `deal ${a.n}` : 'each property'} from their deal pack, labelled with ${a.label === 'address' ? 'the address' : 'the deal number'}. One short line, no promises.` }).catch(() => null));
+        if (!note) throw new Error("the AI didn't answer, so nothing was sent (no fixed messages). Try again in a minute");
         await sendText(who.chatId, note);
         for (const [i, g] of groups.entries()) {
           if (a.n && i !== a.n - 1) continue;
@@ -2663,7 +2688,8 @@ async function runAction(a, ctx = {}) {
       }
       const pick = a.n && groups[a.n - 1]?.length ? groups[a.n - 1] : groups.flat();
       const photos = pick.slice(0, 6);
-      const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them ${photos.length} more photos of ${a.n ? `deal ${a.n}` : 'the properties'} from their deal pack. One short line.` }).catch(() => null)) || 'here are some more photos';
+      const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them ${photos.length} more photos of ${a.n ? `deal ${a.n}` : 'the properties'} from their deal pack. One short line.` }).catch(() => null));
+      if (!note) throw new Error("the AI didn't answer, so nothing was sent (no fixed messages). Try again in a minute");
       await sendText(who.chatId, note);
       for (const img of photos) await sendImage(who.chatId, img, '', 'property');
       return `sent ${who.name} ${photos.length} photo(s)${a.n ? ` of deal ${a.n}` : ''}`;
@@ -3189,7 +3215,7 @@ const dashboardApi = {
   async task(id) {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
-    const groups = (packPhotos(t.chatId) || []).map((photos, i) => {
+    const groups = ((await safePackPhotos(t.chatId)) || []).map((photos, i) => {
       const d = packDealInfo(t.chatId)[i] || {};
       return { deal: i + 1, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
     }).filter((g) => g.photos.length);
@@ -3201,7 +3227,7 @@ const dashboardApi = {
     const t = tasks.find((x) => x.id === id);
     if (!t || t.status !== 'open') throw new HttpError(404, 'That task has gone.');
     if (channelOf(t.chatId) === 'whatsapp' && waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
-    const all = packPhotos(t.chatId) || [];
+    const all = (await safePackPhotos(t.chatId)) || [];
     let sent = 0;
     if (String(body.message || '').trim()) await sendText(t.chatId, String(body.message).trim());
     for (const g of Array.isArray(body.groups) ? body.groups : []) {
