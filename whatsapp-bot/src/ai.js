@@ -464,7 +464,8 @@ export function withNumberLast(text, contactNumber) {
 }
 
 
-const EMOJI = /\p{Extended_Pictographic}(️|‍\p{Extended_Pictographic})*/gu;
+// A whole emoji: with its skin tone (👍🏽), variation mark and joined parts (👨‍👩‍👧), so none is ever cut in half.
+const EMOJI = /\p{Extended_Pictographic}\p{Emoji_Modifier}?(?:\uFE0F|\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?)*/gu;
 const emojisIn = (t) => String(t || '').match(EMOJI) ?? [];
 
 /**
@@ -478,6 +479,7 @@ export function tidyEmoji(messages, recentMine = []) {
     .map((m) =>
       String(m)
         .replace(EMOJI, (e) => (used.has(e) || kept >= 1 ? '' : (kept++, e)))
+        .replace(/\p{Emoji_Modifier}/gu, (m, i, str) => (i > 0 && /\p{Extended_Pictographic}/u.test(String.fromCodePoint(str.codePointAt(i - 2) ?? 0)) ? m : '')) // a stray skin tone on its own
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([.,!?])/g, '$1')
         .trim(),

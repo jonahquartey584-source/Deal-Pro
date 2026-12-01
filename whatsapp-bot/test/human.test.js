@@ -38,3 +38,12 @@ test('deal searches only re-run when what the client wants really changes', asyn
   assert.notEqual(k({ strategy: 'BTL', areas: 'London', budget: '300k' }), k({ strategy: 'BTL', areas: 'London', budget: '500k' }));
   assert.notEqual(k({ strategy: 'BTL', areas: 'London' }), k({ strategy: 'HMO', areas: 'Leeds' }));
 });
+
+test('emoji with a skin tone is never cut in half', async () => {
+  const { tidyEmoji } = await import('../src/ai.js');
+  const out = tidyEmoji(['sounds good 👍🏽', 'speak shortly 🙏🏽'], []);
+  assert.ok(!out.join(' ').match(/(^|[^\p{Extended_Pictographic}])\p{Emoji_Modifier}/u), out.join(' | '));
+  assert.equal(out[0], 'sounds good 👍🏽');
+  assert.equal(out[1], 'speak shortly');
+  assert.deepEqual(tidyEmoji(['ok 🏽'], []), ['ok']);
+});
