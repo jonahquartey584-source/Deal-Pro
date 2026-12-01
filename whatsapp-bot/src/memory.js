@@ -5,7 +5,8 @@
 import { loadJson, saveJson } from './store.js';
 
 export function createMemory(file) {
-  const data = { instructions: [], people: {}, corrections: [], ...loadJson(file, {}) };
+  const data = { instructions: [], people: {}, corrections: [], answers: [], ...loadJson(file, {}) };
+  data.answers ??= [];
   const save = () => saveJson(file, data);
   const norm = (t) => String(t || '').trim().replace(/\s+/g, ' ');
 
@@ -50,12 +51,24 @@ export function createMemory(file) {
       save();
     },
     recentCorrections: (n = 8) => data.corrections.slice(-n),
+    /** The bot held a question for you and you answered it yourself: answer that kind of question the same way next time. */
+    learnAnswer({ chatName, question, answer }) {
+      const q = norm(question).slice(0, 400), a = norm(answer).slice(0, 600);
+      if (!q || a.length < 12) return false;
+      data.answers.push({ chatName, question: q, answer: a, at: new Date().toISOString() });
+      if (data.answers.length > 40) data.answers.splice(0, data.answers.length - 40);
+      save();
+      return true;
+    },
+    answers: () => data.answers,
     /** Everything the reply writer should know, as text. */
     forReply(chatId) {
       const lines = [];
       if (data.instructions.length) lines.push(`STANDING INSTRUCTIONS FROM THE OWNER (always follow):\n${data.instructions.map((i) => `- ${i.text}`).join('\n')}`);
       const p = data.people[chatId];
       if (p?.summary || p?.notes?.length) lines.push(`WHAT YOU KNOW ABOUT THIS PERSON:\n${[p.summary, ...(p.notes || [])].filter(Boolean).map((x) => `- ${x}`).join('\n')}`);
+      const a = data.answers.slice(-15);
+      if (a.length) lines.push(`QUESTIONS YOU COULDN'T ANSWER BEFORE, AND HOW THE OWNER ANSWERED THEM HIMSELF (when someone asks the same kind of thing, answer it the same way yourself, in your own words for this chat; do NOT hold or say "hold on" for these):\n${a.map((x) => `THEY ASKED: ${x.question}\nOWNER ANSWERED: ${x.answer}`).join('\n---\n')}`);
       const c = data.corrections.slice(-8);
       if (c.length) lines.push(`HOW THE OWNER CORRECTED YOUR RECENT DRAFTS (learn from these: write like the FINAL versions):\n${c.map((x) => `THEM: ${x.them}\nYOUR DRAFT: ${x.draft}\nOWNER SENT: ${x.final}`).join('\n---\n')}`);
       return lines.join('\n\n');

@@ -88,7 +88,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 9) return;
+  if (v >= 10) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -124,7 +124,11 @@ function migrateConfig() {
     // How the sourcing fee works, so the bot can answer "how does your fee work?".
     config.broker.sourcingFee = "1-2% of the purchase price of the property. For rental / rent-to-rent deals it's a flat fee of £1,000-£2,000.";
   }
-  config.configVersion = 9;
+  if (v < 10 && config.broker && !config.broker.introducerFee) {
+    // What someone earns for introducing a buyer (your own answer to this question).
+    config.broker.introducerFee = "If the deal goes through, the sourcing fee is usually 1-2%, and they get 40% of what we make.";
+  }
+  config.configVersion = 10;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -1993,6 +1997,16 @@ async function handleChat(chat, person) {
   if (!result || result.action === 'hold' || !result.messages?.length) {
     const reason = result?.reason || 'needs you';
     person.outcome = `the bot said "hold on" and asked you: ${reason}`;
+    const heldBefore = handled[`holdq:${chatId}`];
+    handled[`holdq:${chatId}`] = { q: heldBefore ? `${heldBefore.q} / ${latest}` : latest, at: heldBefore?.at || Date.now() };
+    saveJson(paths.handled, handled);
+    // Already told them "hold on" and you haven't answered yet: don't say it again, just remind you.
+    if (heldBefore) {
+      waitingOnYou.set(chatId, Date.now());
+      activity.log('client', `${person.name} is chasing ("${clip(latest, 80)}"): still waiting for you, so the bot didn't say "hold on" again`, { chatId });
+      await alert(chatId, person.name, `⏰ *${person.name} is chasing*: ${clip(latest)}\n\nStill waiting for you on: ${clip(heldBefore.q, 200)}\n_(I haven't said "hold on" again. Reply to them yourself, or swipe-reply here with what to say. I'll remember your answer for next time.)_`);
+      return;
+    }
     if (!isWaitingOnYou(chatId)) {
       // Written by the AI in your style (not a fixed phrase); the set phrase is only used if the AI is down.
       const hold = await writeAsOwner({ config, styleGuide: style.guide, contactName: person.name, history, instruction: "You need to check something before answering properly. Say you'll get back to them shortly, in a few words, in a way that fits what they said. Don't answer the question itself." }).catch(() => null);
@@ -2477,6 +2491,12 @@ async function onMine(msg) {
   }
   youRepliedAt.set(chatId, new Date());
   handled[`mine:${chatId}`] = Date.now();
+  // The bot held their question for you and you've answered it: learn the answer for next time.
+  const held = handled[`holdq:${chatId}`];
+  if (held && body.length >= 12) {
+    if (memory.learnAnswer({ chatName: chat.name, question: held.q, answer: body })) activity.log('system', `Learned your answer to "${clip(held.q, 80)}", so the bot can answer that kind of question itself next time`, { chatId });
+    delete handled[`holdq:${chatId}`];
+  }
   saveJson(paths.handled, handled);
   waitingOnYou.delete(chatId);
   let cleared = false;
@@ -2521,6 +2541,13 @@ async function answer(target, rawText) {
     throw err;
   }
   delete target.sending;
+  // Your own words to a question the bot held: learn them for next time.
+  const held = handled[`holdq:${target.chatId}`];
+  if (held && !approved) {
+    memory.learnAnswer({ chatName: target.name, question: held.q, answer: text });
+    delete handled[`holdq:${target.chatId}`];
+    saveJson(paths.handled, handled);
+  }
   for (const t of alertsByNo.values()) if (t.chatId === target.chatId && !t.handled) t.handled = true;
   awaitingApproval.delete(target.chatId);
   saveAlerts();

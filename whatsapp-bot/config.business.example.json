@@ -93,6 +93,7 @@
     "dealsPerPack": 4,
     "sourcingFee": "1-2% of the purchase price of the property. For rental / rent-to-rent deals it's a flat fee of £1,000-£2,000.",
     "brand": "Deal Pro",
+    "introducerFee": "If the deal goes through, the sourcing fee is usually 1-2%, and they get 40% of what we make.",
     "includeLinksForClient": false,
     "model": "sonnet",
     "claudePath": "claude",
@@ -148,5 +149,5 @@
 
   "ai": { "provider": "openai", "model": "gpt-5-mini", "lightModel": "gpt-5-mini", "claudeFallback": true, "claudeModel": "sonnet", "claudeLightModel": "haiku", "effort": "low" },
   "_ai_help": "Replies use your OpenAI key first (gpt-5-mini: good and cheap; gpt-5.5 is better but much dearer). The moment OpenAI can't answer (out of credit, key rejected), the bot uses your Claude subscription instead, and keeps doing so for 30 minutes before trying OpenAI again. claudeFallback false = never use Claude for replies. provider \"claude\" = Claude first, OpenAI as the backup.",
-  "configVersion": 9
+  "configVersion": 10
 }

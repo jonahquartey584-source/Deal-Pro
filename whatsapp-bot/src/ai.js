@@ -192,7 +192,8 @@ export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s plat
 
 export function businessFacts(config) {
   const fee = config.broker?.sourcingFee ? `\n- HOW THE SOURCING FEE WORKS (explain it simply when they ask how the fee works or what it costs; never negotiate it or agree a different figure: ${config.ownerName || 'the owner'} confirms the exact fee): ${config.broker.sourcingFee}` : '';
-  return baseFacts(config) + fee;
+  const intro = config.broker?.introducerFee ? `\n- IF SOMEONE ASKS WHAT COMMISSION THEY GET FOR INTRODUCING A BUYER (or bringing a deal / client): ${config.broker.introducerFee}` : '';
+  return baseFacts(config) + fee + intro;
 }
 function baseFacts(config) {
   if (config.businessFacts === false) return '';
@@ -344,6 +345,7 @@ ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 - anything you'd have to guess or make up: facts about your life, where you are, your plans, what you think about something you haven't discussed before
 - anything where a wrong answer would cause a problem
 (Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. You can explain how the sourcing fee works (see the facts), but never negotiate or agree a price, fee or terms yourself.)
+(Questions about how the sourcing fee works, or what commission someone gets for introducing a buyer, are NOT a reason to hold: answer them from the facts and from how the owner answered before. Only hold if they try to negotiate a different figure. A question the owner has already answered (see the memory below) is never a reason to hold.)
 ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
