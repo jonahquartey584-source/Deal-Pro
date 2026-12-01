@@ -115,6 +115,15 @@
   .steps .k { display: inline-block; min-width: 54px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
   .steps .failed { color: var(--bad); } .steps .note { color: var(--muted); font-style: italic; }
   .meta-line { color: var(--muted); font-size: 12.5px; }
+  .chatbig { position: fixed; inset: 12px; z-index: 60; display: flex; flex-direction: column; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+  .chatbig > .body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .chatbig .askchat { max-height: none; flex: 1; }
+  .tthumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; margin: 6px 0; }
+  .tthumbs label { position: relative; display: block; cursor: pointer; border-radius: 8px; overflow: hidden; border: 2px solid transparent; }
+  .tthumbs label.on { border-color: var(--brand); }
+  .tthumbs img { width: 100%; height: 90px; object-fit: cover; display: block; }
+  .tthumbs input { position: absolute; top: 6px; left: 6px; width: auto; }
+  .tgroup { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
   .askchat { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 2px; }
   .askchat .b { max-width: 82%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; line-height: 1.4; font-size: 14px; }
   .askchat .you { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
@@ -152,6 +161,7 @@
   <nav id="tabs">
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="clients">Clients &amp; pipeline</button>
+    <button data-tab="tasks">Your tasks <span class="count" id="taskCount"></span></button>
     <button data-tab="schedule">Schedule <span class="count" id="schedCount"></span></button>
     <button data-tab="network">Network &amp; matches</button>
     <button data-tab="facebook">Facebook posts</button>
@@ -167,7 +177,7 @@
     <div id="problems"></div>
     <div id="qrBox"></div>
     <div id="runMsgsOut"></div>
-    <div class="panel" style="margin-bottom:12px"><h2>Chat with the bot</h2><div class="body">
+    <div class="panel" id="chatPanel" style="margin-bottom:12px"><h2>Chat with the bot<div class="spacer"></div><button class="btn small" id="chatExpand" title="Make the chat bigger (Esc to go back)">⤢ Expand</button></h2><div class="body">
       <div class="askchat" id="askLog"><div class="meta-line">Say what you want in plain English. It's the same as texting the bot in Qp Homebase, and those messages show here too.</div></div>
       <div class="row chips" id="askChips"></div>
       <div id="askPics" class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"></div>
@@ -253,6 +263,21 @@
   </section>
 
   <!-- ACTIVITY -->
+  <section class="section" id="tasks">
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="page" style="margin:0">Your tasks</h1>
+      <div class="spacer"></div>
+      <button class="btn primary" id="taskNewBtn">+ New task</button>
+    </div>
+    <p class="muted" style="margin-top:0">Things the bot told a client you'd do. Open one to get what you need (their property photos, each labelled from the deal pack, and a message ready to go), check it, then press Send: the bot sends it to the client.</p>
+    <div class="panel" id="taskNew" hidden style="margin-bottom:12px"><div class="body row" style="gap:8px;flex-wrap:wrap">
+      <select id="taskClient" style="max-width:260px"></select>
+      <input id="taskText" placeholder="e.g. Send Elena the photos labelled by address" style="flex:1;min-width:220px">
+      <button class="btn primary" id="taskAddBtn">Add</button>
+    </div></div>
+    <div id="taskList"></div>
+  </section>
+
   <section class="section" id="schedule">
     <div class="row" style="margin-bottom:12px">
       <h1 class="page" style="margin:0">Schedule</h1>
@@ -387,6 +412,7 @@ function render() {
   $('#waPill').className = `pill ${cls}`; $('#waPill').innerHTML = `<span class="dot"></span> ${esc(label)}`;
   $('#versionPill').textContent = `v${s.version}`;
   try { renderSchedule(); } catch (err) { console.error(err); }
+  try { renderTasks(); } catch (err) { console.error(err); }
   $('#versionPill').className = s.updateAvailable ? 'pill warn' : 'pill muted';
   $('#versionPill').title = s.updateAvailable ? `Version ${s.latestVersion} is available` : s.latestVersion ? 'Up to date' : 'Bot version';
   $('#modeBtn').textContent = s.mode === 'off' ? 'Resume' : 'Pause';
@@ -1025,6 +1051,83 @@ async function startLog() {
     clearTimeout(t); t = setTimeout(refresh, 400); // something happened: refresh the rest too
   };
 }
+
+// ---------- chat: expand ----------
+function setChatBig(on) {
+  $('#chatPanel').classList.toggle('chatbig', on);
+  $('#chatExpand').textContent = on ? '⤡ Close' : '⤢ Expand';
+  const log = $('#askLog'); if (log) log.scrollTop = log.scrollHeight;
+  if (on) $('#askText').focus();
+}
+$('#chatExpand').addEventListener('click', () => setChatBig(!$('#chatPanel').classList.contains('chatbig')));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#chatPanel').classList.contains('chatbig')) setChatBig(false); });
+
+// ---------- your tasks ----------
+let openTask = null; // { id, data }
+function renderTasks() {
+  const list = S?.tasks || [];
+  $('#taskCount').textContent = list.length || '';
+  const sel = $('#taskClient');
+  if (sel && !sel.matches(':focus')) sel.innerHTML = (S?.clients || []).map((c) => `<option value="${esc(c.chatId)}">${esc(c.name)}</option>`).join('');
+  if (openTask && !list.some((t) => t.id === openTask.id)) openTask = null;
+  if (openTask) return; // don't redraw while you're working on one
+  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span><div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : 'Open'}</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
+    : '<div class="panel"><div class="empty">Nothing to do. When the bot tells a client you\'ll send them something, it shows up here with what you need.</div></div>';
+}
+async function openTaskTools(id) {
+  const box = document.querySelector(`[data-task-body="${CSS.escape(id)}"]`);
+  box.innerHTML = '<div class="muted small" style="margin-top:8px">Getting their photos and a message ready…</div>';
+  try {
+    const data = await api(`/api/task?id=${encodeURIComponent(id)}`);
+    openTask = { id, data, extra: {}, files: [] };
+    const g = data.groups;
+    box.innerHTML = `<div style="margin-top:10px">
+      ${g.length ? `<div class="small muted" style="margin-bottom:8px"><b>How to label:</b> each property's label is filled in from its deal pack${g.some((x) => x.address) ? ' (address from the full details)' : ' (deal number and area)'}. Open the listing to check the photos belong to it, untick any that don't, edit the label if needed, and add floorplans or extra photos. The label goes on the first photo of each property.</div>` +
+        g.map((x, i) => `<div class="tgroup"><div class="row" style="gap:8px;flex-wrap:wrap"><b>Deal ${x.deal}</b><span class="small muted">${esc(x.title)}</span><div class="spacer"></div>${x.url ? `<a class="btn small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing</a>` : ''}</div>
+          <input data-label="${i}" value="${esc(x.label)}" style="margin-top:6px">
+          <div class="tthumbs">${x.photos.map((p, j) => `<label class="on"><input type="checkbox" checked data-pick="${i}:${j}"><img src="${p}" alt="Deal ${x.deal} photo ${j + 1}"></label>`).join('')}</div>
+          <label class="btn small" style="cursor:pointer">+ Add photos / floorplans<input type="file" accept="image/*,application/pdf" multiple data-extra="${i}" style="display:none"></label> <span class="small muted" data-extra-n="${i}"></span></div>`).join('')
+        : '<div class="small muted" style="margin-bottom:8px">No deal-pack photos for this client. Add the files you need below.</div>'}
+      <label class="small muted">Message to ${esc(data.task.name)}</label>
+      <textarea data-msg rows="2">${esc(data.draft)}</textarea>
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><label class="btn small" style="cursor:pointer">+ Attach other files<input type="file" multiple data-files style="display:none"></label><span class="small muted" data-files-n></span><div class="spacer"></div><button class="btn" data-task-cancel>Close</button><button class="btn primary" data-task-send>Send to ${esc(data.task.name)}</button></div>
+    </div>`;
+  } catch (err) { box.innerHTML = `<div class="banner bad">${esc(err.message)}</div>`; openTask = null; }
+}
+const readFile = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ name: f.name, data: r.result }); r.onerror = rej; r.readAsDataURL(f); });
+$('#taskList').addEventListener('change', async (e) => {
+  const pick = e.target.closest('[data-pick]');
+  if (pick) pick.parentElement.classList.toggle('on', pick.checked);
+  if (!openTask) return;
+  if (e.target.matches('[data-extra]')) {
+    const i = e.target.dataset.extra;
+    openTask.extra[i] = [...(openTask.extra[i] || []), ...(await Promise.all([...e.target.files].map(readFile)))];
+    document.querySelector(`[data-extra-n="${i}"]`).textContent = openTask.extra[i].map((f) => f.name).join(', ');
+  }
+  if (e.target.matches('[data-files]')) {
+    openTask.files = [...openTask.files, ...(await Promise.all([...e.target.files].map(readFile)))];
+    document.querySelector('[data-files-n]').textContent = openTask.files.map((f) => f.name).join(', ');
+  }
+});
+$('#taskList').addEventListener('click', async (e) => {
+  const o = e.target.closest('[data-task-open]'), d = e.target.closest('[data-task-done]');
+  if (o) { if (openTask) { openTask = null; renderTasks(); } return openTaskTools(o.dataset.taskOpen); }
+  if (d) { try { await api('/api/tasks/done', { id: d.dataset.taskDone }); openTask = null; toast('Done'); refresh(); } catch (err) { toast(err.message); } return; }
+  if (e.target.closest('[data-task-cancel]')) { openTask = null; renderTasks(); return; }
+  const s = e.target.closest('[data-task-send]');
+  if (s && openTask) {
+    const g = openTask.data.groups.map((x, i) => ({ deal: x.deal, label: document.querySelector(`[data-label="${i}"]`).value, photos: x.photos.map((_, j) => j).filter((j) => document.querySelector(`[data-pick="${i}:${j}"]`).checked), extra: openTask.extra[i] || [] }));
+    s.disabled = true; s.textContent = 'Sending…';
+    try {
+      const r = await api('/api/tasks/send', { id: openTask.id, message: document.querySelector('[data-msg]').value, groups: g, files: openTask.files });
+      toast(r.message); openTask = null; refresh();
+    } catch (err) { toast(err.message); s.disabled = false; s.textContent = 'Send'; }
+  }
+});
+$('#taskNewBtn').addEventListener('click', () => { $('#taskNew').hidden = !$('#taskNew').hidden; });
+$('#taskAddBtn').addEventListener('click', async () => {
+  try { await api('/api/tasks/add', { chatId: $('#taskClient').value, text: $('#taskText').value }); $('#taskText').value = ''; $('#taskNew').hidden = true; toast('Added'); refresh(); } catch (err) { toast(err.message); }
+});
 
 // ---------- schedule ----------
 const KIND = { call: '📞', meeting: '🤝', viewing: '🏠', event: '📌' };

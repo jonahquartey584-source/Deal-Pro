@@ -64,6 +64,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
       if (req.method === 'GET' && url.pathname === '/api/state') return send(200, await bot.state());
       if (req.method === 'GET' && url.pathname === '/api/ask/history') return send(200, bot.askHistory());
       if (req.method === 'GET' && url.pathname === '/api/activity') return send(200, activity.list(300));
+      if (req.method === 'GET' && url.pathname === '/api/task') return send(200, await bot.task(url.searchParams.get('id') || ''));
       if (req.method === 'GET' && url.pathname === '/api/chat') return send(200, await bot.chat(url.searchParams.get('id') || ''));
       if (req.method === 'GET' && url.pathname === '/api/stream') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -90,7 +91,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
       }
 
       if (req.method === 'POST') {
-        const body = await readBody(req, url.pathname === '/api/ask' ? 20_000_000 : 1_000_000);
+        const body = await readBody(req, ['/api/ask', '/api/tasks/send'].includes(url.pathname) ? 40_000_000 : 1_000_000);
         const routes = {
           '/api/approve': () => bot.approve(Number(body.n), String(body.text ?? '✅'), body.call && typeof body.call === 'object' ? body.call : null),
           '/api/skip': () => bot.skip(Number(body.n)),
@@ -114,6 +115,9 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/full-pack': () => bot.sendFullPack(String(body.chatId), body.index),
           '/api/run-messages': () => bot.runMessages(),
           '/api/learn-clients': () => bot.learnClients(),
+          '/api/tasks/send': () => bot.taskSend(String(body.id || ''), body),
+          '/api/tasks/done': () => bot.taskDone(String(body.id || '')),
+          '/api/tasks/add': () => bot.taskAdd(String(body.chatId || ''), body.text),
           '/api/drive-folder': () => bot.driveFolder(String(body.chatId || ''), !!body.send),
           '/api/events/add': () => bot.addEvent(body),
           '/api/events/remove': () => bot.removeEvent(String(body.id || '')),

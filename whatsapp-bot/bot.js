@@ -1844,6 +1844,31 @@ async function voiceNoteSaid(target, text) {
   return tellMe(out.startsWith('⚠️') ? out : `✓ ${out}`);
 }
 
+// ---------- your tasks: things the bot told a client you'd do, with the tools to do them ----------
+const tasksFile = path.join(here, `tasks${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
+let tasks = loadJson(tasksFile, []);
+const saveTasks = () => saveJson(tasksFile, tasks.slice(-300));
+const PHOTO_TASK = /photo|picture|pic|image|label|floor ?plan|room size/i;
+function addTask(chatId, name, text) {
+  const t = { id: `t${Date.now()}${Math.random().toString(36).slice(2, 6)}`, chatId, name, text, kind: PHOTO_TASK.test(text) && (leads[chatId]?.packs || []).length ? 'photos' : 'general', status: 'open', at: new Date().toISOString() };
+  tasks.push(t);
+  saveTasks();
+  return t;
+}
+/** Send a file of any kind (photo, PDF floorplan…) to a client. */
+async function sendFileData(chatId, dataUrl, caption = '', filename = 'file') {
+  const m = String(dataUrl).match(/^data:([\w.+-]+\/[\w.+-]+);base64,(.+)$/);
+  if (!m) throw new Error('not a file');
+  if (m[1].startsWith('image/')) return sendImage(chatId, dataUrl, caption, 'photo');
+  if (channelOf(chatId) === 'linkedin') {
+    const file = path.join(uploadsDir, `${Date.now()}-${filename.replace(/[^\w.-]+/g, '_')}`);
+    fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+    return linkedin.chat(chatId).sendFile(file);
+  }
+  botMedia.add(chatId);
+  return client.sendMessage(chatId, new MessageMedia(m[1], m[2], filename), { sendMediaAsDocument: true, ...(caption ? { caption } : {}) });
+}
+
 /** The bot told a client something will be done: make it your task (once), so the promise is kept. */
 async function ownerTask(chatId, person, task) {
   const key = `task:${chatId}`;
@@ -1852,8 +1877,9 @@ async function ownerTask(chatId, person, task) {
   if (!t || (prev && Date.now() - prev.at < 3 * 86_400_000 && normText(prev.t).slice(0, 40) === normText(t).slice(0, 40))) return;
   handled[key] = { t, at: Date.now() };
   saveJson(paths.handled, handled);
+  const tk = addTask(chatId, person.name, t);
   activity.log('client', `📝 To do for ${person.name}: ${t}`, { chatId });
-  await alert(chatId, person.name, `📝 *To do for ${person.name}:* ${t}\n_The bot told them you'll sort it. Tell me here if I can do it (e.g. "send Elena the photos labelled by address")._`);
+  await alert(chatId, person.name, `📝 *To do for ${person.name}:* ${t}\n_It's in *Your tasks* on the dashboard${tk.kind === 'photos' ? ', with their property photos ready to label and send' : ''}. Do it there and the bot sends it to them._`);
   await homebase.addTodo(`${person.name}: ${t}`).catch(() => {});
 }
 
@@ -2484,7 +2510,7 @@ async function sendImage(chatId, dataUrl, caption = '', name = 'photo') {
 function packDealInfo(chatId) {
   const L = leads[chatId];
   const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
-  const out = (pack?.deals || []).map((d) => ({ area: d.area || '', title: d.title || '' }));
+  const out = (pack?.deals || []).map((d) => ({ area: d.area || '', title: d.title || '', url: d.url || '' }));
   const full = pack?.files?.full && path.join(paths.packsDir, pack.files.full);
   if (full && fs.existsSync(full)) {
     fs.readFileSync(full, 'utf8').split('class="acts"').forEach((part, i) => {
@@ -2526,6 +2552,13 @@ async function runAction(a, ctx = {}) {
       if (!msgs.length) throw new Error(`I couldn't read ${who.name}'s chat.`);
       if (msgs.at(-1).fromMe) return `${who.name}: the last message there is already yours, nothing to answer`;
       return answerNow(who.chatId, who.name);
+    }
+    case 'add_task': {
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find ${a.person}.`);
+      if (!a.text) throw new Error('What is the task?');
+      const t = addTask(who.chatId, who.name, a.text);
+      return `added to Your tasks: ${a.text}${t.kind === 'photos' ? ' (with their property photos ready to label)' : ''}`;
     }
     case 'drive_folder': {
       // A Google Drive folder: a client's pre-NDA property photos (one subfolder per deal) and their pack,
@@ -3074,6 +3107,7 @@ const dashboardApi = {
       needsYou,
       clients,
       searchQueue: [...queuedSearches],
+      tasks: tasks.filter((t) => t.status === 'open').map(({ id, chatId, name, text, kind, at }) => ({ id, chatId, name, text, kind, at })),
       events: events.filter((e) => !e.cancelled && eventWhen(e) > Date.now() - 2 * 86_400_000).sort((a, b) => eventWhen(a) - eventWhen(b)),
       callRequests: [...alertsByNo.values()].filter((t) => t.call && !t.handled).map((t) => ({ n: t.n, name: t.name, chatId: t.chatId, when: t.call.when, date: t.call.date, time: t.call.time })),
       searches: searchRuns
@@ -3150,6 +3184,54 @@ const dashboardApi = {
       throw new HttpError(409, err.message);
     });
     return { ok: true, message };
+  },
+  /** One task with its tools: each property's photos and suggested label, and a message to send with them. */
+  async task(id) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    const groups = (packPhotos(t.chatId) || []).map((photos, i) => {
+      const d = packDealInfo(t.chatId)[i] || {};
+      return { deal: i + 1, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
+    }).filter((g) => g.photos.length);
+    const draft = (await writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history: await channelHistory(t.chatId, 15), instruction: `You're now doing what you said: ${t.text}. One short line to go with it (the files follow). No new promises.` }).catch(() => null)) || '';
+    return { task: t, groups, draft };
+  },
+  /** Do a task: send the message, each property's photos with its label, and any files you added. */
+  async taskSend(id, body) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t || t.status !== 'open') throw new HttpError(404, 'That task has gone.');
+    if (channelOf(t.chatId) === 'whatsapp' && waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
+    const all = packPhotos(t.chatId) || [];
+    let sent = 0;
+    if (String(body.message || '').trim()) await sendText(t.chatId, String(body.message).trim());
+    for (const g of Array.isArray(body.groups) ? body.groups : []) {
+      const photos = [...(all[g.deal - 1] || []).filter((_, j) => (g.photos || []).includes(j)), ...(g.extra || []).map((f) => f.data)];
+      for (const [j, data] of photos.entries()) {
+        await sendFileData(t.chatId, data, j === 0 ? String(g.label || '').slice(0, 200) : '', (g.extra || [])[j - (photos.length - (g.extra || []).length)]?.name || 'photo');
+        sent++;
+      }
+    }
+    for (const f of Array.isArray(body.files) ? body.files : []) {
+      await sendFileData(t.chatId, f.data, '', f.name || 'file');
+      sent++;
+    }
+    Object.assign(t, { status: 'done', doneAt: new Date().toISOString(), sent });
+    saveTasks();
+    activity.log('client', `✅ Task done for ${t.name}: ${t.text} (${sent} file${sent === 1 ? '' : 's'} sent)`, { chatId: t.chatId });
+    return { ok: true, message: `Sent to ${t.name}${sent ? `: ${sent} file${sent === 1 ? '' : 's'}` : ''}.` };
+  },
+  taskAdd(chatId, text) {
+    if (!leads[chatId] && !String(chatId).includes('@') && !String(chatId).startsWith('li:')) throw new HttpError(404, 'Pick a client.');
+    if (!String(text || '').trim()) throw new HttpError(400, 'Write the task.');
+    addTask(chatId, leads[chatId]?.name || chatId, String(text).trim().slice(0, 300));
+    return { ok: true };
+  },
+  taskDone(id) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    Object.assign(t, { status: 'done', doneAt: new Date().toISOString() });
+    saveTasks();
+    return { ok: true };
   },
   /** Schedule: add something by hand, or remove it. */
   addEvent(input) {
