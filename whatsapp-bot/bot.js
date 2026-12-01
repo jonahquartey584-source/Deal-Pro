@@ -2671,6 +2671,17 @@ const dashboardApi = {
     const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard', images: pics });
     return { reply: answer || 'Done.', log: chatLog.slice(-60) };
   },
+  /** "Run messages": go through every chat now and answer anything that was missed. */
+  async runMessages() {
+    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
+    for (const [id, at] of waitingOnYou) if (at !== Infinity) waitingOnYou.delete(id);
+    if (sweeping) await sleep(3000);
+    await sweepUnread('catch up');
+    if (linkedin.status().state === 'ready') linkedin.pollNow();
+    const r = sweepReport || { checked: 0, replying: [], alreadyQueued: [], skipped: [], withYou: [], failing: [], upToDate: 0 };
+    activity.log('system', `Run messages: checked ${r.checked} chats, replying to ${r.replying.length}`);
+    return r;
+  },
   askHistory() {
     return { log: chatLog.slice(-60) };
   },
