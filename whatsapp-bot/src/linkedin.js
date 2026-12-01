@@ -431,6 +431,8 @@ export function createLinkedIn({ dir, stateFile, getConfig, log = console, onThr
     status: () => ({ enabled: cfg().enabled === true, state: cfg().enabled === true ? state : 'off', error, me, lastPoll, visible }),
     isLinkedIn: (chatId) => String(chatId).startsWith('li:'),
     remember: (threadId, name) => names.set(threadId, cleanName(name)),
+    /** LinkedIn conversations the bot knows, as [chatId, name] (so the chat can find people by name). */
+    known: () => [...names].map(([threadId, name]) => [`li:${threadId}`, name]),
     profileDir: path.resolve(dir),
   };
 }

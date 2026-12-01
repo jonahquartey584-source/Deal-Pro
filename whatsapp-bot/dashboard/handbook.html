@@ -76,7 +76,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
 
 <div class="wrap">
   <header class="top">
-    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.5.1</span>
+    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.5.7</span>
     <h1>Fix-it handbook</h1>
     <p class="lede">Run Diagnostics on the dashboard (localhost:4322 → Diagnostics). Every check that isn't green has an entry here with the same name. Find it, follow the steps in order, then press <span class="btnname">Run Diagnostics</span> again to confirm it's fixed.</p>
     <div class="how"><span><span class="dot ok"></span>Green: working</span><span><span class="dot warn"></span>Amber: working, worth a look</span><span><span class="dot bad"></span>Red: broken, fix first</span></div>
@@ -93,6 +93,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
       <li><a href="#computer">Computer</a></li>
       <li><a href="#whatsapp">WhatsApp</a></li>
       <li><a href="#ai">AI (replies and chat)</a></li>
+      <li><a href="#connections">Connections</a></li>
       <li><a href="#search">Claude (deal search)</a></li>
       <li><a href="#homebase">Qp Homebase planner</a></li>
       <li><a href="#linkedin">LinkedIn</a></li>
@@ -242,6 +243,27 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
           <ol class="steps">
             <li>Add an OpenAI key (see <a href="#openai-first-choice">OpenAI (first choice)</a>), or switch back to OpenAI first by removing <code>"provider": "claude"</code> from <code>"ai"</code> in <code>config.business.json</code>.</li>
           </ol>
+        </article>
+      </div>
+    </section>
+
+    <section id="connections">
+      <h2><span class="area">Area</span> Connections</h2>
+      <p class="intro">The chat on the dashboard (OpenAI) works your WhatsApp and LinkedIn for you. These checks confirm it can reach both.</p>
+      <div class="entries">
+        <article id="chat-whatsapp">
+          <h3>Chat → WhatsApp <span class="tag bad">red</span></h3>
+          <p class="says">The chat can't see your WhatsApp chats, so "respond to…" and Run messages can't work.</p>
+          <ol class="steps"><li>Fix any red WhatsApp check above first (usually <a href="#chats-loading">Chats loading</a>).</li><li>Press <span class="btnname">Restart WhatsApp</span>, then run Diagnostics again.</li></ol>
+        </article>
+        <article id="chat-linkedin">
+          <h3>Chat → LinkedIn <span class="tag bad">red</span></h3>
+          <p class="says">LinkedIn isn't signed in, or the bot hasn't read your LinkedIn inbox yet, so the chat can't find LinkedIn people by name.</p>
+          <ol class="steps"><li>Sign in (see <a href="#connected">LinkedIn → Connected</a>).</li><li>Wait about 5 minutes for the bot to read your inbox, then run Diagnostics again.</li></ol>
+        </article>
+        <article id="replies-written-by-ai">
+          <h3>Replies written by AI</h3>
+          <p>Every reply is written by the AI at the moment it's sent: OpenAI first, Claude only if OpenAI can't answer. To check any message, open the <span class="btnname">Activity log</span>: each sent message ends with "written by OpenAI gpt-5-mini" (or Claude). A message with no "written by" was a fixed phrase, used only when the AI was down.</p>
         </article>
       </div>
     </section>

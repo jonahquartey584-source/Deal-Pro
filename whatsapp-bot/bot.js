@@ -386,7 +386,7 @@ async function botSend(chat, rawText, opts = {}) {
   botSends.add(`${chatId}|${text}`);
   await chat.sendMessage(text);
   if (DEAL_PRO.test(text)) handled[`dealpro:${chatId}`] = Date.now();
-  activity.log('out', `→ ${chat.name || 'them'}: ${text}`, { chatId });
+  activity.log('out', `→ ${chat.name || 'them'}: ${text}${opts.writtenBy ? `  (written by ${opts.writtenBy})` : ''}`, { chatId });
   return true;
 }
 
@@ -1616,7 +1616,7 @@ async function replyOutcome(chatId, person, started) {
   const chat = await getChat(chatId).catch(() => null);
   const after = chat ? await within(20_000, chat.fetchMessages({ limit: 6 }), []) : [];
   const mine = after.filter((m) => m.fromMe && m.timestamp * 1000 >= started - 2000 && !String(m.body || '').startsWith(BOT_TAG));
-  if (mine.length) return { sent: true, text: `✓ ${person.name}: "${clip(mine.map((m) => m.body || '[file]').join(' / '), 140)}"` };
+  if (mine.length) return { sent: true, text: `✓ ${person.name}: "${clip(mine.map((m) => m.body || '[file]').join(' / '), 140)}"${person.writtenBy ? ` (written by ${person.writtenBy})` : ''}` };
   return { sent: false, text: `✗ ${person.name}: ${person.outcome || 'nothing was sent (see the Activity log)'}` };
 }
 // A group of replies you asked for (Run messages, "respond to everyone"): when all are done, you get what was actually sent.
@@ -1796,6 +1796,7 @@ async function handleChat(chat, person) {
     console.error('AI request failed:', err.message);
     throw new Error(`the AI didn't answer: ${err.message}`); // retried shortly (see scheduleReply)
   }
+  person.writtenBy = aiUsage.lastBy; // which AI wrote this reply (shown in the Activity log and the chat)
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
   // You asked for a reply: always send one (never "hold on" or just an alert).
@@ -1868,7 +1869,11 @@ async function handleChat(chat, person) {
   if (!result || result.action === 'hold' || !result.messages?.length) {
     const reason = result?.reason || 'needs you';
     person.outcome = `the bot said "hold on" and asked you: ${reason}`;
-    if (!isWaitingOnYou(chatId)) await botSend(chat, config.holdMessage || 'hold on');
+    if (!isWaitingOnYou(chatId)) {
+      // Written by the AI in your style (not a fixed phrase); the set phrase is only used if the AI is down.
+      const hold = await writeAsOwner({ config, styleGuide: style.guide, contactName: person.name, history, instruction: "You need to check something before answering properly. Say you'll get back to them shortly, in a few words, in a way that fits what they said. Don't answer the question itself." }).catch(() => null);
+      await botSend(chat, hold || config.holdMessage || 'hold on', { writtenBy: hold ? aiUsage.lastBy : '' });
+    }
     waitingOnYou.set(chatId, Date.now());
     waitingReason.set(chatId, reason);
     const picture = await chatPicture(person, recent, 'Bot said "hold on"');
@@ -1888,7 +1893,7 @@ async function handleChat(chat, person) {
   let sentAny = false;
   for (const [i, text] of toSend.entries()) {
     if (i > 0) await sleep(rand([0.4, 1.5]));
-    const ok = await botSend(chat, text, { readMs: i === 0 ? readMs : 0, since });
+    const ok = await botSend(chat, text, { readMs: i === 0 ? readMs : 0, since, writtenBy: person.writtenBy });
     if (!ok && (youRepliedAt.get(chatId)?.getTime() || 0) > since) {
       // You took over mid-answer: let the "you're texting" pause handle it from here.
       person.outcome = 'you started typing in that chat, so the bot stopped and left it to you';
@@ -1975,6 +1980,10 @@ async function findChat(who) {
   if (!w) return null;
   const lead = Object.entries(leads).find(([id, L]) => (d.length >= 8 && (numDigits(L.number) === d || numDigits(id) === d)) || L.name?.toLowerCase() === w) || Object.entries(leads).find(([, L]) => L.name?.toLowerCase().includes(w));
   if (lead) return { chatId: lead[0], name: lead[1].name };
+  // LinkedIn conversations too, so "respond to Junior" works for LinkedIn as well as WhatsApp.
+  const li = linkedin.known();
+  const lc = li.find(([, n]) => n?.toLowerCase() === w) || (w.length >= 3 ? li.find(([, n]) => n?.toLowerCase().includes(w)) : null);
+  if (lc) return { chatId: lc[0], name: lc[1] };
   if (waStatus !== 'ready') return null;
   const chats = await client.getChats().catch(() => []);
   const c = chats.find((x) => !x.isGroup && ((d.length >= 8 && numDigits(x.id._serialized).endsWith(d.slice(-10))) || (x.name || '').toLowerCase() === w)) || chats.find((x) => !x.isGroup && (x.name || '').toLowerCase().includes(w));
@@ -3026,6 +3035,13 @@ const dashboardApi = {
 
     const li = linkedin.status();
     if (li.enabled) add('LinkedIn', 'Connected', li.state === 'ready', li.state === 'ready' ? `Signed in${li.me ? ` as ${li.me}` : ''} · last checked ${li.lastPoll ? new Date(li.lastPoll).toLocaleTimeString('en-GB') : 'not yet'}` : li.error || li.state, 'Use "Connect LinkedIn" and sign in in the window that opens.', 'linkedin-connect');
+    // The chat (OpenAI) can act on WhatsApp and LinkedIn: check it can actually find people on both.
+    {
+      const waChats = waStatus === 'ready' && !cloudMode ? await within(20_000, client.getChats(), null) : null;
+      add('Connections', 'Chat → WhatsApp', !!waChats, waChats ? `The chat can see ${waChats.filter((c) => !c.isGroup).length} WhatsApp chats and answer, message or update any of them` : "The chat can't reach WhatsApp right now", 'Fix the WhatsApp checks above first, then run diagnostics again.', 'restart-whatsapp');
+      if (li.enabled) add('Connections', 'Chat → LinkedIn', li.state === 'ready' && linkedin.known().length > 0, li.state === 'ready' ? `The chat knows ${linkedin.known().length} LinkedIn conversations by name` : "LinkedIn isn't signed in, so the chat can't reach LinkedIn messages", 'Use "Connect LinkedIn" and sign in, then wait a few minutes for it to read your inbox.', 'linkedin-connect');
+      add('Connections', 'Replies written by AI', true, aiUsage.lastBy ? `Every reply is written by the AI at the time (last one: ${aiUsage.lastBy}). Each sent message shows "written by …" in the Activity log.` : 'No replies written since the bot started. Each sent message will show "written by …" in the Activity log.');
+    }
     add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
     add('Settings', 'Learned texting style', !!style.guide, style.guide ? `From ${style.general?.length ?? 0} examples (${style.updatedAt ? new Date(style.updatedAt).toLocaleDateString('en-GB') : ''})` : 'Not learned yet', 'Relearn it from your chats.', 'relearn');
     const overdue = Object.values(schedule).filter((e) => Date.now() - e.dueAt > 5 * 60_000).length;
