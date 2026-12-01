@@ -319,9 +319,23 @@ const REPLY_SCHEMA = {
       enum: ['none', 'they_sent', 'time_to_send'],
       description: 'Contracts and paperwork (NDA, sourcing agreement, reservation or deal agreement, heads of terms, tenancy / management agreement, invoice for the fee). "they_sent": in their LATEST message(s) they sent or shared one (a document, a signing link like DocuSign, or "I\'ve signed it / sent it over"). "time_to_send": in their LATEST message(s) they asked for one, agreed terms, said they want to go ahead or reserve, or are clearly ready for the paperwork, so the owner should send it now. Otherwise "none" (including when it was already dealt with earlier in the chat).',
     },
+    booking: {
+      type: 'object',
+      description: 'Anything with a date that has been BOOKED or AGREED in this conversation (by either side, including what ME said): a call, video call, meeting, viewing, or other event (completion, exchange, deadline). Only when a specific day is agreed; kind "none" otherwise. Use the latest agreed time if it was moved.',
+      properties: {
+        kind: { type: 'string', enum: ['none', 'call', 'meeting', 'viewing', 'event'] },
+        title: { type: 'string', description: 'Short title, e.g. "Viewing: 3-bed HMO, Coventry CV1" or "Call with Raul about BRRR deals". Empty for none.' },
+        date: { type: 'string', description: 'YYYY-MM-DD (UK time), worked out from TODAY. Empty for none.' },
+        time: { type: 'string', description: 'HH:MM 24-hour, empty if no time was agreed.' },
+        minutes: { type: 'integer', description: 'Length in minutes (30 if not said).' },
+        place: { type: 'string', description: 'Address, area, "phone", "Zoom" etc. if said. Otherwise empty.' },
+      },
+      required: ['kind', 'title', 'date', 'time', 'minutes', 'place'],
+      additionalProperties: false,
+    },
     contractAbout: { type: 'string', description: 'For they_sent / time_to_send: which document and for what, in a few words (e.g. "signed NDA for the Coventry HMO", "wants the sourcing agreement for deal 2"). Otherwise empty.' },
   },
-  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout'],
+  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout', 'booking'],
   additionalProperties: false,
 };
 
@@ -527,7 +541,7 @@ const CONTROL_SCHEMA = {
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
-          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals or ready). voice_note: what the voice note says. Otherwise empty.' },
+          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals, ready or agreement). voice_note: what the voice note says. Otherwise empty.' },
           exact: { type: 'boolean', description: 'message_person: true if text is the exact wording to send, false if it should be written in the owner\'s style.' },
         },
         required: ['type', 'n', 'person', 'text', 'exact'],
@@ -561,7 +575,7 @@ What the actions do:
 - message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.
 - search_deals: run a new Claude deal search for that client now.
 - voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
-- set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet) or "ready" (wants to proceed). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
+- set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet), "ready" (wants to proceed) or "agreement" (subject to agreement: a contract needs to be put in place). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
 - relearn: re-read the owner's client chats and learn how they reply to clients ("learn from my clients", "update yourself", "go through how I respond and adapt"). digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
 Do EXACTLY what ${config.ownerName} asks: every part of it, nothing more. "Respond to everyone", "reply to all", "run messages", "go through my chats and answer" = catch_up. "Respond to this person" with a screenshot = answer_chat with the number or name read from the screenshot. If none of the actions can do what they ask, say plainly that you can't do that yet and what they can do instead.

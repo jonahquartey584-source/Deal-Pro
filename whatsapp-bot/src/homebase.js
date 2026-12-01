@@ -13,7 +13,7 @@
 // day (they show on My day) with a "call booked" activity.
 // If the planner isn't running, every call quietly does nothing and the bot keeps working.
 
-const STAGE = { new: 'lead', searching: 'lead', nodeals: 'lead', sent: 'contacted', ready: 'proposal' };
+const STAGE = { new: 'lead', searching: 'lead', nodeals: 'lead', sent: 'contacted', ready: 'proposal', agreement: 'proposal' };
 const ORDER = ['lead', 'contacted', 'proposal', 'won', 'lost'];
 const key = (name) => String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 

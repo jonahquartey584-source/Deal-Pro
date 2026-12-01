@@ -35,3 +35,4 @@ backups/
 chat-uploads/
 memory*.json
 bot-sent*.json
+events*.json

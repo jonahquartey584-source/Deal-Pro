@@ -26,6 +26,7 @@
   nav button { background: none; border: 0; border-radius: 8px; padding: 6px 12px; color: var(--muted); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background .15s, color .15s; }
   nav button:hover { color: var(--ink); }
   nav button.on { color: var(--ink); background: var(--panel2); }
+  nav .count:empty { display: none; }
   nav .count { margin-left: 6px; font-size: 11px; background: var(--brand); color: #fff; border-radius: 999px; padding: 0 6px; }
   main { max-width: 1280px; margin: 0 auto; padding: 16px; }
   .grid { display: grid; gap: 12px; }
@@ -49,7 +50,7 @@
   .btn.danger { color: var(--bad); }
   .btn.small { padding: 4px 11px; font-size: 12px; }
   .btn:disabled { opacity: .5; cursor: default; }
-  .pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .pipeline { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
   @media (max-width: 700px) { .pipeline { grid-template-columns: repeat(2, 1fr); } }
   .stage { padding: 12px; border-radius: 12px; background: var(--panel2); border: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
   .stage .n { font-size: 22px; font-weight: 700; }
@@ -73,7 +74,7 @@
   .log .t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
   .log .x { word-break: break-word; }
   .log .e.t-error .x { color: var(--bad); }
-  .kanban { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+  .kanban { display: grid; grid-template-columns: repeat(6, minmax(220px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-height: 160px; }
   .col h3 { margin: 0; padding: 10px 12px; font-size: 13px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
   .col .list { padding: 8px; }
@@ -151,6 +152,7 @@
   <nav id="tabs">
     <button data-tab="overview" class="on">Overview</button>
     <button data-tab="clients">Clients &amp; pipeline</button>
+    <button data-tab="schedule">Schedule <span class="count" id="schedCount"></span></button>
     <button data-tab="network">Network &amp; matches</button>
     <button data-tab="facebook">Facebook posts</button>
     <button data-tab="searches">Claude</button>
@@ -251,6 +253,25 @@
   </section>
 
   <!-- ACTIVITY -->
+  <section class="section" id="schedule">
+    <div class="row" style="margin-bottom:12px">
+      <h1 class="page" style="margin:0">Schedule</h1>
+      <div class="spacer"></div>
+      <button class="btn primary" id="evAddBtn">+ Add to schedule</button>
+    </div>
+    <p class="muted" style="margin-top:0">Calls, meetings, viewings and events booked in your chats are added here by themselves. You get a reminder in Qp Homebase 30 minutes before, and the day's list each morning.</p>
+    <div class="panel" id="evForm" hidden style="margin-bottom:12px"><div class="body" style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <select id="evKind"><option value="call">📞 Call</option><option value="meeting">🤝 Meeting</option><option value="viewing">🏠 Viewing</option><option value="event">📌 Event</option></select>
+      <input id="evTitle" placeholder="Title, e.g. Viewing in Coventry">
+      <input id="evWho" placeholder="With (optional)">
+      <input id="evDate" type="date">
+      <input id="evTime" type="time">
+      <input id="evPlace" placeholder="Where (optional)">
+      <button class="btn primary" id="evSave">Save</button>
+    </div></div>
+    <div id="schedOut"></div>
+  </section>
+
   <section class="section" id="activity">
     <div class="row" style="margin-bottom:12px">
       <h1 class="page" style="margin:0">Activity log</h1>
@@ -297,6 +318,7 @@ const STAGES = [
   ['sent', 'Pack sent', 'Waiting for their feedback'],
   ['nodeals', 'No deals yet', 'Search found nothing suitable'],
   ['ready', 'Wants to proceed', 'Over to you'],
+  ['agreement', 'Subject to agreement', 'A contract needs to be put in place'],
 ];
 const FIELDS = [['strategy', 'Strategy', 'e.g. HMO, BTL, R2SA, flip'], ['areas', 'Areas', 'e.g. Leeds, Bradford'], ['budget', 'Budget', 'e.g. up to £150k'], ['finance', 'Finance', 'cash or mortgage'], ['timeline', 'Timeline', 'e.g. next 3 months'], ['lookingFor', 'Looking for', 'e.g. 3+ bed terrace'], ['notes', 'Notes', '']];
 
@@ -364,6 +386,7 @@ function render() {
   const [cls, label] = waLabel(s.whatsapp.status);
   $('#waPill').className = `pill ${cls}`; $('#waPill').innerHTML = `<span class="dot"></span> ${esc(label)}`;
   $('#versionPill').textContent = `v${s.version}`;
+  try { renderSchedule(); } catch (err) { console.error(err); }
   $('#versionPill').className = s.updateAvailable ? 'pill warn' : 'pill muted';
   $('#versionPill').title = s.updateAvailable ? `Version ${s.latestVersion} is available` : s.latestVersion ? 'Up to date' : 'Bot version';
   $('#modeBtn').textContent = s.mode === 'off' ? 'Resume' : 'Pause';
@@ -996,6 +1019,35 @@ async function startLog() {
     clearTimeout(t); t = setTimeout(refresh, 400); // something happened: refresh the rest too
   };
 }
+
+// ---------- schedule ----------
+const KIND = { call: '📞', meeting: '🤝', viewing: '🏠', event: '📌' };
+function dayKey(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function renderSchedule() {
+  const ev = S?.events || [], reqs = S?.callRequests || [];
+  const today = dayKey(new Date()), tmr = dayKey(new Date(Date.now() + 86_400_000));
+  const upcoming = ev.filter((e) => e.date >= today);
+  $('#schedCount').textContent = upcoming.filter((e) => e.date === today).length || '';
+  const label = (d) => d === today ? 'Today' : d === tmr ? 'Tomorrow' : new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const days = [...new Set(upcoming.map((e) => e.date))];
+  const row = (e) => `<div class="check"><span style="font-size:18px">${KIND[e.kind] || '📌'}</span><div><b>${esc(e.time || 'All day')}</b> · ${esc(e.title)}${e.who ? ` <span class="muted">with ${esc(e.who)}</span>` : ''}${e.place ? `<div class="small muted">${esc(e.place)}</div>` : ''}<div class="small muted">${e.source === 'chat' ? 'Found in your chat' : e.source === 'booked' ? 'Booked by you' : 'Added by you'}</div></div><div>${e.chatId ? `<button class="btn small" data-open-client="${esc(e.chatId)}">Client</button> ` : ''}<button class="btn small" data-ev-remove="${esc(e.id)}">Remove</button></div></div>`;
+  $('#schedOut').innerHTML =
+    (reqs.length ? `<div class="panel" style="margin-bottom:12px"><h2>Calls waiting for you to confirm</h2><div class="body">${reqs.map((r) => `<div class="check"><span style="font-size:18px">📞</span><div><b>${esc(r.name)}</b> wants a call${r.when ? `: ${esc(r.when)}` : ''}</div><div><button class="btn small" onclick="show('overview')">Confirm (#${r.n})</button></div></div>`).join('')}</div></div>` : '') +
+    (days.length ? days.map((d) => `<div class="panel" style="margin-bottom:12px"><h2>${label(d)}</h2><div class="body">${upcoming.filter((e) => e.date === d).map(row).join('')}</div></div>`).join('')
+      : '<div class="panel"><div class="empty">Nothing booked yet. When a call, meeting or viewing is agreed in a chat it shows up here, or add one yourself.</div></div>');
+}
+$('#evAddBtn').addEventListener('click', () => { $('#evForm').hidden = !$('#evForm').hidden; if (!$('#evDate').value) $('#evDate').value = dayKey(new Date()); });
+$('#evSave').addEventListener('click', async () => {
+  try {
+    await api('/api/events/add', { kind: $('#evKind').value, title: $('#evTitle').value, who: $('#evWho').value, date: $('#evDate').value, time: $('#evTime').value, place: $('#evPlace').value });
+    toast('Added to your schedule'); $('#evForm').hidden = true; $('#evTitle').value = $('#evWho').value = $('#evPlace').value = $('#evTime').value = ''; refresh();
+  } catch (err) { toast(err.message); }
+});
+$('#schedOut').addEventListener('click', async (e) => {
+  const rm = e.target.closest('[data-ev-remove]'), oc = e.target.closest('[data-open-client]');
+  if (rm) { try { await api('/api/events/remove', { id: rm.dataset.evRemove }); toast('Removed'); refresh(); } catch (err) { toast(err.message); } }
+  if (oc) { show('clients'); openClient(oc.dataset.openClient); }
+});
 
 // ---------- diagnostics ----------
 function helpId(name) {

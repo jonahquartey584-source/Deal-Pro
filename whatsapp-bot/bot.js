@@ -503,6 +503,7 @@ const callLabel = (c) =>
 /** Add an approved call to the Qp Homebase CRM as a follow-up on that day. */
 async function bookCall(target, call) {
   const L = leads[target.chatId];
+  addEvent({ kind: 'call', title: `Call with ${target.name}`, date: call.date, time: call.time, minutes: call.minutes || 30, place: 'phone', who: target.name, chatId: target.chatId, source: 'booked' });
   const number = L?.number || network.get(target.chatId)?.number || target.chatId.replace(/@.*/, '');
   const id = await homebase.addCall({ contactId: L?.contactId, name: target.name, phone: number, date: call.date, start: call.time, minutes: call.minutes || 30, notes: L ? criteriaText(L.details) : '' });
   if (id) {
@@ -594,6 +595,7 @@ async function syncHomebase(chatId) {
     sent: `📦 Deal pack sent to ${L.name} (${last?.deals.length ?? 0} deals, ${last ? new Date(last.at).toLocaleDateString('en-GB') : ''}) — waiting for feedback`,
     nodeals: `⚠️ No live deals found yet for ${L.name} — ${short(L.details)}`,
     ready: `🎯 ${L.name} wants to proceed: ${L.proceedWith || 'a deal from the pack'} — call them`,
+    agreement: `✍️ ${L.name}: subject to agreement — ${L.contract?.about || 'contract to put in place'}`,
   }[L.stage || 'new'];
   const notes = `${criteriaText(L.details)}
 
@@ -639,7 +641,7 @@ async function brokerStep(chat, person, result, recent) {
   const L = leads[chatId];
   if (!config.broker?.enabled || !L) return;
 
-  if (result?.dealIntent === 'proceed' && L.stage !== 'ready') {
+  if (result?.dealIntent === 'proceed' && L.stage !== 'ready' && L.stage !== 'agreement') {
     L.stage = 'ready';
     L.proceedWith = result.proceedWith || 'a deal from the pack';
     saveJson(paths.leads, leads);
@@ -658,7 +660,7 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
     return;
   }
 
-  if (L.supplier || L.stage === 'searching' || L.stage === 'ready' || !isReady(L.details, config)) return;
+  if (L.supplier || ['searching', 'ready', 'agreement'].includes(L.stage) || !isReady(L.details, config)) return;
   // Searches are expensive (your Claude subscription), so they run only when what the client wants
   // has really changed, or they ask for more/different deals, and at most twice a day per client
   // (Run search on the dashboard always works).
@@ -1714,6 +1716,64 @@ async function onIncoming(msg, opts = {}) {
   scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || (/@c\.us$/.test(msg.from) ? msg.from.replace(/@.*/, '') : ''), isNew, approvalOnly: !!opts.approvalOnly || !!schedule[chatId]?.approvalOnly });
 }
 
+// ---------- schedule: calls, meetings, viewings and events, with reminders ----------
+const eventsFile = path.join(here, `events${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
+let events = loadJson(eventsFile, []);
+const saveEvents = () => saveJson(eventsFile, events);
+const eventWhen = (e) => Date.parse(`${e.date}T${e.time || '09:00'}:00`); // local time on this Mac
+function eventLabel(e) {
+  const d = new Date(eventWhen(e));
+  return `${d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}${e.time ? ` at ${e.time}` : ''}`;
+}
+/** Add (or update) something in the schedule. Same person + same day = the same booking, moved. */
+function addEvent(e) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date || '')) return null;
+  if (e.time && !/^\d{2}:\d{2}$/.test(e.time)) e.time = '';
+  const same = events.find((x) => !x.cancelled && ((e.chatId && x.chatId === e.chatId && x.kind === e.kind && (x.date === e.date || (x.source !== 'manual' && Math.abs(eventWhen(x) - eventWhen(e)) < 7 * 86_400_000))) || (x.title === e.title && x.date === e.date)));
+  if (same) {
+    const moved = same.date !== e.date || (e.time && same.time !== e.time);
+    Object.assign(same, { ...e, id: same.id, remindedAt: moved ? null : same.remindedAt, updatedAt: new Date().toISOString() });
+    saveEvents();
+    return moved ? same : null;
+  }
+  const ev = { id: `e${Date.now()}${Math.random().toString(36).slice(2, 6)}`, minutes: 30, ...e, createdAt: new Date().toISOString() };
+  events.push(ev);
+  events = events.filter((x) => eventWhen(x) > Date.now() - 30 * 86_400_000).slice(-500);
+  saveEvents();
+  return ev;
+}
+const KIND_ICON = { call: '📞', meeting: '🤝', viewing: '🏠', event: '📌' };
+async function bookingFromChat(chatId, person, result) {
+  const b = result?.booking;
+  if (!b || b.kind === 'none' || !b.date) return;
+  const ev = addEvent({ kind: b.kind, title: b.title || `${b.kind} with ${person.name}`, date: b.date, time: b.time, minutes: b.minutes || 30, place: b.place || '', who: person.name, chatId, source: 'chat' });
+  if (!ev) return; // already in the schedule
+  activity.log('client', `${KIND_ICON[ev.kind]} Added to your schedule: ${ev.title}, ${eventLabel(ev)} (${person.name})`, { chatId });
+  await tellMe(`${KIND_ICON[ev.kind]} *Booked in:* ${ev.title}\n${eventLabel(ev)}${ev.place ? ` · ${ev.place}` : ''} · with ${person.name}\n_It's on the Schedule tab of the dashboard; I'll remind you ${config.schedule?.remindMinutes ?? 30} minutes before._`).catch(() => {});
+}
+// Reminders: before each booking, and a list of the day's bookings each morning.
+setInterval(() => {
+  const now = Date.now();
+  const before = (config.schedule?.remindMinutes ?? 30) * 60_000;
+  for (const e of events) {
+    if (e.cancelled || e.remindedAt) continue;
+    const at = eventWhen(e);
+    if (e.time && at > now && at - now <= before) {
+      e.remindedAt = new Date().toISOString();
+      saveEvents();
+      tellMe(`⏰ *In ${Math.round((at - now) / 60_000)} min:* ${KIND_ICON[e.kind] || '📌'} ${e.title}${e.who ? ` with ${e.who}` : ''}${e.place ? ` · ${e.place}` : ''}`).catch(() => {});
+    }
+  }
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (d.getHours() >= (config.schedule?.morningHour ?? 8) && handled.__agendaDay !== today) {
+    handled.__agendaDay = today;
+    saveJson(paths.handled, handled);
+    const list = events.filter((e) => !e.cancelled && e.date === today).sort((a, b) => eventWhen(a) - eventWhen(b));
+    if (list.length) tellMe(`🗓 *Today:*\n${list.map((e) => `${e.time || 'all day'} · ${KIND_ICON[e.kind] || '📌'} ${e.title}${e.who ? ` (${e.who})` : ''}`).join('\n')}`).catch(() => {});
+  }
+}, 60_000).unref();
+
 // ---------- contracts: tell you when one arrives, or when it's time to send one ----------
 const CONTRACT_FILE = /contract|agreement|\bnda\b|non[- ]?disclosure|heads of terms|reservation|tenancy|\bast\b|invoice|docusign|signed/i;
 async function contractCheck(chatId, person, result, recent, lastInId) {
@@ -1728,7 +1788,10 @@ async function contractCheck(chatId, person, result, recent, lastInId) {
   const L = leads[chatId];
   if (L) {
     L.contract = { kind, about, at: new Date().toISOString() };
+    // A contract is being put in place: they move to "Subject to agreement".
+    if (L.stage !== 'searching') L.stage = 'agreement';
     saveJson(paths.leads, leads);
+    await within(15_000, syncHomebase(chatId));
   }
   saveJson(paths.handled, handled);
   const headline = kind === 'they_sent' ? `📄 *${person.name} has sent you a contract*: ${about}` : `✍️ *Time to send ${person.name} a contract*: ${about}`;
@@ -1988,6 +2051,7 @@ async function handleChat(chat, person) {
   }
   person.writtenBy = aiUsage.lastBy; // which AI wrote this reply (shown in the Activity log and the chat)
   await contractCheck(chatId, person, result, recent, lastInId).catch((err) => console.error('Contract check failed:', err.message));
+  await bookingFromChat(chatId, person, result).catch((err) => console.error('Schedule check failed:', err.message));
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
   // You asked for a reply: always send one (never "hold on" or just an alert).
@@ -2214,7 +2278,7 @@ function statusText() {
     `Bot: ${config.mode === 'off' ? '⏸ paused' : '▶️ on'} · WhatsApp: ${waStatus === 'ready' ? 'connected' : waStatus}${linkedin.status().enabled ? ` · LinkedIn: ${linkedin.status().state}` : ''}`,
     drafts.length ? `Drafts waiting for you: ${drafts.map((t) => `#${t.n} ${t.name}`).join(', ')}` : 'No drafts waiting.',
     other.length ? `Needs you: ${[...new Map(other.map((t) => [t.chatId, t])).values()].map((t) => `#${t.n} ${t.name}`).join(', ')}` : 'Nothing else needs you.',
-    `Pipeline: ${Object.entries(stages).map(([k, v]) => `${v} ${{ new: 'getting criteria', searching: 'searching', sent: 'pack sent', nodeals: 'no deals yet', ready: 'want to proceed' }[k] || k}`).join(', ') || 'empty'}`,
+    `Pipeline: ${Object.entries(stages).map(([k, v]) => `${v} ${{ new: 'getting criteria', searching: 'searching', sent: 'pack sent', nodeals: 'no deals yet', ready: 'want to proceed', agreement: 'subject to agreement' }[k] || k}`).join(', ') || 'empty'}`,
     `Replies queued: ${Object.keys(schedule).length}`,
   ].join('\n');
 }
@@ -2484,7 +2548,7 @@ async function runAction(a, ctx = {}) {
     case 'set_stage': {
       const who = await findChat(a.person);
       if (!who || !leads[who.chatId]) throw new Error(`${a.person} isn't in the pipeline yet.`);
-      const names = { new: 'getting criteria', sent: 'pack sent', nodeals: 'no deals yet', ready: 'wants to proceed' };
+      const names = { new: 'getting criteria', sent: 'pack sent', nodeals: 'no deals yet', ready: 'wants to proceed', agreement: 'subject to agreement' };
       const stage = String(a.text || '').trim();
       if (!names[stage]) throw new Error(`I can't move ${who.name} to "${stage}".`);
       const L = leads[who.chatId];
@@ -2869,6 +2933,8 @@ const dashboardApi = {
       needsYou,
       clients,
       searchQueue: [...queuedSearches],
+      events: events.filter((e) => !e.cancelled && eventWhen(e) > Date.now() - 2 * 86_400_000).sort((a, b) => eventWhen(a) - eventWhen(b)),
+      callRequests: [...alertsByNo.values()].filter((t) => t.call && !t.handled).map((t) => ({ n: t.n, name: t.name, chatId: t.chatId, when: t.call.when, date: t.call.date, time: t.call.time })),
       searches: searchRuns
         .slice(-40)
         .reverse()
@@ -2935,6 +3001,22 @@ const dashboardApi = {
     if (!t) throw new HttpError(400, 'Type something.');
     const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard', images: pics });
     return { reply: answer || 'Done.', log: chatLog.slice(-60) };
+  },
+  /** Schedule: add something by hand, or remove it. */
+  addEvent(input) {
+    const e = { kind: ['call', 'meeting', 'viewing', 'event'].includes(input.kind) ? input.kind : 'event', title: String(input.title || '').trim().slice(0, 120), date: String(input.date || ''), time: String(input.time || ''), minutes: Number(input.minutes) || 30, place: String(input.place || '').slice(0, 120), who: String(input.who || '').slice(0, 60), source: 'manual' };
+    if (!e.title) throw new HttpError(400, 'Give it a title.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date)) throw new HttpError(400, 'Pick a date.');
+    addEvent(e);
+    activity.log('system', `${KIND_ICON[e.kind]} You added to your schedule: ${e.title}, ${eventLabel(e)}`);
+    return { ok: true };
+  },
+  removeEvent(id) {
+    const e = events.find((x) => x.id === id);
+    if (!e) throw new HttpError(404, 'Not found');
+    e.cancelled = true;
+    saveEvents();
+    return { ok: true };
   },
   /** "Learn from clients": runs in the background; the result appears in the chat. */
   learnClients() {
