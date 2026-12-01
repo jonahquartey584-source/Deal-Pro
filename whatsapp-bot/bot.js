@@ -1559,8 +1559,35 @@ client.on('ready', async () => {
 // Message types a person actually sends. Everything else (security-code changes, business
 // notification templates, call logs, deleted messages…) is WhatsApp itself, not someone to answer.
 const PERSON_TYPES = new Set(['chat', 'image', 'video', 'ptt', 'audio', 'document', 'sticker', 'location', 'vcard', 'multi_vcard', 'list_response', 'buttons_response', 'template_button_reply']);
+// ---------- calls: tell you straight away when someone rings your business number ----------
+const callsSeen = new Map(); // chatId -> when you were last told (a ringing call and its "missed call" note count once)
+async function notifyCall(from, { video = false, missed = false } = {}) {
+  if (!from || /@(g\.us|broadcast|newsletter)$/.test(from) || from === homebaseId) return;
+  if (Date.now() - (callsSeen.get(from) || 0) < 3 * 60_000) return;
+  callsSeen.set(from, Date.now());
+  const contact = await within(8_000, (async () => (await client.getChatById(from)).getContact())(), null);
+  const lead = leads[from];
+  const name = lead?.name || contact?.name || contact?.pushname || `+${numDigits(contact?.number || from)}`;
+  const number = contact?.number ? ` (+${numDigits(contact.number)})` : '';
+  const kind = video ? 'video call' : 'call';
+  const what = missed ? `📞 *Missed ${kind}* from *${name}*${number}` : `📞 *${name}*${number} is ${video ? 'video ' : ''}calling you now`;
+  const extra = lead ? `\n${short(lead.details) || 'In your pipeline'}${(lead.packs || []).length ? ` · ${lead.packs.length} pack(s) sent` : ''}` : '';
+  activity.log('client', what.replace(/\*/g, ''), { chatId: from });
+  await alert(from, name, `${what}${extra}\n\n_The bot doesn't answer calls. Call them back from WhatsApp Business._`).catch(() => tellMe(what).catch(() => {}));
+  if (missed) await homebase.addTodo(`Call back ${name}${number}`).catch(() => {});
+}
+client.on('call', (c) => {
+  if (c?.fromMe) return;
+  notifyCall(c?.from, { video: !!c?.isVideo }).catch((err) => console.error('Call alert failed:', err.message));
+});
+
 client.on('message', (msg) => {
   if (msg.fromMe || msg.isStatus || msg.from === 'status@broadcast') return;
+  // A missed call shows up as a "call log" message: tell you (once, even if you were told it was ringing).
+  if (msg.type === 'call_log') {
+    notifyCall(msg.from, { video: /video/i.test(msg.body || ''), missed: true }).catch((err) => console.error('Call alert failed:', err.message));
+    return;
+  }
   if (/@(newsletter|broadcast)$/.test(msg.from)) return; // channels and broadcast lists
   // You (from another number) approving or answering in the Qp Homebase group.
   if (homebaseId && msg.from === homebaseId) {

@@ -186,6 +186,7 @@ client.on('ready', () => {
 });
 client.on('message', (m) => emit('message', serMsg(m)));
 client.on('message_create', (m) => emit('message_create', serMsg(m)));
+client.on('call', (c) => emit('call', { id: c.id, from: c.from, isVideo: !!c.isVideo, isGroup: !!c.isGroup, fromMe: !!c.fromMe, timestamp: c.timestamp }));
 client.on('disconnected', (reason) => {
   log('WhatsApp disconnected:', reason);
   emit('disconnected', String(reason));
