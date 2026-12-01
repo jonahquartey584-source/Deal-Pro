@@ -1612,7 +1612,7 @@ async function onIncoming(msg, opts = {}) {
 }
 
 // ---------- contracts: tell you when one arrives, or when it's time to send one ----------
-const CONTRACT_FILE = /contract|agreement|\bnda\b|non[- ]?disclosure|heads of terms|\bhot\b|reservation|tenancy|\bast\b|invoice|docusign|signed/i;
+const CONTRACT_FILE = /contract|agreement|\bnda\b|non[- ]?disclosure|heads of terms|reservation|tenancy|\bast\b|invoice|docusign|signed/i;
 async function contractCheck(chatId, person, result, recent, lastInId) {
   // Their latest message(s): a document called "...agreement.pdf" counts even if the AI missed it.
   const theirs = [];
