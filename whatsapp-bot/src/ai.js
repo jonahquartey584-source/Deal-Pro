@@ -290,8 +290,14 @@ const REPLY_SCHEMA = {
       description: '"proceed" when they say they want to go ahead with a deal you sent (view it, reserve it, get the full details, pay the fee, next steps). "more" when they ask for more or different deals. Otherwise "none".',
     },
     proceedWith: { type: 'string', description: 'For "proceed": which deal they want, in a few words. Otherwise empty.' },
+    contract: {
+      type: 'string',
+      enum: ['none', 'they_sent', 'time_to_send'],
+      description: 'Contracts and paperwork (NDA, sourcing agreement, reservation or deal agreement, heads of terms, tenancy / management agreement, invoice for the fee). "they_sent": in their LATEST message(s) they sent or shared one (a document, a signing link like DocuSign, or "I\'ve signed it / sent it over"). "time_to_send": in their LATEST message(s) they asked for one, agreed terms, said they want to go ahead or reserve, or are clearly ready for the paperwork, so the owner should send it now. Otherwise "none" (including when it was already dealt with earlier in the chat).',
+    },
+    contractAbout: { type: 'string', description: 'For they_sent / time_to_send: which document and for what, in a few words (e.g. "signed NDA for the Coventry HMO", "wants the sourcing agreement for deal 2"). Otherwise empty.' },
   },
-  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith'],
+  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout'],
   additionalProperties: false,
 };
 

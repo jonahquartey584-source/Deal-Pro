@@ -119,6 +119,7 @@ const serMsg = (m) =>
     isStatus: !!m.isStatus,
     hasMedia: !!m.hasMedia,
     hasQuotedMsg: !!m.hasQuotedMsg,
+    filename: m._data?.filename || '', // documents: the file's name (e.g. "Sourcing agreement.pdf")
   };
 const serChat = (c) => c && { id: c.id._serialized, name: c.name, isGroup: !!c.isGroup, archived: !!c.archived, unreadCount: c.unreadCount ?? 0, timestamp: c.timestamp ?? 0, lastMessage: serMsg(c.lastMessage) };
 const serContact = (c) => c && { name: c.name, pushname: c.pushname, number: c.number, isMyContact: !!c.isMyContact, isMe: !!c.isMe };

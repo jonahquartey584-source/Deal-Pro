@@ -290,7 +290,7 @@ function describe(msg) {
   const text = textOf(msg);
   if (text) return text;
   const kinds = { image: 'a photo', video: 'a video', ptt: 'a voice note', audio: 'audio', document: 'a document', sticker: 'a sticker', location: 'a location', vcard: 'a contact' };
-  const label = `[sent ${kinds[msg.type] ?? msg.type}]`;
+  const label = `[sent ${kinds[msg.type] ?? msg.type}${msg.filename || msg._data?.filename ? ` "${msg.filename || msg._data.filename}"` : ''}]`;
   return msg.body ? `${label} ${msg.body}` : label;
 }
 
@@ -1611,6 +1611,31 @@ async function onIncoming(msg, opts = {}) {
   scheduleReply(chatId, { dueAt: Date.now() + delay, name, number: contact.number || (/@c\.us$/.test(msg.from) ? msg.from.replace(/@.*/, '') : ''), isNew, approvalOnly: !!opts.approvalOnly || !!schedule[chatId]?.approvalOnly });
 }
 
+// ---------- contracts: tell you when one arrives, or when it's time to send one ----------
+const CONTRACT_FILE = /contract|agreement|\bnda\b|non[- ]?disclosure|heads of terms|\bhot\b|reservation|tenancy|\bast\b|invoice|docusign|signed/i;
+async function contractCheck(chatId, person, result, recent, lastInId) {
+  // Their latest message(s): a document called "...agreement.pdf" counts even if the AI missed it.
+  const theirs = [];
+  for (let i = recent.length - 1; i >= 0 && !recent[i].fromMe; i--) theirs.unshift(recent[i]);
+  const doc = theirs.find((m) => ['document', 'image'].includes(m.type) && CONTRACT_FILE.test(`${m.filename || m._data?.filename || ''} ${m.body || ''}`));
+  let kind = result?.contract && result.contract !== 'none' ? result.contract : doc ? 'they_sent' : null;
+  if (!kind || !lastInId || handled[`contract:${chatId}`] === lastInId) return;
+  handled[`contract:${chatId}`] = lastInId;
+  const about = result?.contractAbout || (doc ? `${doc.filename || doc._data?.filename || 'a document'}` : 'the paperwork');
+  const L = leads[chatId];
+  if (L) {
+    L.contract = { kind, about, at: new Date().toISOString() };
+    saveJson(paths.leads, leads);
+  }
+  saveJson(paths.handled, handled);
+  const headline = kind === 'they_sent' ? `📄 *${person.name} has sent you a contract*: ${about}` : `✍️ *Time to send ${person.name} a contract*: ${about}`;
+  const todo = kind === 'they_sent' ? `Review the contract from ${person.name}: ${about}` : `Send ${person.name} the contract: ${about}`;
+  activity.log('client', headline.replace(/\*/g, ''), { chatId });
+  await alert(chatId, person.name, `${headline}\n\n"${clip(theirs.map(describe).join('\n'), 300)}"\n\n_The bot won't agree or sign anything for you._`, await chatPicture(person, recent, kind === 'they_sent' ? 'Contract received' : 'Ready for a contract').catch(() => null));
+  await homebase.addTodo(todo).catch(() => {});
+  if (L?.contactId) await homebase.logActivity(L.contactId, headline.replace(/\*/g, ''), 'note').catch(() => {});
+}
+
 /** What really happened in a chat since `started`: the words sent, or why nothing was sent. */
 async function replyOutcome(chatId, person, started) {
   const chat = await getChat(chatId).catch(() => null);
@@ -1797,6 +1822,7 @@ async function handleChat(chat, person) {
     throw new Error(`the AI didn't answer: ${err.message}`); // retried shortly (see scheduleReply)
   }
   person.writtenBy = aiUsage.lastBy; // which AI wrote this reply (shown in the Activity log and the chat)
+  await contractCheck(chatId, person, result, recent, lastInId).catch((err) => console.error('Contract check failed:', err.message));
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
   // You asked for a reply: always send one (never "hold on" or just an alert).
@@ -2620,6 +2646,7 @@ const dashboardApi = {
         waitingOnYou: isWaitingOnYou(chatId),
         waitingFor: isWaitingOnYou(chatId) ? waitingReason.get(chatId) || '' : '',
         supplier: !!L.supplier,
+        contract: L.contract || null,
         channel: channelOf(chatId),
         rental: isRental(L.details || {}),
         recovered: !!L.recovered,
