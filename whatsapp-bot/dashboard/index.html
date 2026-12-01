@@ -144,6 +144,7 @@
     <div class="seg" id="chanSeg" title="Show WhatsApp, LinkedIn or both"><button data-ch="all" class="on">All</button><button data-ch="whatsapp">WhatsApp</button><button data-ch="linkedin">LinkedIn</button></div>
     <span class="small muted" id="updated"></span>
     <button class="btn primary" id="runMsgsTop" title="Go through every chat and answer anything missed">Run Messages</button>
+    <button class="btn" id="learnTop" title="Reads only your client chats and learns how you reply to clients (skips anything the bot wrote)">Learn from clients</button>
     <button class="btn" id="diagTop">Run Diagnostics</button>
     <button class="btn" id="modeBtn">Pause</button>
   </div>
@@ -1024,6 +1025,11 @@ async function fix(action) {
 }
 $('#diagRun').addEventListener('click', () => runDiag(false));
 $('#diagTop').addEventListener('click', () => runDiag(true));
+$('#learnTop').addEventListener('click', async () => {
+  const b = $('#learnTop'); b.disabled = true; b.textContent = 'Learning…';
+  try { const r = await api('/api/learn-clients', {}); toast(r.message); } catch (err) { toast(err.message); }
+  setTimeout(() => { b.disabled = false; b.textContent = 'Learn from clients'; }, 60_000);
+});
 
 // ---------- start ----------
 try { const t = localStorage.getItem('tab'); if (t && document.getElementById(t)) show(t); } catch {}

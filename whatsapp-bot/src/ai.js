@@ -142,7 +142,26 @@ export const askQuick = (config) => ask({ config, system: 'Answer with the singl
  * Study your own messages and write a description of how you text.
  * `samples` is [{ chatName, them, me }]: what they said, then what you replied.
  */
-export async function learnStyle({ config, samples }) {
+/** From your own replies to clients: the questions they keep asking and how you answer them. */
+export async function learnClientAnswers({ config, samples }) {
+  const lines = samples.map((s) => `[${s.chatName}]${s.them ? `\nCLIENT: ${s.them}` : ''}\nME: ${s.me}`).join('\n\n');
+  const schema = {
+    type: 'object',
+    properties: { answers: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, answer: { type: 'string' } }, required: ['question', 'answer'], additionalProperties: false } } },
+    required: ['answers'],
+    additionalProperties: false,
+  };
+  const res = await ask({
+    config,
+    system: `You study how ${config.ownerName}, a UK property deal sourcer, answers his clients, so an assistant can answer the same way.`,
+    prompt: `Below are real conversations with clients (investors, landlords, agents). Find the questions and situations that come up again and again (fees, commission, how deals work, viewings, NDAs, timelines, what's included, next steps, objections…) and write down how ${config.ownerName} actually answers each one: his real position and facts, in a sentence or two. Only include things he clearly said; never invent figures or promises. Up to 20 items, most common first.\n\n${lines}`,
+    schema,
+    maxTokens: 6000,
+  });
+  return res?.answers || [];
+}
+
+export async function learnStyle({ config, samples, focus = '' }) {
   const lines = samples
     .map((s) => `[chat with ${s.chatName}]${s.them ? `\nTHEM: ${s.them}` : ''}\nME: ${s.me}`)
     .join('\n\n');
@@ -159,7 +178,7 @@ Write a precise style guide for writing exactly like me. Cover, with real exampl
 - tone, and how it changes between people (family, friends, work, people I don't know well)
 - anything I never do
 
-Be specific enough that someone could fool my friends.
+${focus || 'Be specific enough that someone could fool my friends.'}
 
 ${lines}`;
 
@@ -543,7 +562,7 @@ What the actions do:
 - search_deals: run a new Claude deal search for that client now.
 - voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
 - set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet) or "ready" (wants to proceed). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
-- relearn: relearn the owner's texting style. digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
+- relearn: re-read the owner's client chats and learn how they reply to clients ("learn from my clients", "update yourself", "go through how I respond and adapt"). digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
 Do EXACTLY what ${config.ownerName} asks: every part of it, nothing more. "Respond to everyone", "reply to all", "run messages", "go through my chats and answer" = catch_up. "Respond to this person" with a screenshot = answer_chat with the number or name read from the screenshot. If none of the actions can do what they ask, say plainly that you can't do that yet and what they can do instead.
 NEVER say you are doing, have done or will do something unless you include the action that does it. Only answer_chat or catch_up reply to people: don't add them unless asked. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.

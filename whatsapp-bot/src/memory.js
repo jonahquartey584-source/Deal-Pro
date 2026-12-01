@@ -61,13 +61,20 @@ export function createMemory(file) {
       return true;
     },
     answers: () => data.answers,
+    /** Replace the answers learned from a full read of your client chats (your own one-off answers are kept). */
+    setScannedAnswers(list) {
+      data.answers = data.answers.filter((a) => a.source !== 'scan');
+      for (const x of list.slice(0, 25)) data.answers.push({ chatName: 'your client chats', question: norm(x.question).slice(0, 400), answer: norm(x.answer).slice(0, 600), source: 'scan', at: new Date().toISOString() });
+      if (data.answers.length > 60) data.answers.splice(0, data.answers.length - 60);
+      save();
+    },
     /** Everything the reply writer should know, as text. */
     forReply(chatId) {
       const lines = [];
       if (data.instructions.length) lines.push(`STANDING INSTRUCTIONS FROM THE OWNER (always follow):\n${data.instructions.map((i) => `- ${i.text}`).join('\n')}`);
       const p = data.people[chatId];
       if (p?.summary || p?.notes?.length) lines.push(`WHAT YOU KNOW ABOUT THIS PERSON:\n${[p.summary, ...(p.notes || [])].filter(Boolean).map((x) => `- ${x}`).join('\n')}`);
-      const a = data.answers.slice(-15);
+      const a = data.answers.slice(-25);
       if (a.length) lines.push(`QUESTIONS YOU COULDN'T ANSWER BEFORE, AND HOW THE OWNER ANSWERED THEM HIMSELF (when someone asks the same kind of thing, answer it the same way yourself, in your own words for this chat; do NOT hold or say "hold on" for these):\n${a.map((x) => `THEY ASKED: ${x.question}\nOWNER ANSWERED: ${x.answer}`).join('\n---\n')}`);
       const c = data.corrections.slice(-8);
       if (c.length) lines.push(`HOW THE OWNER CORRECTED YOUR RECENT DRAFTS (learn from these: write like the FINAL versions):\n${c.map((x) => `THEM: ${x.them}\nYOUR DRAFT: ${x.draft}\nOWNER SENT: ${x.final}`).join('\n---\n')}`);

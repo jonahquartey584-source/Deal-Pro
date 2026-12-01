@@ -113,6 +113,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/ask': () => bot.ask(body.text, body.images),
           '/api/full-pack': () => bot.sendFullPack(String(body.chatId), body.index),
           '/api/run-messages': () => bot.runMessages(),
+          '/api/learn-clients': () => bot.learnClients(),
           '/api/fb/group': () => bot.fbSaveGroup(body),
           '/api/fb/group/remove': () => bot.fbRemoveGroup(String(body.id)),
           '/api/fb/write': () => bot.fbWrite(String(body.id)),

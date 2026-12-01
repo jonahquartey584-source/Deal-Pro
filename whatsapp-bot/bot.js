@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-terminal';
 import wweb from 'whatsapp-web.js';
 import { decide, inList } from './src/rules.js';
-import { learnStyle, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
+import { learnStyle, learnClientAnswers, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
@@ -178,6 +178,17 @@ const homebase = createHomebase(config); // the Qp Homebase planner app on this 
 let searchChain = Promise.resolve(); // deal searches run one at a time
 const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
+// Every message the bot itself sent, so "Learn from clients" only learns from what YOU wrote.
+const botSentFile = path.join(here, `bot-sent${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
+const normText = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const botSent = new Set(loadJson(botSentFile, []));
+for (const i of activity.list(500)) if (i.type === 'out') botSent.add(normText(String(i.text).replace(/^→ [^:]*: /, '').replace(/ {2}\(written by [^)]*\)$/, '')));
+let botSentSave = null;
+function rememberBotSent(text) {
+  botSent.add(normText(text));
+  clearTimeout(botSentSave);
+  botSentSave = setTimeout(() => saveJson(botSentFile, [...botSent].slice(-5000)), 3000);
+}
 const searchRuns = loadJson(paths.searches, []); // every Claude deal search: when, for whom, result
 const startedAt = new Date().toISOString();
 
@@ -398,6 +409,7 @@ async function botSend(chat, rawText, opts = {}) {
   }
   botSends.add(`${chatId}|${text}`);
   await chat.sendMessage(text);
+  rememberBotSent(text);
   if (DEAL_PRO.test(text)) handled[`dealpro:${chatId}`] = Date.now();
   activity.log('out', `→ ${chat.name || 'them'}: ${text}${opts.writtenBy ? `  (written by ${opts.writtenBy})` : ''}`, { chatId });
   return true;
@@ -1323,7 +1335,58 @@ async function isControlChat(chat) {
 }
 
 // ---------- learning ----------
+/** "Learn from clients": read ONLY your client chats, and learn how you reply to clients (skipping anything the bot wrote). */
+let learningClients = false;
+async function learnClients() {
+  if (learningClients) throw new HttpError(409, 'Already learning from your client chats: give it a few minutes.');
+  if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
+  learningClients = true;
+  try {
+    const ids = new Set([
+      ...Object.keys(leads),
+      ...Object.values(leads).flatMap((L) => L.aliases || []),
+      ...Object.keys(prospects),
+      ...Object.keys(network.people()),
+      ...Object.keys(handled).filter((k) => k.startsWith('topic:') && handled[k] === 'yes').map((k) => k.slice(6)),
+    ]);
+    const chats = [];
+    let skippedBot = 0;
+    for (const id of ids) {
+      if (id === homebaseId || skippedChats.has(id)) continue;
+      if (channelOf(id) === 'linkedin' && linkedin.status().state !== 'ready') continue;
+      const chat = await within(15_000, getChat(id), null);
+      if (!chat) continue;
+      const name = leads[id]?.name || prospects[id]?.name || chat.name || id;
+      chats.push({ id: { _serialized: id }, name, isGroup: false, timestamp: Date.parse(leads[id]?.updatedAt || 0) / 1000 || 0,
+        fetchMessages: async (o) => (await within(30_000, chat.fetchMessages(o), [])).filter((m) => {
+          if (m.fromMe && botSent.has(normText(m.body))) return (skippedBot++, false);
+          return true;
+        }) });
+    }
+    const fresh = await collectSamples(chats, { maxChats: 80, messagesPerChat: config.learn?.messagesPerChat ?? 300, log: (m) => console.log(m) });
+    const all = Object.values(fresh.chats).flatMap((c) => c.samples.map((s) => ({ chatName: c.name, ...s })));
+    if (all.length < 8) return { ok: true, message: `Only found ${all.length} replies written by you in ${chats.length} client chats, not enough to learn from yet.` };
+    const guide = await learnStyle({ config, samples: sample(all, 500), focus: 'These are all conversations with CLIENTS of my property deal sourcing business (investors, landlords, agents). Describe how I talk to clients specifically: how I open, answer questions, explain fees and deals, handle objections, follow up and close. Be specific enough that a client could not tell it was not me.' });
+    const answers = await learnClientAnswers({ config, samples: sample(all, 400) }).catch(() => []);
+    if (guide) style = { ...style, guide, general: fresh.general, chats: { ...style.chats, ...fresh.chats }, updatedAt: new Date().toISOString(), clientsOnly: true };
+    saveStyle(STYLE_PATH, style);
+    if (answers.length) memory.setScannedAnswers(answers);
+    const note = `🧠 Learned from ${all.length} of your own replies across ${Object.keys(fresh.chats).length} client chats (left out ${skippedBot} messages the bot wrote).${answers.length ? `\n\nHow you answer clients, now used in every reply:\n${answers.slice(0, 12).map((a) => `• ${clip(a.question, 70)} → ${clip(a.answer, 110)}`).join('\n')}` : ''}`;
+    logChat('bot', note, 'dashboard');
+    tellMe(note).catch(() => {});
+    activity.log('system', `Learned from your client chats: ${all.length} replies, ${answers.length} standard answers`);
+    return { ok: true, message: note };
+  } finally {
+    learningClients = false;
+  }
+}
+
 async function relearn({ announce = true } = {}) {
+  // The business number learns only from your client chats (never from friends, family or the bot's own messages).
+  if (config.broker?.enabled) {
+    await learnClients();
+    return;
+  }
   if (announce) await tellMe('Reading your chats to learn how you text… this takes a few minutes.');
   const chats = await client.getChats();
   const skip = (c) => c.id._serialized === homebaseId || c.id._serialized === myId || inList({ name: c.name }, config.blockList) || skippedChats.has(c.id._serialized);
@@ -2171,6 +2234,7 @@ function localIntent(raw) {
   if ((m = t.match(/^(?:approve|send|ok|yes)\s+(?:draft\s+)?#?(\d+)$/))) return { actions: [act('approve', { n: Number(m[1]) })], reply: '' };
   if ((m = t.match(/^skip\s+(?:draft\s+|alert\s+)?#?(\d+)$/))) return { actions: [act('skip', { n: Number(m[1]) })], reply: '' };
   if ((m = t.match(/^(?:done|dealt with)\s+#?(\d+)$/))) return { actions: [act('done', { n: Number(m[1]) })], reply: '' };
+  if (/^(learn from (my )?clients|relearn|learn my style|update yourself)$/.test(t)) return { actions: [act('relearn')], reply: '' };
   if ((m = raw.trim().match(/^(?:set|change)\s+my\s+name\s+to\s+(.+)$/i))) return { actions: [act('set_name', { text: m[1].trim() })], reply: '' };
   if ((m = raw.trim().match(/^(?:skip|ignore|block)\s+(\+?[\d\s]{8,})$/i))) return { actions: [act('block', { person: m[1].trim() })], reply: '' };
   if ((m = raw.trim().match(/^(?:include|unblock|reply to)\s+(\+?[\d\s]{8,})(?:\s+again)?$/i))) return { actions: [act('include', { person: m[1].trim() }), act('unblock', { person: m[1].trim() })], reply: '' };
@@ -2442,7 +2506,7 @@ async function runAction(a, ctx = {}) {
     }
     case 'relearn':
       relearn().catch((err) => activity.log('error', `Relearning failed: ${err.message}`));
-      return 'relearning your style';
+      return config.broker?.enabled ? 'reading your client chats to learn how you reply to clients (a few minutes; the result appears here)' : 'relearning your style';
     case 'digest': {
       if (!inbox.length) return 'No new messages since the last digest.';
       const summary = await summarise({ config, items: inbox });
@@ -2534,6 +2598,7 @@ async function answer(target, rawText) {
       if (i > 0) await sleep(rand([1, 3]));
       botSends.add(`${target.chatId}|${m}`);
       await chat.sendMessage(m);
+      if (approved) rememberBotSent(m); // the bot's draft (your own words are yours to learn from)
     }
   } catch (err) {
     delete target.sending;
@@ -2870,6 +2935,16 @@ const dashboardApi = {
     if (!t) throw new HttpError(400, 'Type something.');
     const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard', images: pics });
     return { reply: answer || 'Done.', log: chatLog.slice(-60) };
+  },
+  /** "Learn from clients": runs in the background; the result appears in the chat. */
+  learnClients() {
+    if (learningClients) throw new HttpError(409, 'Already learning from your client chats: give it a few minutes.');
+    if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected.');
+    learnClients().catch((err) => {
+      activity.log('error', `Learning from client chats failed: ${err.message}`);
+      logChat('bot', `⚠️ Learning from your client chats didn't finish: ${err.message}`, 'dashboard');
+    });
+    return { ok: true, message: 'Reading your client chats now. It takes a few minutes; what it learned appears in the chat.' };
   },
   /** "Run messages": go through every chat now and answer anything that was missed. */
   async runMessages() {

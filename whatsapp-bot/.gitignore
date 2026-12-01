@@ -34,3 +34,4 @@ assistant*.json
 backups/
 chat-uploads/
 memory*.json
+bot-sent*.json
