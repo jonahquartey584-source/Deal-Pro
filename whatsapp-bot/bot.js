@@ -13,7 +13,7 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { findWatermarks, readDealAddresses, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
+import { findWatermarks, readDealAddresses, readAgentContact, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
@@ -190,10 +190,10 @@ const botSent = new Set(loadJson(botSentFile, []));
 // The IDs of what the bot sent to each chat recently, so "delete the photos" can take them back.
 const sentIdsFile = path.join(here, `sent-ids${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
 const sentIds = loadJson(sentIdsFile, {});
-function recordSent(chatId, msg, kind) {
+function recordSent(chatId, msg, kind, meta = {}) {
   const id = msg?.id?._serialized || (typeof msg?.id === 'string' ? msg.id : null);
   if (!id || channelOf(chatId) !== 'whatsapp') return msg;
-  (sentIds[chatId] ??= []).push({ id, kind, at: Date.now() });
+  (sentIds[chatId] ??= []).push({ id, kind, at: Date.now(), ...meta });
   sentIds[chatId] = sentIds[chatId].filter((x) => Date.now() - x.at < 3 * 86_400_000).slice(-60);
   saveJson(sentIdsFile, sentIds);
   return msg;
@@ -649,6 +649,17 @@ function dealContext(chatId) {
   const lines = net ? [net] : [];
   if (L.stage === 'searching') lines.push('You are searching for deals that match what they asked for. Tell them they are on the way if they ask; never make up deals.');
   if (L.stage === 'nodeals') lines.push('Your last search found nothing suitable yet. You are still looking.');
+  // Photos the bot sent them, and which property each is of (so "which one is this for?" can be answered).
+  const sentPics = (sentIds[chatId] || []).filter((x) => x.kind === 'photo' || x.kind === 'file');
+  if (sentPics.length) {
+    const info = packDealInfo(chatId);
+    const byTime = new Map();
+    for (const x of sentPics) {
+      const k = new Date(x.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      byTime.set(k, [...(byTime.get(k) || []), x.deal ? `Deal ${x.deal} (${info[x.deal - 1]?.title || ''}, ${info[x.deal - 1]?.area || ''})` : 'a photo/file']);
+    }
+    lines.push(`PHOTOS AND FILES YOU SENT THEM (in order):\n${[...byTime].map(([t, l]) => `  ${t}: ${l.map((d, i) => `#${i + 1} ${d}`).join('; ')}`).join('\n')}`);
+  }
   (L.packs ?? []).forEach((p, i) =>
     lines.push(`Deal pack #${i + 1} sent ${new Date(p.at).toLocaleDateString('en-GB')}:\n${p.deals.map((d, j) => `  ${j + 1}. ${d.title}, ${d.area}, ${d.price} (${d.strategy})`).join('\n')}`),
   );
@@ -1878,25 +1889,55 @@ async function voiceNoteSaid(target, text) {
 const tasksFile = path.join(here, `tasks${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
 let tasks = loadJson(tasksFile, []);
 const saveTasks = () => saveJson(tasksFile, tasks.slice(-300));
-const PHOTO_TASK = /photo|picture|pic|image|label|floor ?plan|room size/i;
+const PHOTO_TASK = /photo|picture|pic|image|label/i;
+const AGENT_TASK = /agent|landlord|floor ?plan|room size|chase|call/i;
 function addTask(chatId, name, text) {
-  const t = { id: `t${Date.now()}${Math.random().toString(36).slice(2, 6)}`, chatId, name, text, kind: PHOTO_TASK.test(text) && (leads[chatId]?.packs || []).length ? 'photos' : 'general', status: 'open', at: new Date().toISOString() };
+  const hasPack = (leads[chatId]?.packs || []).length > 0;
+  const kind = hasPack && AGENT_TASK.test(text) ? 'agents' : hasPack && PHOTO_TASK.test(text) ? 'photos' : 'general';
+  const t = { id: `t${Date.now()}${Math.random().toString(36).slice(2, 6)}`, chatId, name, text, kind, status: 'open', at: new Date().toISOString() };
   tasks.push(t);
   saveTasks();
   return t;
 }
+/** Who markets each property in a client's latest pack (read from each listing once, then kept with the pack). */
+async function packAgents(chatId) {
+  const L = leads[chatId];
+  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  const info = await packDealInfoFull(chatId);
+  if (!pack) return [];
+  pack.agents ??= [];
+  for (const [i, d] of info.entries()) {
+    if (pack.agents[i] || !d.url) continue;
+    try {
+      const res = await fetch(d.url, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36', Accept: 'text/html' } });
+      const html = await res.text();
+      // the page's own data (agent names, phone numbers) plus its visible text
+      const data = [...new Set(html.match(/"[a-zA-Z]*(?:[Nn]umber|[Tt]elephone|[Pp]hone|[Bb]ranch|[Bb]rand|[Cc]ompany|[Ee]mail|[Aa]gent)[a-zA-Z]*"\s*:\s*"[^"]{2,100}"/g) || [])].slice(0, 120).join('\n');
+      const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      const tel = [...new Set(html.match(/tel:[+\d ]{9,16}/g) || [])].join(' ');
+      const c = await readAgentContact({ config, text: `${data}\n${tel}\n${text}` });
+      pack.agents[i] = { agent: c?.agent || '', branch: c?.branch || '', phone: c?.phone || '', email: c?.email || '' };
+    } catch (err) {
+      pack.agents[i] = { agent: '', phone: '', email: '', error: err.message };
+    }
+  }
+  saveJson(paths.leads, leads);
+  return info.map((d, i) => ({ deal: i + 1, ...d, ...(pack.agents[i] || {}) }));
+}
+const AGENT_QUESTIONS = ['Floorplan', 'Size of every bedroom in m² (HMO minimums: single 6.51 m², double 10.22 m²)', 'Living / kitchen size', 'HMO licence (and for how many)', 'Still available, and from when', 'Will the landlord allow rent-to-rent / a company let?'];
+
 /** Send a file of any kind (photo, PDF floorplan…) to a client. */
-async function sendFileData(chatId, dataUrl, caption = '', filename = 'file') {
+async function sendFileData(chatId, dataUrl, caption = '', filename = 'file', meta = {}) {
   const m = String(dataUrl).match(/^data:([\w.+-]+\/[\w.+-]+);base64,(.+)$/);
   if (!m) throw new Error('not a file');
-  if (m[1].startsWith('image/')) return sendImage(chatId, dataUrl, caption, 'photo');
+  if (m[1].startsWith('image/')) return sendImage(chatId, dataUrl, caption, 'photo', meta);
   if (channelOf(chatId) === 'linkedin') {
     const file = path.join(uploadsDir, `${Date.now()}-${filename.replace(/[^\w.-]+/g, '_')}`);
     fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
     return linkedin.chat(chatId).sendFile(file);
   }
   botMedia.add(chatId);
-  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(m[1], m[2], filename), { sendMediaAsDocument: true, ...(caption ? { caption } : {}) }), 'file');
+  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(m[1], m[2], filename), { sendMediaAsDocument: true, ...(caption ? { caption } : {}) }), 'file', meta);
 }
 
 /** The bot told a client something will be done: make it your task (once), so the promise is kept. */
@@ -1909,7 +1950,12 @@ async function ownerTask(chatId, person, task) {
   saveJson(paths.handled, handled);
   const tk = addTask(chatId, person.name, t);
   activity.log('client', `📝 To do for ${person.name}: ${t}`, { chatId });
-  await alert(chatId, person.name, `📝 *To do for ${person.name}:* ${t}\n_It's in *Your tasks* on the dashboard${tk.kind === 'photos' ? ', with their property photos ready to label and send' : ''}. Do it there and the bot sends it to them._`);
+  let details = '';
+  if (tk.kind === 'agents') {
+    const ag = await packAgents(chatId).catch(() => []);
+    details = ag.length ? `\n\n*Who to call:*\n${ag.map((a) => `Deal ${a.deal} · ${a.address || a.area}: ${a.agent || 'agent unknown'}${a.phone ? ` · ${a.phone}` : ''}${a.email ? ` · ${a.email}` : ''}`).join('\n')}\n\n*Ask for:* ${AGENT_QUESTIONS.join('; ')}` : '';
+  }
+  await alert(chatId, person.name, `📝 *To do for ${person.name}:* ${t}${details}\n\n_It's in *Your tasks* on the dashboard${tk.kind === 'photos' ? ', with their property photos ready to label and send' : tk.kind === 'agents' ? ', with each agent\'s details, what to ask, and space for their floorplans to send on' : ''}._`);
   await homebase.addTodo(`${person.name}: ${t}`).catch(() => {});
 }
 
@@ -2525,7 +2571,7 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
 
 /** Carry out one thing the owner asked for in plain English. Returns a short note of what happened. */
 /** Send a photo (data: URL) to a chat on WhatsApp or LinkedIn. */
-async function sendImage(chatId, dataUrl, caption = '', name = 'photo') {
+async function sendImage(chatId, dataUrl, caption = '', name = 'photo', meta = {}) {
   const m = String(dataUrl).match(/^data:(image\/[a-z+]+);base64,(.+)$/);
   if (!m) throw new Error('not a photo');
   const ext = m[1].split('/')[1].replace('jpeg', 'jpg');
@@ -2535,7 +2581,7 @@ async function sendImage(chatId, dataUrl, caption = '', name = 'photo') {
     return linkedin.chat(chatId).sendFile(file);
   }
   botMedia.add(chatId);
-  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(m[1], m[2], `${name}.${ext}`), caption ? { caption } : {}), 'photo');
+  return recordSent(chatId, await client.sendMessage(chatId, new MessageMedia(m[1], m[2], `${name}.${ext}`), caption ? { caption } : {}), 'photo', meta);
 }
 
 /** Photos of the deals in a client's latest pack (from the pack file), grouped by deal. */
@@ -2737,7 +2783,7 @@ async function runAction(a, ctx = {}) {
           const d = info[i] || {};
           const caption = `Deal ${i + 1}${a.label === 'address' && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`;
           for (const [j, img] of g.slice(0, 8).entries()) {
-            await sendImage(who.chatId, img, j === 0 ? caption : '', 'property');
+            await sendImage(who.chatId, img, j === 0 ? caption : '', 'property', { deal: i + 1, label: caption });
             sent++;
           }
         }
@@ -3274,12 +3320,14 @@ const dashboardApi = {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
     const info = await packDealInfoFull(t.chatId);
-    const groups = ((await safePackPhotos(t.chatId)) || []).map((photos, i) => {
+    const agents = t.kind === 'agents' ? await packAgents(t.chatId).catch(() => []) : [];
+    const allPhotos = (await safePackPhotos(t.chatId)) || [];
+    const groups = (t.kind === 'agents' ? info.map((_, i) => allPhotos[i] || []) : allPhotos).map((photos, i) => {
       const d = info[i] || {};
-      return { deal: i + 1, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
-    }).filter((g) => g.photos.length);
+      return { deal: i + 1, notes: t.notes?.[i + 1] || '', done: !!t.called?.[i + 1], agent: agents[i] || null, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
+    }).filter((g) => g.photos.length || t.kind === 'agents');
     const draft = (await writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history: await channelHistory(t.chatId, 15), instruction: `You're now doing what you said: ${t.text}. One short line to go with it (the files follow). No new promises.` }).catch(() => null)) || '';
-    return { task: t, groups, draft };
+    return { task: t, groups, draft, questions: t.kind === 'agents' ? AGENT_QUESTIONS : [] };
   },
   /** Do a task: send the message, each property's photos with its label, and any files you added. */
   async taskSend(id, body) {
@@ -3290,9 +3338,15 @@ const dashboardApi = {
     let sent = 0;
     if (String(body.message || '').trim()) await sendText(t.chatId, String(body.message).trim());
     for (const g of Array.isArray(body.groups) ? body.groups : []) {
+      const notes = String(g.notes || '').trim();
+      if (g.sendNotes && notes && !(g.photos || []).length && !(g.extra || []).length) {
+        await sendText(t.chatId, `${g.label}: ${notes}`);
+        sent++;
+      }
+      if (g.sendNotes && notes) g.label = `${g.label}\n${notes}`;
       const photos = [...(all[g.deal - 1] || []).filter((_, j) => (g.photos || []).includes(j)), ...(g.extra || []).map((f) => f.data)];
       for (const [j, data] of photos.entries()) {
-        await sendFileData(t.chatId, data, j === 0 ? String(g.label || '').slice(0, 200) : '', (g.extra || [])[j - (photos.length - (g.extra || []).length)]?.name || 'photo');
+        await sendFileData(t.chatId, data, j === 0 ? String(g.label || '').slice(0, 200) : '', (g.extra || [])[j - (photos.length - (g.extra || []).length)]?.name || 'photo', { deal: g.deal, label: g.label });
         sent++;
       }
     }
@@ -3309,6 +3363,15 @@ const dashboardApi = {
     if (!leads[chatId] && !String(chatId).includes('@') && !String(chatId).startsWith('li:')) throw new HttpError(404, 'Pick a client.');
     if (!String(text || '').trim()) throw new HttpError(400, 'Write the task.');
     addTask(chatId, leads[chatId]?.name || chatId, String(text).trim().slice(0, 300));
+    return { ok: true };
+  },
+  /** Save what the agents told you (room sizes etc.) and who you've called, without sending anything. */
+  taskNotes(id, notes, called) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    t.notes = { ...(t.notes || {}), ...(notes && typeof notes === 'object' ? notes : {}) };
+    t.called = { ...(t.called || {}), ...(called && typeof called === 'object' ? called : {}) };
+    saveTasks();
     return { ok: true };
   },
   taskDone(id) {

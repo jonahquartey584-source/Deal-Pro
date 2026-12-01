@@ -117,6 +117,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/learn-clients': () => bot.learnClients(),
           '/api/tasks/send': () => bot.taskSend(String(body.id || ''), body),
           '/api/tasks/done': () => bot.taskDone(String(body.id || '')),
+          '/api/tasks/notes': () => bot.taskNotes(String(body.id || ''), body.notes, body.called),
           '/api/tasks/add': () => bot.taskAdd(String(body.chatId || ''), body.text),
           '/api/drive-folder': () => bot.driveFolder(String(body.chatId || ''), !!body.send),
           '/api/events/add': () => bot.addEvent(body),

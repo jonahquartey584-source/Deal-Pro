@@ -177,6 +177,12 @@ export async function readDealAddresses({ config, text }) {
   return res?.deals || [];
 }
 
+/** Who is letting/selling a property, from the text of its listing page: { agent, branch, phone, email }. */
+export async function readAgentContact({ config, text }) {
+  const schema = { type: 'object', properties: { agent: { type: 'string' }, branch: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } }, required: ['agent', 'branch', 'phone', 'email'], additionalProperties: false };
+  return ask({ config, tier: 'light', system: 'You read property listing pages.', prompt: `From this property listing page, give the estate/letting agent marketing it: agent (company name), branch (town/branch), phone (the branch's UK phone number), email (only if shown). Empty strings for anything not on the page. Never guess.\n\n${String(text).slice(0, 30000)}`, schema, maxTokens: 500 }).catch(() => null);
+}
+
 /** A tiny test question (for diagnostics). */
 export const askQuick = (config) => ask({ config, system: 'Answer with the single word OK.', prompt: 'Say OK', tier: 'light' });
 
@@ -423,6 +429,7 @@ ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 (Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. You can explain how the sourcing fee works (see the facts), but never negotiate or agree a price, fee or terms yourself.)
 (Questions about how the sourcing fee works, or what commission someone gets for introducing a buyer, are NOT a reason to hold: answer them from the facts and from how the owner answered before. Only hold if they try to negotiate a different figure. A question the owner has already answered (see the memory below) is never a reason to hold.)
 ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
+Answer EXACTLY what they asked, using what you know (deal packs, the photos you sent and which property each belongs to): e.g. "which one is this for?" about photos = say which property, by deal number and area. Don't send or offer more than they asked for.
 NEVER promise something will be done "now", "today" or "by end of day", and never repeat a promise already made in this chat: you can't send files later yourself. If they ask for something (more photos, labels, floorplans, documents), say briefly that ${config.ownerName} will get it over to them, and put the task in ownerTask. If they only acknowledge ("okay, look forward to it"), use action "none".
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
@@ -441,7 +448,8 @@ ${transcript}
 
 Decide what ME does with the latest message(s) from THEM.`;
 
-  return ask({ config, system, prompt, schema: REPLY_SCHEMA, maxTokens: 4000 });
+  // Replies to clients think it through a little (cheap model, medium effort), so they follow the conversation.
+  return ask({ config, system, prompt, schema: REPLY_SCHEMA, maxTokens: 4000, effort: config.ai?.replyEffort || 'medium' });
 }
 
 /** Summarise a batch of messages into a short digest for the owner. */

@@ -1071,7 +1071,7 @@ function renderTasks() {
   if (sel && !sel.matches(':focus')) sel.innerHTML = (S?.clients || []).map((c) => `<option value="${esc(c.chatId)}">${esc(c.name)}</option>`).join('');
   if (openTask && !list.some((t) => t.id === openTask.id)) openTask = null;
   if (openTask) return; // don't redraw while you're working on one
-  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span><div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : 'Open'}</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
+  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span><div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
     : '<div class="panel"><div class="empty">Nothing to do. When the bot tells a client you\'ll send them something, it shows up here with what you need.</div></div>';
 }
 async function openTaskTools(id) {
@@ -1081,6 +1081,21 @@ async function openTaskTools(id) {
     const data = await api(`/api/task?id=${encodeURIComponent(id)}`);
     openTask = { id, data, extra: {}, files: [] };
     const g = data.groups;
+    const agentsTask = data.task.kind === 'agents';
+    if (agentsTask) {
+      box.innerHTML = `<div style="margin-top:10px">
+        <div class="small muted" style="margin-bottom:8px"><b>What to ask each agent:</b><ul style="margin:4px 0 0 18px;padding:0">${data.questions.map((q) => `<li>${esc(q)}</li>`).join('')}</ul></div>
+        ${g.map((x, i) => `<div class="tgroup"><div class="row" style="gap:8px;flex-wrap:wrap"><label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" data-called="${x.deal}" ${x.done ? 'checked' : ''} style="width:auto"> <b>Deal ${x.deal}</b></label><span>${esc(x.address || x.area)}</span><span class="small muted">${esc(x.title)}</span><div class="spacer"></div>${x.url ? `<a class="btn small" href="${esc(x.url)}" target="_blank" rel="noopener">Listing</a>` : ''}</div>
+          <div style="margin:6px 0">${x.agent?.agent ? `<b>${esc(x.agent.agent)}</b>${x.agent.branch ? ` <span class="muted">${esc(x.agent.branch)}</span>` : ''}` : '<span class="muted">Agent not found on the listing: open it to check</span>'}
+            ${x.agent?.phone ? ` · <a href="tel:${esc(x.agent.phone.replace(/\s+/g, ''))}">📞 ${esc(x.agent.phone)}</a>` : ''}${x.agent?.email ? ` · <a href="mailto:${esc(x.agent.email)}?subject=${encodeURIComponent(`${x.address || x.area}: floorplan and room sizes`)}">✉️ ${esc(x.agent.email)}</a>` : ''}</div>
+          <textarea data-notes="${x.deal}" rows="2" placeholder="What they said: room sizes, floorplan, licence, availability…">${esc(x.notes)}</textarea>
+          <input type="hidden" data-label="${i}" value="${esc(x.label)}">
+          <div class="row" style="margin-top:6px;gap:8px"><label class="btn small" style="cursor:pointer">+ Add floorplan / photos<input type="file" accept="image/*,application/pdf" multiple data-extra="${i}" style="display:none"></label><span class="small muted" data-extra-n="${i}"></span><label class="small" style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" data-sendnotes="${i}" style="width:auto"> send my notes to the client</label></div></div>`).join('')}
+        <label class="small muted">Message to ${esc(data.task.name)}</label>
+        <textarea data-msg rows="2">${esc(data.draft)}</textarea>
+        <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><button class="btn" data-task-save>Save notes</button><div class="spacer"></div><button class="btn" data-task-cancel>Close</button><button class="btn primary" data-task-send>Send floorplans to ${esc(data.task.name)}</button></div></div>`;
+      return;
+    }
     box.innerHTML = `<div style="margin-top:10px">
       ${g.length ? `<div class="small muted" style="margin-bottom:8px"><b>How to label:</b> each property's label is filled in from its deal pack${g.some((x) => x.address) ? ' (address from the full details)' : ' (deal number and area)'}. Open the listing to check the photos belong to it, untick any that don't, edit the label if needed, and add floorplans or extra photos. The label goes on the first photo of each property.</div>` +
         g.map((x, i) => `<div class="tgroup"><div class="row" style="gap:8px;flex-wrap:wrap"><b>Deal ${x.deal}</b><span class="small muted">${esc(x.title)}</span><div class="spacer"></div>${x.url ? `<a class="btn small" href="${esc(x.url)}" target="_blank" rel="noopener">Open listing</a>` : ''}</div>
@@ -1114,9 +1129,16 @@ $('#taskList').addEventListener('click', async (e) => {
   if (o) { if (openTask) { openTask = null; renderTasks(); } return openTaskTools(o.dataset.taskOpen); }
   if (d) { try { await api('/api/tasks/done', { id: d.dataset.taskDone }); openTask = null; toast('Done'); refresh(); } catch (err) { toast(err.message); } return; }
   if (e.target.closest('[data-task-cancel]')) { openTask = null; renderTasks(); return; }
+  if (e.target.closest('[data-task-save]') && openTask) {
+    const notes = {}, called = {};
+    document.querySelectorAll('[data-notes]').forEach((el) => (notes[el.dataset.notes] = el.value));
+    document.querySelectorAll('[data-called]').forEach((el) => (called[el.dataset.called] = el.checked));
+    try { await api('/api/tasks/notes', { id: openTask.id, notes, called }); toast('Saved'); } catch (err) { toast(err.message); }
+    return;
+  }
   const s = e.target.closest('[data-task-send]');
   if (s && openTask) {
-    const g = openTask.data.groups.map((x, i) => ({ deal: x.deal, label: document.querySelector(`[data-label="${i}"]`).value, photos: x.photos.map((_, j) => j).filter((j) => document.querySelector(`[data-pick="${i}:${j}"]`).checked), extra: openTask.extra[i] || [] }));
+    const g = openTask.data.groups.map((x, i) => ({ deal: x.deal, label: document.querySelector(`[data-label="${i}"]`).value, photos: x.photos.map((_, j) => j).filter((j) => document.querySelector(`[data-pick="${i}:${j}"]`)?.checked), extra: openTask.extra[i] || [], notes: document.querySelector(`[data-notes="${x.deal}"]`)?.value || '', sendNotes: !!document.querySelector(`[data-sendnotes="${i}"]`)?.checked }));
     s.disabled = true; s.textContent = 'Sending…';
     try {
       const r = await api('/api/tasks/send', { id: openTask.id, message: document.querySelector('[data-msg]').value, groups: g, files: openTask.files });
