@@ -88,7 +88,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 8) return;
+  if (v >= 9) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -120,7 +120,11 @@ function migrateConfig() {
     config.broker.maxSearchesPerDay ??= 6;
     if ((config.broker.dealsPerPack ?? 4) > 4) config.broker.dealsPerPack = 4;
   }
-  config.configVersion = 8;
+  if (v < 9 && config.broker && !config.broker.sourcingFee) {
+    // How the sourcing fee works, so the bot can answer "how does your fee work?".
+    config.broker.sourcingFee = "1-2% of the purchase price of the property. For rental / rent-to-rent deals it's a flat fee of £1,000-£2,000.";
+  }
+  config.configVersion = 9;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -287,6 +291,10 @@ let keyAlertAt = 0;
 const rand = ([min, max]) => (min + Math.random() * (max - min)) * 1000;
 
 function describe(msg) {
+  if (['ptt', 'audio'].includes(msg.type)) {
+    const said = handled[`vn:${msg.id?._serialized}`];
+    if (said) return `[sent a voice note, which says:] ${said}`;
+  }
   const text = textOf(msg);
   if (text) return text;
   const kinds = { image: 'a photo', video: 'a video', ptt: 'a voice note', audio: 'audio', document: 'a document', sticker: 'a sticker', location: 'a location', vcard: 'a contact' };
@@ -1664,6 +1672,46 @@ async function contractCheck(chatId, person, result, recent, lastInId) {
   if (L?.contactId) await homebase.logActivity(L.contactId, headline.replace(/\*/g, ''), 'note').catch(() => {});
 }
 
+/** Answer a chat now (you asked): reads it, replies, and says what was actually sent or why not. */
+async function answerNow(chatId, whoName) {
+  const who = { chatId, name: whoName };
+  // Answer it properly now: forget any draft or "already handled" mark for their latest message.
+  delete handled[who.chatId];
+  for (const t of alertsByNo.values()) if (t.chatId === who.chatId && !t.handled) Object.assign(t, { handled: true, superseded: true });
+  saveAlerts();
+  const chat = await getChat(who.chatId);
+  const contact = await within(10_000, chat.getContact(), null);
+  clearTimeout(pending.get(who.chatId));
+  pending.delete(who.chatId);
+  delete schedule[who.chatId];
+  for (let i = 0; i < 90 && replying.has(who.chatId); i++) await sleep(1000);
+  const person = { name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false, forced: true, channel: channelOf(who.chatId) };
+  const started = Date.now();
+  replying.add(who.chatId);
+  try {
+    await handleChat(chat, person);
+  } finally {
+    replying.delete(who.chatId);
+  }
+  // Say what actually happened, not what was meant to happen.
+  const out = await replyOutcome(who.chatId, { ...person, name: who.name }, started);
+  if (out.sent) return out.text.replace(/^✓ /, 'replied to ');
+  throw new Error(`I didn't send anything to ${who.name}: ${person.outcome || "the AI didn't produce a reply (check the Activity log)"}.`);
+}
+
+/** You said what a voice note says: remember it with the message, then answer them properly. */
+async function voiceNoteSaid(target, text) {
+  const ids = target.voiceNote || [];
+  ids.forEach((id, i) => (handled[`vn:${id}`] = i === ids.length - 1 ? text : '(see the next voice note)'));
+  target.handled = true;
+  saveAlerts();
+  waitingOnYou.delete(target.chatId);
+  saveJson(paths.handled, handled);
+  activity.log('client', `🎤 You said ${target.name}'s voice note says: "${clip(text, 120)}"`, { chatId: target.chatId });
+  const out = await answerNow(target.chatId, target.name).catch((err) => `⚠️ ${err.message}`);
+  return tellMe(out.startsWith('⚠️') ? out : `✓ ${out}`);
+}
+
 /** What really happened in a chat since `started`: the words sent, or why nothing was sent. */
 async function replyOutcome(chatId, person, started) {
   const chat = await getChat(chatId).catch(() => null);
@@ -1813,6 +1861,28 @@ async function handleChat(chat, person) {
 
   // Let the AI reply as you, or hold.
   const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) })).filter((m) => !m.text.startsWith(BOT_TAG));
+
+  // Voice notes: the bot can't listen, so it waits for you to say what it says (swipe-reply to the alert).
+  {
+    const since = recent.length - [...recent].reverse().findIndex((m) => m.fromMe);
+    const fresh = recent.slice(since > recent.length ? 0 : since).filter((m) => !m.fromMe && ['ptt', 'audio'].includes(m.type) && handled[`vn:${m.id?._serialized}`] === undefined);
+    if (fresh.length) {
+      const lastVn = fresh.at(-1).id?._serialized;
+      person.outcome = 'they sent a voice note: tell me what it says (swipe-reply to the alert) and I will answer';
+      handled[chatId] = null; // answered properly once you say what it says
+      saveJson(paths.handled, handled);
+      if (handled[`vnask:${chatId}`] !== lastVn) {
+        handled[`vnask:${chatId}`] = lastVn;
+        saveJson(paths.handled, handled);
+        waitingOnYou.set(chatId, Date.now());
+        waitingReason.set(chatId, 'voice note: tell me what it says');
+        const textToo = theirNew.filter((t) => !/^\[sent (a voice note|audio)/.test(t));
+        activity.log('client', `🎤 ${person.name} sent a voice note: waiting for you to say what it says`, { chatId });
+        await alert(chatId, person.name, `🎤 *${person.name} sent ${fresh.length > 1 ? `${fresh.length} voice notes` : 'a voice note'}*${textToo.length ? `\nAlso wrote: "${clip(textToo.join(' / '), 200)}"` : ''}\n\nListen to it, then *swipe-reply to this* with what it says (e.g. "asking if the Coventry one is still available") and I'll answer them. I won't reply until you do.`, null, { voiceNote: fresh.map((m) => m.id?._serialized) });
+      }
+      return;
+    }
+  }
 
   // Only deal sourcing and Deal Pro: anything else (friends, family, other business) is left for you.
   const known = leads[chatId] || prospect || handled[`topic:${chatId}`] === 'yes' || network.get(chatId);
@@ -1998,7 +2068,7 @@ async function onControl(msg) {
     const quoted = await msg.getQuotedMessage().catch(() => null);
     const target = alerts.get(quoted?.id?._serialized);
     // A straight answer to an alert or draft: ✅, or the words to send.
-    if (target && !target.handled && (APPROVE.test(body) || !looksLikeInstruction(body))) return answer(target, body);
+    if (target && !target.handled && (target.voiceNote || APPROVE.test(body) || !looksLikeInstruction(body))) return answer(target, body);
     quotedText = target ? `[alert ${target.n} about ${target.name}] ${clip(quoted.body || '', 800)}` : clip(quoted?.body || '', 800);
   }
   const cmds = body.match(/![a-z]+(?:[^!]*)/gi);
@@ -2231,28 +2301,27 @@ async function runAction(a, ctx = {}) {
       const msgs = await within(20_000, (await getChat(who.chatId)).fetchMessages({ limit: 10 }), []);
       if (!msgs.length) throw new Error(`I couldn't read ${who.name}'s chat.`);
       if (msgs.at(-1).fromMe) return `${who.name}: the last message there is already yours, nothing to answer`;
-      // Answer it properly now: forget any draft or "already handled" mark for their latest message.
-      delete handled[who.chatId];
-      for (const t of alertsByNo.values()) if (t.chatId === who.chatId && !t.handled) Object.assign(t, { handled: true, superseded: true });
-      saveAlerts();
-      const chat = await getChat(who.chatId);
-      const contact = await within(10_000, chat.getContact(), null);
-      clearTimeout(pending.get(who.chatId));
-      pending.delete(who.chatId);
-      delete schedule[who.chatId];
-      for (let i = 0; i < 90 && replying.has(who.chatId); i++) await sleep(1000);
-      const person = { name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false, forced: true, channel: channelOf(who.chatId) };
-      const started = Date.now();
-      replying.add(who.chatId);
-      try {
-        await handleChat(chat, person);
-      } finally {
-        replying.delete(who.chatId);
+      return answerNow(who.chatId, who.name);
+    }
+    case 'voice_note': {
+      // "Raul's voice note says …": the same as swipe-replying to the voice-note alert.
+      const who = await findChat(a.person);
+      if (!who) throw new Error(`I couldn't find ${a.person}.`);
+      if (!a.text) throw new Error('Tell me what the voice note says.');
+      let target = [...alertsByNo.values()].reverse().find((t) => t.chatId === who.chatId && t.voiceNote && !t.handled);
+      if (!target) {
+        const msgs = await within(20_000, (await getChat(who.chatId)).fetchMessages({ limit: 20 }), []);
+        const vn = [...msgs].reverse().find((m) => !m.fromMe && ['ptt', 'audio'].includes(m.type));
+        if (!vn) throw new Error(`I can't see a voice note from ${who.name}.`);
+        target = { chatId: who.chatId, name: who.name, voiceNote: [vn.id._serialized] };
       }
-      // Say what actually happened, not what was meant to happen.
-      const out = await replyOutcome(who.chatId, { ...person, name: who.name }, started);
-      if (out.sent) return out.text.replace(/^✓ /, 'replied to ');
-      throw new Error(`I didn't send anything to ${who.name}: ${person.outcome || "the AI didn't produce a reply (check the Activity log)"}.`);
+      const said = target.voiceNote;
+      target.voiceNote.forEach((id, i) => (handled[`vn:${id}`] = i === said.length - 1 ? a.text : '(see the next voice note)'));
+      target.handled = true;
+      saveAlerts();
+      waitingOnYou.delete(who.chatId);
+      saveJson(paths.handled, handled);
+      return answerNow(who.chatId, who.name);
     }
     case 'remember': {
       const who = a.person ? await findChat(a.person) : null;
@@ -2434,6 +2503,7 @@ async function answer(target, rawText) {
   if (!text) return;
   if (target.handled) return tellMe(target.superseded ? `${target.name} has sent more since — reply to the newer draft instead.` : `That one for ${target.name} has already been dealt with.`);
   if (target.sending) return tellMe(`#${target.n} for ${target.name} is being sent already.`);
+  if (target.voiceNote) return voiceNoteSaid(target, text);
   target.sending = true; // approving twice at once (dashboard + Qp Homebase) can't send it twice
   const approved = target.draft?.length && APPROVE.test(text);
   const toSend = approved ? target.draft : [text];

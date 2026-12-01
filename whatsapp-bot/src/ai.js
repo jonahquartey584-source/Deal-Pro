@@ -191,6 +191,10 @@ export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s plat
 - Results are decision support: users should still verify legal, planning, licensing and financial information themselves.`;
 
 export function businessFacts(config) {
+  const fee = config.broker?.sourcingFee ? `\n- HOW THE SOURCING FEE WORKS (explain it simply when they ask how the fee works or what it costs; never negotiate it or agree a different figure: ${config.ownerName || 'the owner'} confirms the exact fee): ${config.broker.sourcingFee}` : '';
+  return baseFacts(config) + fee;
+}
+function baseFacts(config) {
   if (config.businessFacts === false) return '';
   if (Array.isArray(config.businessFacts)) return config.businessFacts.map((f) => `- ${f}`).join('\n');
   if (typeof config.businessFacts === 'string' && config.businessFacts.trim()) return config.businessFacts.trim();
@@ -339,7 +343,7 @@ Hold instead of replying (action "hold") when the message needs the real ${confi
 ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 - anything you'd have to guess or make up: facts about your life, where you are, your plans, what you think about something you haven't discussed before
 - anything where a wrong answer would cause a problem
-(Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. Never agree a price, fee or terms yourself.)
+(Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. You can explain how the sourcing fee works (see the facts), but never negotiate or agree a price, fee or terms yourself.)
 ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
@@ -498,11 +502,11 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
-          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals or ready). Otherwise empty.' },
+          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals or ready). voice_note: what the voice note says. Otherwise empty.' },
           exact: { type: 'boolean', description: 'message_person: true if text is the exact wording to send, false if it should be written in the owner\'s style.' },
         },
         required: ['type', 'n', 'person', 'text', 'exact'],
@@ -535,6 +539,7 @@ What the actions do:
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).
 - message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.
 - search_deals: run a new Claude deal search for that client now.
+- voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
 - set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet) or "ready" (wants to proceed). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
 - relearn: relearn the owner's texting style. digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
