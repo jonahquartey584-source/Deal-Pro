@@ -1844,6 +1844,19 @@ async function voiceNoteSaid(target, text) {
   return tellMe(out.startsWith('⚠️') ? out : `✓ ${out}`);
 }
 
+/** The bot told a client something will be done: make it your task (once), so the promise is kept. */
+async function ownerTask(chatId, person, task) {
+  const key = `task:${chatId}`;
+  const t = String(task).trim();
+  const prev = handled[key];
+  if (!t || (prev && Date.now() - prev.at < 3 * 86_400_000 && normText(prev.t).slice(0, 40) === normText(t).slice(0, 40))) return;
+  handled[key] = { t, at: Date.now() };
+  saveJson(paths.handled, handled);
+  activity.log('client', `📝 To do for ${person.name}: ${t}`, { chatId });
+  await alert(chatId, person.name, `📝 *To do for ${person.name}:* ${t}\n_The bot told them you'll sort it. Tell me here if I can do it (e.g. "send Elena the photos labelled by address")._`);
+  await homebase.addTodo(`${person.name}: ${t}`).catch(() => {});
+}
+
 /** What really happened in a chat since `started`: the words sent, or why nothing was sent. */
 async function replyOutcome(chatId, person, started) {
   const chat = await getChat(chatId).catch(() => null);
@@ -2088,6 +2101,12 @@ async function handleChat(chat, person) {
     return;
   }
 
+  if (result?.action === 'none' && !person.forced && !person.ownerAsked) {
+    person.outcome = 'their last message only acknowledged things, so no reply was needed';
+    console.log(`${person.name}: no reply needed`);
+    return;
+  }
+  if (result?.ownerTask) await ownerTask(chatId, person, result.ownerTask).catch(() => {});
   if (result?.action === 'notify' && approvalOnly) {
     return askApproval(chatId, person, result.suggestedReply ? { ...result, action: 'reply', messages: [result.suggestedReply] } : result, recent, latest, `${result.topic}: ${result.about}`);
   }
@@ -2339,6 +2358,7 @@ async function mentionedContext(text, follow = false) {
   return out.join('\n\n');
 }
 
+let pendingSend = null; // something you're asked to OK before it goes to a client
 async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', images = [] } = {}) {
   // Photos you attached are kept (to show in the chat and to send on if you ask).
   const saved = images.slice(0, 6).map((url, i) => {
@@ -2354,6 +2374,25 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
     logChat('bot', msg, via);
     return reply(msg);
   };
+  // Something waiting for your OK ("yes" sends it; anything else cancels it and is read as a new message).
+  if (pendingSend && Date.now() - pendingSend.at < 30 * 60_000) {
+    const p = pendingSend;
+    pendingSend = null;
+    if (/^(y|yes|yeah|yep|yup|send|send it|send them|go|go ahead|do it|ok|okay|confirm(ed)?|correct|👍|✅)\W*$/i.test(text.trim())) {
+      const out = [];
+      for (const a of p.actions) {
+        try {
+          out.push(`✓ ${await runAction(a, { images: p.images })}`);
+        } catch (err) {
+          out.push(`⚠️ ${err.message}`);
+        }
+      }
+      activity.log('system', `You confirmed: ${out.join('; ')}`);
+      return say(out.join('\n'));
+    }
+    if (/^(n|no|nope|cancel|stop|don'?t|leave it)\W*$/i.test(text.trim())) return say('Cancelled. Nothing was sent.');
+  }
+  pendingSend = null;
   // Simple commands are done straight away; anything else goes to OpenAI.
   let res = quoted || images.length ? null : localIntent(text);
   let note = '';
@@ -2379,6 +2418,33 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
     res.actions = res.actions.filter((a) => !approvals.has(a.type));
     note += '\n\n(I left the drafts alone: say "approve 12" or "send Mei\'s draft" when you want one sent.)';
   }
+  // Anything that sends something to a client waits for your "yes" first, with exactly what will go out.
+  const SENDS = new Set(['send_attached_photos', 'send_property_photos', 'message_person', 'send_full_details']);
+  const sends = (res.actions || []).filter((a) => SENDS.has(a.type) || (a.type === 'drive_folder' && a.exact));
+  if (sends.length && config.chat?.confirmBeforeSending !== false) {
+    const lines = [];
+    for (const a of sends) {
+      const who = a.person ? await findChat(a.person).catch(() => null) : null;
+      const name = who?.name || a.person || 'them';
+      if (a.type === 'message_person') {
+        if (!a.exact && who) {
+          a.text = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 20), instruction: a.text }).catch(() => null)) || a.text;
+          a.exact = true; // what you approve is exactly what is sent
+        }
+        lines.push(`• Message to ${name}: "${a.text}"`);
+      } else if (a.type === 'send_attached_photos') lines.push(`• Send ${name} the ${images.length} photo(s) you attached${a.text ? `, captioned "${a.text}"` : ''}`);
+      else if (a.type === 'send_property_photos') {
+        const groups = who ? packPhotos(who.chatId) || [] : [];
+        const info = who ? packDealInfo(who.chatId) : [];
+        const n = a.n ? groups[a.n - 1]?.length || 0 : groups.flat().length;
+        lines.push(`• Send ${name} ${n} photo(s) of ${a.n ? `deal ${a.n}` : 'the properties'} from their pack${a.label === 'address' ? `, each property labelled with its address${info.some((d) => d.address) ? `:\n${info.map((d, i) => (a.n && i !== a.n - 1 ? '' : `   Deal ${i + 1}: ${d.address || d.area}`)).filter(Boolean).join('\n')}` : ' (no addresses found: deal numbers instead)'}` : a.label === 'number' ? ', labelled Deal 1, Deal 2…' : ''}`);
+      } else if (a.type === 'send_full_details') lines.push(`• Send ${name} the full details (addresses, listings, evidence) of their deal pack`);
+      else if (a.type === 'drive_folder') lines.push(`• Make a Google Drive folder for ${name} and send them the link`);
+    }
+    pendingSend = { actions: res.actions, images: images.slice(0, 6), at: Date.now() };
+    res.actions = [];
+    return say(`${res.reply ? `${res.reply}\n\n` : ''}Before I send anything:\n${lines.join('\n')}\n\nReply *yes* to send, or tell me what to change.`);
+  }
   const done = [];
   for (const a of res.actions || []) {
     try {
@@ -2393,8 +2459,8 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
   const did = done.filter((d) => !d.startsWith('⚠️'));
   const failed = done.filter((d) => d.startsWith('⚠️'));
   // If everything it tried failed, don't show "On it…": just say what went wrong.
-  // When something was done, only the facts are shown (what was actually done or why not), never the AI's own claim.
-  const lines = [(res.actions || []).length ? '' : res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...failed].filter(Boolean);
+  // Your question is always answered; only if everything it tried failed is its own claim left out.
+  const lines = [failed.length && !did.length ? '' : res.reply, did.length ? `✓ ${did.join('\n✓ ')}` : '', ...failed].filter(Boolean);
   return say((lines.join('\n') || 'Done.') + note);
 }
 
@@ -2414,6 +2480,20 @@ async function sendImage(chatId, dataUrl, caption = '', name = 'photo') {
 }
 
 /** Photos of the deals in a client's latest pack (from the pack file), grouped by deal. */
+/** Each deal in a client's latest pack: its area and (from the full details) its address. */
+function packDealInfo(chatId) {
+  const L = leads[chatId];
+  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  const out = (pack?.deals || []).map((d) => ({ area: d.area || '', title: d.title || '' }));
+  const full = pack?.files?.full && path.join(paths.packsDir, pack.files.full);
+  if (full && fs.existsSync(full)) {
+    fs.readFileSync(full, 'utf8').split('class="acts"').forEach((part, i) => {
+      const m = part.match(/📍<\/span><span>([^<]+)<\/span>/);
+      if (m && out[i]) out[i].address = m[1].replace(/&amp;/g, '&').replace(/&#39;/g, "'").trim();
+    });
+  }
+  return out;
+}
 function packPhotos(chatId) {
   const L = leads[chatId];
   const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
@@ -2530,6 +2610,24 @@ async function runAction(a, ctx = {}) {
       if (!who) throw new Error(`I couldn't find ${a.person}.`);
       const groups = packPhotos(who.chatId);
       if (!groups?.some((g) => g.length)) throw new Error(`I don't have photos from a deal pack for ${who.name}.`);
+      if (a.label && a.label !== 'none') {
+        // One caption per property: its deal number and area, or its address (from the full details).
+        const info = packDealInfo(who.chatId);
+        let sent = 0;
+        const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them the photos of ${a.n ? `deal ${a.n}` : 'each property'} from their deal pack, labelled with ${a.label === 'address' ? 'the address' : 'the deal number'}. One short line, no promises.` }).catch(() => null)) || 'here are the photos, labelled';
+        await sendText(who.chatId, note);
+        for (const [i, g] of groups.entries()) {
+          if (a.n && i !== a.n - 1) continue;
+          const d = info[i] || {};
+          const caption = `Deal ${i + 1}${a.label === 'address' && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`;
+          for (const [j, img] of g.slice(0, 8).entries()) {
+            await sendImage(who.chatId, img, j === 0 ? caption : '', 'property');
+            sent++;
+          }
+        }
+        if (a.label === 'address' && !info.some((d) => d.address)) return `sent ${who.name} ${sent} photo(s) labelled by deal number (I couldn't find the addresses in their pack)`;
+        return `sent ${who.name} ${sent} photo(s), each property labelled with its ${a.label === 'address' ? 'address' : 'deal number'}`;
+      }
       const pick = a.n && groups[a.n - 1]?.length ? groups[a.n - 1] : groups.flat();
       const photos = pick.slice(0, 6);
       const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them ${photos.length} more photos of ${a.n ? `deal ${a.n}` : 'the properties'} from their deal pack. One short line.` }).catch(() => null)) || 'here are some more photos';

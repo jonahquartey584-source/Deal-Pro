@@ -227,7 +227,8 @@ const LEAD_FIELDS = ['lookingFor', 'strategy', 'areas', 'budget', 'timeline', 'f
 const REPLY_SCHEMA = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['reply', 'hold', 'notify'] },
+    action: { type: 'string', enum: ['reply', 'hold', 'notify', 'none'], description: '"none" = no reply needed: their latest message only acknowledges or closes the conversation ("ok thanks", "look forward to it", a thumbs up) and nothing is waiting on you.' },
+    ownerTask: { type: 'string', description: 'If your reply says something will be done (send photos, floorplans, documents, labelled pictures, check with the agent…), the task for the owner to do, in a few words (e.g. "send Elena the photos labelled with each address"). Otherwise empty.' },
     messages: {
       type: 'array',
       items: { type: 'string' },
@@ -335,7 +336,7 @@ const REPLY_SCHEMA = {
     },
     contractAbout: { type: 'string', description: 'For they_sent / time_to_send: which document and for what, in a few words (e.g. "signed NDA for the Coventry HMO", "wants the sourcing agreement for deal 2"). Otherwise empty.' },
   },
-  required: ['action', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout', 'booking'],
+  required: ['action', 'ownerTask', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout', 'booking'],
   additionalProperties: false,
 };
 
@@ -380,6 +381,7 @@ ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 (Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. You can explain how the sourcing fee works (see the facts), but never negotiate or agree a price, fee or terms yourself.)
 (Questions about how the sourcing fee works, or what commission someone gets for introducing a buyer, are NOT a reason to hold: answer them from the facts and from how the owner answered before. Only hold if they try to negotiate a different figure. A question the owner has already answered (see the memory below) is never a reason to hold.)
 ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
+NEVER promise something will be done "now", "today" or "by end of day", and never repeat a promise already made in this chat: you can't send files later yourself. If they ask for something (more photos, labels, floorplans, documents), say briefly that ${config.ownerName} will get it over to them, and put the task in ownerTask. If they only acknowledge ("okay, look forward to it"), use action "none".
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `
 BE A PROBLEM SOLVER. When they bring a problem or a question, try to actually solve it, like an experienced UK property professional would: finance and mortgages, bridging, refurbishment costs and timelines, HMO licensing and Article 4, planning, leases, stamp duty, yields and numbers, finding tenants or buyers, legal steps, strategy. Give clear, practical, correct next steps in ${config.ownerName}'s texting style (short, not an essay). Ask a quick question if you need one detail to help properly. Never invent facts, figures or specific companies; say what to check. If what they need is a person (an investor, funding, a JV partner, a buyer), say you might know someone and you'll check: never name anyone or share anyone's details.` : ''}
@@ -543,8 +545,9 @@ const CONTROL_SCHEMA = {
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
           text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals, ready or agreement). voice_note: what the voice note says. Otherwise empty.' },
           exact: { type: 'boolean', description: 'message_person: true if text is the exact wording to send, false if it should be written in the owner\'s style.' },
+          label: { type: 'string', enum: ['none', 'number', 'address'], description: 'send_property_photos: caption each property\'s photos with its deal number and area ("number"), or with its full address ("address", only if the owner asks for addresses). "none" otherwise.' },
         },
-        required: ['type', 'n', 'person', 'text', 'exact'],
+        required: ['type', 'n', 'person', 'text', 'exact', 'label'],
         additionalProperties: false,
       },
     },
@@ -563,8 +566,8 @@ export async function controlAssistant({ config, message, quoted, state, history
 What the actions do:
 - pause / resume: stop / restart all automatic replies. "resume" also catches up on anything missed.
 - answer_chat: make the bot open that person's chat, read the conversation and reply to their latest message(s) right now, in the owner's style ("respond to Mei", "reply to +44 7404 942574", "answer the unknown user"). One action per person. "person" = their name or number exactly as the owner wrote it.
-- send_attached_photos: send the photo(s) the owner attached to this message to "person" (text = an optional caption, exact words).
-- send_property_photos: send "person" more photos of the properties from their latest deal pack (n = deal number if they name one, else 0), with a short note in the owner's style.
+- send_attached_photos: send the photo(s) the owner attached to this message to "person" (text = an optional caption, exact words). ONLY when the owner clearly says to send the attached photo(s) to someone. A screenshot of a chat is the owner showing you something: NEVER send it to anyone.
+- send_property_photos: send "person" the photos of the properties from their latest deal pack (n = deal number if they name one, else 0), with a short note in the owner's style. label = "address" to caption each property's photos with its address ("labelled by address"), "number" for deal number and area, else "none".
 - remember: save something to always keep in mind. person = who it's about (empty for a general rule, e.g. "always mention Deal Pro to agents"); text = the fact or rule, written clearly.
 - forget: stop following a saved rule or fact; text = words from it.
 - To answer whether deals are "direct to landlord": use where each deal is listed (shown in the state). openrent.co.uk listings are always direct from the landlord; spareroom.co.uk is often a landlord (check the listing); Rightmove, Zoopla, OnTheMarket and agents' own sites are through an agent. Say which is which, and that the listing link confirms it. To tell a client, use message_person.
@@ -580,6 +583,7 @@ What the actions do:
 - relearn: re-read the owner's client chats and learn how they reply to clients ("learn from my clients", "update yourself", "go through how I respond and adapt"). digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
 Do EXACTLY what ${config.ownerName} asks: every part of it, nothing more. "Respond to everyone", "reply to all", "run messages", "go through my chats and answer" = catch_up. "Respond to this person" with a screenshot = answer_chat with the number or name read from the screenshot. If none of the actions can do what they ask, say plainly that you can't do that yet and what they can do instead.
+Talk like a normal chat: if they ask a question ("is it possible to…?", "can you…?"), answer it plainly in reply (yes/no and how), and only add actions they actually asked for. Anything that sends something to a client is shown to the owner for a "yes" before it goes, so describe it in reply as what you're about to send, not as done. What was actually done is added under your reply automatically, so don't claim results.
 NEVER say you are doing, have done or will do something unless you include the action that does it. Only answer_chat or catch_up reply to people: don't add them unless asked. If the owner asks you to respond, reply, answer or catch up, you MUST include answer_chat (for each person named) and/or catch_up. Your reply is shown together with what was actually done, so keep it short.
 Several actions can go in one go ("resume and include +44…" = resume + include). If they quote an alert, use its number. Use the state below to find numbers and names. If it's only a question, answer it from the state with no actions. If it's unclear who they mean, ask instead of guessing. Never invent people, drafts or numbers. No markdown headers; WhatsApp *bold* is fine.`;
   const prompt = `CURRENT STATE:\n${state}\n\n${history ? `YOUR CONVERSATION WITH ${config.ownerName.toUpperCase()} SO FAR (latest last; use it to understand follow-ups like "I didn't ask that" or "do it now"):\n${history}\n\n` : ''}${quoted ? `THEY ARE REPLYING TO THIS BOT MESSAGE:\n${quoted}\n\n` : ''}${images.length ? `THEY ATTACHED ${images.length} PHOTO(S) (shown to you). Look at them: they may be a screenshot to read, or photos to send to someone.\n\n` : ''}${config.ownerName.toUpperCase()} SAYS:\n${message}`;
