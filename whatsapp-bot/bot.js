@@ -1652,6 +1652,7 @@ async function handleChat(chat, person) {
   const chatId = chat.id._serialized;
   adoptLead(chatId, person.number);
   if (await isSkipped(chat)) {
+    person.outcome = 'they are labelled Skip in WhatsApp Business, so the bot never replies to them';
     console.log(`${person.name}: labelled Skip, ignoring`);
     if (!handled[`skiplog:${chatId}`]) {
       handled[`skiplog:${chatId}`] = true;
@@ -1668,6 +1669,8 @@ async function handleChat(chat, person) {
     repliesLastHour: (replyLog.get(chatId) ?? []).filter((t) => Date.now() - t < 3_600_000).length,
     oldestReplyInHour: (replyLog.get(chatId) ?? []).find((t) => Date.now() - t < 3_600_000),
   });
+  // You asked for this chat to be answered: answer it now, whatever the usual rules say.
+  if (person.forced) Object.assign(decision, { action: 'ai', reason: 'you asked' });
   // Not now (you're texting them, reply limit, quiet hours): try again later instead of going quiet.
   if (decision.action === 'wait') {
     console.log(`${person.name}: waiting (${decision.reason}) until ${decision.until.toLocaleTimeString('en-GB')}`);
@@ -1693,8 +1696,9 @@ async function handleChat(chat, person) {
   const prospect = await isProspect(chat);
   const prospectAuto = prospect && config.prospects?.auto !== false;
   const allAuto = channelOf(chatId) === 'linkedin' ? config.linkedin?.replyToEveryone === true : everyoneAuto();
-  const approvalOnly = config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
+  const approvalOnly = !person.forced && config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
   if (approvalOnly && theirNew.length && !chat.isGroup && !inList(person, config.blockList) && !inList(person, config.excludeList)) decision.action = 'ai';
+  if (!theirNew.length) person.outcome = 'the last message in that chat is already yours, so there was nothing to answer';
   if (decision.action === 'ignore' || !theirNew.length) return;
   // Each incoming message is answered (or drafted) once, even if the bot restarts.
   const lastIn = [...recent].reverse().find((m) => !m.fromMe);
@@ -1724,7 +1728,7 @@ async function handleChat(chat, person) {
 
   // Only deal sourcing and Deal Pro: anything else (friends, family, other business) is left for you.
   const known = leads[chatId] || prospect || handled[`topic:${chatId}`] === 'yes' || network.get(chatId);
-  if (!known && config.onlyDealChats !== false) {
+  if (!known && !person.forced && config.onlyDealChats !== false) {
     const relevant = await isAboutDeals({ config, history }).catch(() => true);
     if (!relevant) {
       handled[`topic:${chatId}`] = 'no';
@@ -1758,6 +1762,15 @@ async function handleChat(chat, person) {
   }
 
   await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
+  // You asked for a reply: always send one (never "hold on" or just an alert).
+  if (person.forced && result && (result.action !== 'reply' || !result.messages?.length)) {
+    let words = result.messages?.length ? result.messages : result.suggestedReply ? [result.suggestedReply] : [];
+    if (!words.length) {
+      const w = await writeAsOwner({ config, styleGuide: style.guide, contactName: person.name, history, instruction: 'Reply to their latest message(s): answer what they asked or said, short and natural. Never agree a price, fee or terms.' }).catch(() => null);
+      if (w) words = [w];
+    }
+    if (words.length) result = { ...result, action: 'reply', messages: words };
+  }
   if (leads[chatId] && leads[chatId].savedContact === undefined) {
     leads[chatId].savedContact = !person.isNew; // their deal packs wait for your approval
     saveJson(paths.leads, leads);
@@ -1801,7 +1814,7 @@ async function handleChat(chat, person) {
 
   if (config.approval?.enabled) {
     // Only deal sourcing chats with new numbers run by themselves; everything else waits for you.
-    const auto = !person.approvalOnly && (allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing));
+    const auto = person.forced || (!person.approvalOnly && (allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || prospectAuto || (person.isNew && result?.isDealSourcing)));
     if (!auto) {
       await askApproval(chatId, person, result, recent, latest);
       // Their criteria still go to Claude: the deal pack then waits for your approval too.
@@ -1839,6 +1852,7 @@ async function handleChat(chat, person) {
     const ok = await botSend(chat, text, { readMs: i === 0 ? readMs : 0, since });
     if (!ok && (youRepliedAt.get(chatId)?.getTime() || 0) > since) {
       // You took over mid-answer: let the "you're texting" pause handle it from here.
+      person.outcome = 'you started typing in that chat, so the bot stopped and left it to you';
       handled[chatId] = null;
       saveJson(paths.handled, handled);
       return;
@@ -2118,9 +2132,25 @@ async function runAction(a, ctx = {}) {
       delete handled[who.chatId];
       for (const t of alertsByNo.values()) if (t.chatId === who.chatId && !t.handled) Object.assign(t, { handled: true, superseded: true });
       saveAlerts();
-      const contact = await within(10_000, (await getChat(who.chatId)).getContact(), null);
-      scheduleReply(who.chatId, { dueAt: Date.now() + 3000, name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false });
-      return `answering ${who.name} now (reading the chat first)`;
+      const chat = await getChat(who.chatId);
+      const contact = await within(10_000, chat.getContact(), null);
+      clearTimeout(pending.get(who.chatId));
+      pending.delete(who.chatId);
+      delete schedule[who.chatId];
+      for (let i = 0; i < 90 && replying.has(who.chatId); i++) await sleep(1000);
+      const person = { name: contact?.name || contact?.pushname || who.name, number: contact?.number || who.chatId.replace(/@.*/, ''), isNew: !contact?.isMyContact, approvalOnly: false, forced: true, channel: channelOf(who.chatId) };
+      const started = Date.now();
+      replying.add(who.chatId);
+      try {
+        await handleChat(chat, person);
+      } finally {
+        replying.delete(who.chatId);
+      }
+      // Say what actually happened, not what was meant to happen.
+      const after = await within(20_000, chat.fetchMessages({ limit: 5 }), []);
+      const mine = after.filter((m) => m.fromMe && m.timestamp * 1000 >= started - 2000 && !String(m.body || '').startsWith(BOT_TAG));
+      if (mine.length) return `replied to ${who.name}: "${clip(mine.map((m) => m.body).join(' / '), 160)}"`;
+      throw new Error(`I didn't send anything to ${who.name}: ${person.outcome || "the AI didn't produce a reply (check the Activity log)"}.`);
     }
     case 'remember': {
       const who = a.person ? await findChat(a.person) : null;
