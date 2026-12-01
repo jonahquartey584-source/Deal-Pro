@@ -18,6 +18,7 @@ import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
 import { createHostClient } from './src/hostclient.js';
+import { createDrive } from './src/drive.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
@@ -178,6 +179,7 @@ const homebase = createHomebase(config); // the Qp Homebase planner app on this 
 let searchChain = Promise.resolve(); // deal searches run one at a time
 const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
+const drive = createDrive({ getConfig: () => config }); // Google Drive (through the Drive app on this Mac)
 // Every message the bot itself sent, so "Learn from clients" only learns from what YOU wrote.
 const botSentFile = path.join(here, `bot-sent${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
 const normText = (t) => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -2445,6 +2447,47 @@ async function runAction(a, ctx = {}) {
       if (msgs.at(-1).fromMe) return `${who.name}: the last message there is already yours, nothing to answer`;
       return answerNow(who.chatId, who.name);
     }
+    case 'drive_folder': {
+      // A Google Drive folder: a client's pre-NDA property photos (one subfolder per deal) and their pack,
+      // plus any photos you attached. exact = also send them the link.
+      const who = a.person ? await findChat(a.person) : null;
+      if (a.person && !who) throw new Error(`I couldn't find ${a.person}.`);
+      const files = [];
+      const toBuf = (url) => {
+        const m = String(url).match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/);
+        return m ? { ext: m[1] === 'jpeg' ? 'jpg' : m[1], data: Buffer.from(m[2], 'base64') } : null;
+      };
+      const L = who ? leads[who.chatId] : null;
+      if (L) {
+        const pack = [...(L.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+        const groups = packPhotos(who.chatId) || [];
+        groups.forEach((g, i) => {
+          if (a.n && i !== a.n - 1) return;
+          const area = pack?.deals?.[i]?.area || pack?.deals?.[i]?.title || '';
+          g.forEach((url, j) => {
+            const b = toBuf(url);
+            if (b) files.push({ name: `Deal ${i + 1}${area ? ` - ${area}` : ''}/photo ${j + 1}.${b.ext}`, data: b.data });
+          });
+        });
+        // Their pre-NDA pack (never the full details: that's only after the NDA, with "send the full details").
+        const client = pack?.files?.client;
+        if (client && fs.existsSync(path.join(paths.packsDir, client))) files.push({ name: `Deal pack for ${L.name}${path.extname(client)}`, data: fs.readFileSync(path.join(paths.packsDir, client)) });
+      }
+      (ctx.images || []).forEach((url, i) => {
+        const b = toBuf(url);
+        if (b) files.push({ name: `Photos/photo ${i + 1}.${b.ext}`, data: b.data });
+      });
+      const name = a.text || (who ? `${who.name} - ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : `Folder ${new Date().toLocaleDateString('en-GB')}`);
+      const made = await drive.makeFolder(name, files);
+      activity.log('system', `📁 Made a Google Drive folder "${made.name}" (${files.length} file${files.length === 1 ? '' : 's'})${made.link ? `: ${made.link}` : ''}`, who ? { chatId: who.chatId } : {});
+      if (!made.link) return `made the folder "${made.name}" in Google Drive (${files.length} files), but Drive hasn't uploaded it yet, so I don't have its link. Is the Google Drive app running? Ask me again in a minute ("send ${who?.name || 'them'} the Drive folder")`;
+      if (a.exact && who) {
+        const note = (await writeAsOwner({ config, styleGuide: style.guide, contactName: who.name, history: await channelHistory(who.chatId, 10), instruction: `You're sending them a Google Drive folder${L ? ' with photos of the properties' : ''}. One short line introducing it; the link goes on the next line by itself.` }).catch(() => null)) || 'here you go';
+        await sendText(who.chatId, `${note}\n${made.link}`);
+        return `made the Drive folder "${made.name}" (${files.length} files) and sent ${who.name} the link: ${made.link}`;
+      }
+      return `made the Drive folder "${made.name}" (${files.length} files): ${made.link}`;
+    }
     case 'voice_note': {
       // "Raul's voice note says …": the same as swipe-replying to the voice-note alert.
       const who = await findChat(a.person);
@@ -3002,6 +3045,14 @@ const dashboardApi = {
     const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard', images: pics });
     return { reply: answer || 'Done.', log: chatLog.slice(-60) };
   },
+  /** A Google Drive folder for a client (and send them the link if asked). */
+  async driveFolder(chatId, send) {
+    if (!leads[chatId]) throw new HttpError(404, 'Unknown client');
+    const message = await runAction({ type: 'drive_folder', n: 0, person: leads[chatId].number || leads[chatId].name, text: '', exact: send }, {}).catch((err) => {
+      throw new HttpError(409, err.message);
+    });
+    return { ok: true, message };
+  },
   /** Schedule: add something by hand, or remove it. */
   addEvent(input) {
     const e = { kind: ['call', 'meeting', 'viewing', 'event'].includes(input.kind) ? input.kind : 'event', title: String(input.title || '').trim().slice(0, 120), date: String(input.date || ''), time: String(input.time || ''), minutes: Number(input.minutes) || 30, place: String(input.place || '').slice(0, 120), who: String(input.who || '').slice(0, 60), source: 'manual' };
@@ -3350,6 +3401,13 @@ const dashboardApi = {
       add('Connections', 'Chat → WhatsApp', !!waChats, waChats ? `The chat can see ${waChats.filter((c) => !c.isGroup).length} WhatsApp chats and answer, message or update any of them` : "The chat can't reach WhatsApp right now", 'Fix the WhatsApp checks above first, then run diagnostics again.', 'restart-whatsapp');
       if (li.enabled) add('Connections', 'Chat → LinkedIn', li.state === 'ready' && linkedin.known().length > 0, li.state === 'ready' ? `The chat knows ${linkedin.known().length} LinkedIn conversations by name` : "LinkedIn isn't signed in, so the chat can't reach LinkedIn messages", 'Use "Connect LinkedIn" and sign in, then wait a few minutes for it to read your inbox.', 'linkedin-connect');
       add('Connections', 'Replies written by AI', true, aiUsage.lastBy ? `Every reply is written by the AI at the time (last one: ${aiUsage.lastBy}). Each sent message shows "written by …" in the Activity log.` : 'No replies written since the bot started. Each sent message will show "written by …" in the Activity log.');
+    }
+    {
+      const d = drive.status();
+      if (d.enabled) {
+        if (!d.installed) warn('Google Drive', 'Google Drive app', 'Not found on this Mac, so the bot can\'t make Drive folders', 'Install Google Drive for desktop from google.com/drive/download, sign in with your Google account, then run diagnostics again.');
+        else add('Google Drive', 'Google Drive app', !!d.root, d.root ? `Folders are made in My Drive → "${d.folderName}". Set that folder to "Anyone with the link can view" once, so clients can open what the bot sends.` : 'Found, but the folder couldn\'t be made', 'Check the Google Drive app is signed in and running.');
+      }
     }
     add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
     add('Settings', 'Learned texting style', !!style.guide, style.guide ? `From ${style.general?.length ?? 0} examples (${style.updatedAt ? new Date(style.updatedAt).toLocaleDateString('en-GB') : ''})` : 'Not learned yet', 'Relearn it from your chats.', 'relearn');

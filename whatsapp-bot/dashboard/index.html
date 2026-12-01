@@ -821,6 +821,7 @@ function openClient(chatId) {
     <div class="row">
       <button class="btn primary" ${c.ready && c.stage !== 'searching' ? '' : 'disabled'} onclick="runSearch('${esc(c.chatId)}')">Run Claude Search</button>
       ${c.stage === 'searching' ? `<button class="btn" onclick="cancelSearch('${esc(c.chatId)}')">Cancel search</button>` : ''}
+      ${c.packs.length ? `<button class="btn" title="A Google Drive folder with their property photos (one folder per deal) and their pre-NDA pack" onclick="driveFolder('${esc(c.chatId)}', false, this)">Drive folder</button><button class="btn" onclick="driveFolder('${esc(c.chatId)}', true, this)">Drive folder + send</button>` : ''}
       ${!c.ready ? '<span class="small muted">Needs strategy, areas and budget first</span>' : ''}
     </div>
     <div id="drawerLive">${drawerLiveHtml(c)}</div>
@@ -973,6 +974,11 @@ function queueText(chatId) {
   if (i === 0) return 'Starting now…';
   const ahead = q.slice(0, i).map((id) => S.clients.find((x) => x.chatId === id)?.name || 'another client');
   return `In line: Claude does one search at a time and is on ${esc(ahead.join(', '))} first`;
+}
+async function driveFolder(chatId, send, btn) {
+  btn.disabled = true; const t = btn.textContent; btn.textContent = 'Making…';
+  try { const r = await api('/api/drive-folder', { chatId, send }); toast(r.message); } catch (err) { toast(err.message); }
+  btn.disabled = false; btn.textContent = t;
 }
 async function cancelSearch(chatId) {
   try { await api('/api/search/stop', { chatId }); toast('Search cancelled'); refresh(); } catch (err) { toast(err.message); }

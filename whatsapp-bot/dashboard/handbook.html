@@ -76,7 +76,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
 
 <div class="wrap">
   <header class="top">
-    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.5.7</span>
+    <span class="eyebrow">WhatsApp bot · Deal Pro · version 3.10</span>
     <h1>Fix-it handbook</h1>
     <p class="lede">Run Diagnostics on the dashboard (localhost:4322 → Diagnostics). Every check that isn't green has an entry here with the same name. Find it, follow the steps in order, then press <span class="btnname">Run Diagnostics</span> again to confirm it's fixed.</p>
     <div class="how"><span><span class="dot ok"></span>Green: working</span><span><span class="dot warn"></span>Amber: working, worth a look</span><span><span class="dot bad"></span>Red: broken, fix first</span></div>
@@ -94,6 +94,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
       <li><a href="#whatsapp">WhatsApp</a></li>
       <li><a href="#ai">AI (replies and chat)</a></li>
       <li><a href="#connections">Connections</a></li>
+      <li><a href="#drive">Google Drive</a></li>
       <li><a href="#search">Claude (deal search)</a></li>
       <li><a href="#homebase">Qp Homebase planner</a></li>
       <li><a href="#linkedin">LinkedIn</a></li>
@@ -264,6 +265,23 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
         <article id="replies-written-by-ai">
           <h3>Replies written by AI</h3>
           <p>Every reply is written by the AI at the moment it's sent: OpenAI first, Claude only if OpenAI can't answer. To check any message, open the <span class="btnname">Activity log</span>: each sent message ends with "written by OpenAI gpt-5-mini" (or Claude). A message with no "written by" was a fixed phrase, used only when the AI was down.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="drive">
+      <h2><span class="area">Area</span> Google Drive</h2>
+      <p class="intro">The bot makes Drive folders (a client's property photos, one folder per deal, plus their pre-NDA pack) through the Google Drive app on your Mac, and sends the link.</p>
+      <div class="entries">
+        <article id="google-drive-app">
+          <h3>Google Drive app <span class="tag warn">amber</span></h3>
+          <p class="says"><b>Not found on this Mac</b>, or the folder couldn't be made.</p>
+          <ol class="steps">
+            <li>Install <b>Google Drive for desktop</b> (google.com/drive/download) and sign in with your Google account.</li>
+            <li>Run Diagnostics again. The bot makes a folder called <code>Deal Pro clients</code> in My Drive.</li>
+            <li><b>Once only:</b> on drive.google.com, right-click <code>Deal Pro clients</code> → Share → General access → <b>Anyone with the link</b> (Viewer). Every folder the bot makes inside it can then be opened by the client.</li>
+          </ol>
+          <p class="note">"Made the folder but I don't have its link yet" means Drive hasn't uploaded it. Check the Drive app is running (its icon in the menu bar), wait a minute and ask again.</p>
         </article>
       </div>
     </section>

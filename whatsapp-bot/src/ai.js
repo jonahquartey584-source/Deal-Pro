@@ -537,7 +537,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -574,6 +574,7 @@ What the actions do:
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).
 - message_person: send a message to someone (by name or number). exact=true if the owner gave the exact words.
 - search_deals: run a new Claude deal search for that client now.
+- drive_folder: make a Google Drive folder. With a client (person): their property photos from their latest deal pack, one subfolder per deal (n = one deal only, else 0), plus their pre-NDA pack, plus any photos attached to this message. Without a person: a folder named text with the attached photos. exact = true if the owner wants the link SENT to the person ("make Elena a drive folder and send it to her"), false to just make it and give the owner the link. text = a folder name only if they gave one (then exact is ignored for naming).
 - voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
 - set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet), "ready" (wants to proceed) or "agreement" (subject to agreement: a contract needs to be put in place). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
 - relearn: re-read the owner's client chats and learn how they reply to clients ("learn from my clients", "update yourself", "go through how I respond and adapt"). digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.

@@ -114,6 +114,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/full-pack': () => bot.sendFullPack(String(body.chatId), body.index),
           '/api/run-messages': () => bot.runMessages(),
           '/api/learn-clients': () => bot.learnClients(),
+          '/api/drive-folder': () => bot.driveFolder(String(body.chatId || ''), !!body.send),
           '/api/events/add': () => bot.addEvent(body),
           '/api/events/remove': () => bot.removeEvent(String(body.id || '')),
           '/api/fb/group': () => bot.fbSaveGroup(body),
