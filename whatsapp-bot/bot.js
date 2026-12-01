@@ -1162,6 +1162,11 @@ async function sweepUnread(reason = 'check') {
         report.withYou.push(`${label} (a topic you answer yourself)`);
         continue;
       }
+      if ([...alertsByNo.values()].some((t) => t.chatId === chatId && !t.handled && t.draft?.length)) {
+        // A draft is waiting for your approval: it's only ever sent when you say so.
+        report.withYou.push(`${label} (draft waiting for your approval)`);
+        continue;
+      }
       if (deep && handled[chatId] === last.id._serialized) {
         // Only a draft or alert was made for this one, nothing was sent: answer it properly now.
         delete handled[chatId];
@@ -1974,23 +1979,32 @@ function localIntent(raw) {
 
 /** Talk to the bot in plain English. Answers in Qp Homebase, or returns the answer (dashboard). */
 /** What the chat needs to know about anyone mentioned: their recent messages, criteria and packs. */
-async function mentionedContext(text) {
+async function mentionedContext(text, follow = false) {
   const t = String(text).toLowerCase();
   const d = t.replace(/\D/g, '');
   const people = [];
+  // Any part of their name counts ("Skye" finds "Elena (Skye)"), but not everyday words.
+  const COMMON = new Set(['property', 'properties', 'finder', 'deal', 'deals', 'homes', 'home', 'invest', 'investor', 'investments', 'ltd', 'the', 'and', 'group', 'estates', 'london', 'lettings', 'sales', 'unsaved', 'contact', 'whatsapp']);
+  const words = new Set(t.split(/[^a-z0-9']+/).filter(Boolean));
   for (const [id, L] of Object.entries(leads)) {
     const nm = String(L.name || '').toLowerCase();
-    if ((nm.length >= 3 && t.includes(nm)) || (d.length >= 9 && numDigits(L.number || id).endsWith(d.slice(-10)))) people.push([id, L.name]);
+    const parts = nm.split(/[^a-z0-9']+/).filter((w) => w.length >= 3 && !COMMON.has(w));
+    if ((nm.length >= 3 && t.includes(nm)) || parts.some((w) => words.has(w)) || (d.length >= 9 && numDigits(L.number || id).endsWith(d.slice(-10)))) people.push([id, L.name]);
   }
   for (const m of t.matchAll(/\+?\d[\d\s]{8,}\d/g)) {
     const who = await findChat(m[0]).catch(() => null);
     if (who && !people.some(([id]) => id === who.chatId)) people.push([who.chatId, who.name]);
   }
   const out = [];
-  for (const [id, name] of people.slice(0, 2)) {
+  // "her", "him", "them": nobody named, so use whoever the last few chat messages were about.
+  if (!people.length && !follow) {
+    const recent = chatLog.slice(-6).map((m) => m.text).join(' ');
+    return recent ? mentionedContext(recent, true) : '';
+  }
+  for (const [id, name] of people.slice(0, 3)) {
     const L = leads[id];
-    const hist = await within(15_000, channelHistory(id, 15), []);
-    out.push(`ABOUT ${name}:\n${L ? `Pipeline: ${L.stage} · ${criteriaText(L.details || {}).replace(/\n/g, ' · ')}\n${(L.packs || []).map((p, i) => `Pack #${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${p.deals.map((x, j) => `${j + 1}. ${x.title}, ${x.area}, ${x.price}${x.url ? ` [listed on ${(() => { try { return new URL(x.url).hostname.replace(/^www\./, ''); } catch { return '?'; } })()}: ${x.url}]` : ''}`).join(' | ')}${p.files?.full ? ' · full details (after NDA) ready' : ''}`).join('\n')}\n` : ''}${memory.person(id)?.summary ? `What you know: ${memory.person(id).summary}\n` : ''}Recent chat (latest last):\n${hist.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${clip(m.text, 200)}`).join('\n')}`);
+    const hist = await within(20_000, channelHistory(id, 60), []);
+    out.push(`ABOUT ${name}:\n${L ? `Pipeline: ${L.stage} · ${criteriaText(L.details || {}).replace(/\n/g, ' · ')}\n${(L.packs || []).map((p, i) => `Pack #${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${p.deals.map((x, j) => `${j + 1}. ${x.title}, ${x.area}, ${x.price}${x.url ? ` [listed on ${(() => { try { return new URL(x.url).hostname.replace(/^www\./, ''); } catch { return '?'; } })()}: ${x.url}]` : ''}`).join(' | ')}${p.files?.full ? ' · full details (after NDA) ready' : ''}`).join('\n')}\n` : ''}${memory.person(id)?.summary ? `What you know: ${memory.person(id).summary}\n` : ''}Recent chat (latest last):\n${hist.map((m) => `${m.fromMe ? 'ME' : 'THEM'}: ${clip(m.text, 600)}`).join('\n')}`);
   }
   return out.join('\n\n');
 }
@@ -2025,8 +2039,15 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
   }
   if (!res) return say("Sorry, I didn't get that. Try saying it another way.");
   // Asked to respond / catch up but no action came back: do the catch-up anyway (never just say it).
-  if (!(res.actions || []).length && /\b(respond|reply|answer|missed|catch ?up|run messages|go through)\b/i.test(text)) {
+  if (!(res.actions || []).length && /\b(respond to|reply to|answer|missed messages|catch ?up|run messages)\b/i.test(text)) {
     res.actions = [{ type: 'catch_up', n: 0, person: '', text: '', exact: false }];
+  }
+  // Drafts waiting for approval are only sent, skipped or closed when you clearly say so.
+  const asked = !!quoted || /\b(approve|approved|send|sent|skip|ok|okay|yes|go ahead|reply|respond|tell|say|done|dealt)\b/i.test(text);
+  const approvals = new Set(['approve', 'skip', 'reply_alert', 'done']);
+  if (!asked && (res.actions || []).some((a) => approvals.has(a.type))) {
+    res.actions = res.actions.filter((a) => !approvals.has(a.type));
+    note += '\n\n(I left the drafts alone: say "approve 12" or "send Mei\'s draft" when you want one sent.)';
   }
   const done = [];
   for (const a of res.actions || []) {
