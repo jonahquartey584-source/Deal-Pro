@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-personal-bot",
-  "version": "3.15.0",
+  "version": "3.16.0",
   "private": true,
   "type": "module",
   "description": "Personal WhatsApp assistant that runs on your Mac: auto-replies, AI drafts you approve, and alerts sent to your own chat.",
@@ -19,10 +19,11 @@
     "node": ">=20"
   },
   "dependencies": {
-    "qrcode-terminal": "^0.12.0",
-    "whatsapp-web.js": "github:wwebjs/whatsapp-web.js#38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2",
+    "nodemailer": "^10.6.2",
+    "openai": "^7.65.0",
     "qrcode": "^1.5.4",
-    "openai": "^7.65.0"
+    "qrcode-terminal": "^0.12.0",
+    "whatsapp-web.js": "github:wwebjs/whatsapp-web.js#38eb45b2759450cc6fccb6a7a3f2cbc3bdb87db2"
   },
   "devDependencies": {
     "jsqr": "^1.4.0",

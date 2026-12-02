@@ -13,13 +13,14 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { findWatermarks, readDealAddresses, readAgentContact, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
+import { findWatermarks, readDealAddresses, readAgentContact, writeAgentEmail, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
 import { createHostClient } from './src/hostclient.js';
 import { createDrive } from './src/drive.js';
 import { createPhotoCleaner } from './src/photos.js';
+import { createEmail } from './src/email.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
@@ -181,6 +182,7 @@ let searchChain = Promise.resolve(); // deal searches run one at a time
 const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const drive = createDrive({ getConfig: () => config }); // Google Drive (through the Drive app on this Mac)
+const email = createEmail({ getConfig: () => config }); // emails from your own address (e.g. to agents)
 // Pre-NDA: agent logos, watermarks and names in listing photos are blurred before any client sees them.
 const photoCleaner = createPhotoCleaner({ config: () => config, findWatermarks, getBrowser: () => client.pupBrowser, dir: path.join(here, `photo-checks${paths.profile === 'default' ? '' : `-${paths.profile}`}`), log: console });
 // Every message the bot itself sent, so "Learn from clients" only learns from what YOU wrote.
@@ -924,7 +926,7 @@ _They haven't been told. The bot searches again if they change what they want or
       styleGuide: style.guide,
       contactName: L.name,
       history,
-      instruction: `You're sending them ${what} that match what they asked for (${short(L.details)}). Say so briefly and ask them to have a look and tell you which ones they like${first ? '' : ', since these are new ones'}. Don't list the deals.`,
+      instruction: `You're sending them ${what} that match what they asked for (${short(L.details)}). Say so briefly and ask them to have a look and tell you which ones they like${first ? '' : ', since these are new ones'}. Don't list the deals. Also say in a few words that each one still has to be confirmed for their strategy (${L.details?.strategy || 'their plans'}) with the agent/landlord before they commit, and that you'll do that for the ones they like.`,
     }).catch(() => null)) || `Found ${res.deals.length} deals that match what you're after, have a look and let me know which ones you like 👇`;
 
   const pack = { at: new Date().toISOString(), files, deals: res.deals.map((d) => ({ title: d.title, area: d.area, price: d.price, strategy: d.strategy, url: d.listingUrl, source: d.source })) };
@@ -1924,6 +1926,31 @@ async function packAgents(chatId) {
   saveJson(paths.leads, leads);
   return info.map((d, i) => ({ deal: i + 1, ...d, ...(pack.agents[i] || {}) }));
 }
+/** Draft the email to the agent of one property in a client's latest pack: { to, subject, body, deal, address }. */
+async function draftAgentEmail(chatId, deal, extra = '') {
+  const L = leads[chatId];
+  const ag = await packAgents(chatId);
+  const d = ag[deal - 1];
+  if (!d) throw new Error(`There's no deal ${deal} in ${L?.name || 'their'} latest pack.`);
+  if (!d.email) throw new Error(`I couldn't find an email address for the agent of deal ${deal} (${d.agent || 'agent unknown'}${d.phone ? `, phone ${d.phone}` : ''}).`);
+  const pack = [...(L.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  const price = pack?.deals?.[deal - 1]?.price || '';
+  const ref = (String(d.url || '').match(/properties\/(\d+)/) || [])[1];
+  const notes = [memory.person(chatId)?.summary, ...(memory.person(chatId)?.notes || [])].filter(Boolean).join(' ');
+  const signature = [config.ownerName, config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), config.email?.signature || ''].filter(Boolean).join('\n');
+  const e = await writeAgentEmail({ config, property: { address: d.address || d.area, title: d.title, price, url: d.url, ref }, client: { strategy: L.details?.strategy || '', notes: `${L.details?.notes || ''} ${notes}`.trim() }, extra, signature });
+  if (!e?.subject || !e?.body) throw new Error("The AI didn't write the email, so nothing was sent. Try again in a minute.");
+  return { to: d.email, subject: e.subject, body: e.body, deal, address: d.address || d.area, agent: d.agent };
+}
+async function sendAgentEmail(chatId, m) {
+  await email.send({ to: m.to, subject: m.subject, text: m.body });
+  activity.log('client', `✉️ Emailed ${m.agent || m.to} about deal ${m.deal} (${m.address}) for ${leads[chatId]?.name || ''}: "${clip(m.subject, 80)}"`, { chatId });
+  const t = tasks.find((x) => x.chatId === chatId && x.kind === 'agents' && x.status === 'open');
+  if (t) {
+    t.notes = { ...(t.notes || {}), [m.deal]: `${t.notes?.[m.deal] ? t.notes[m.deal] + '\n' : ''}Emailed ${m.to} on ${new Date().toLocaleDateString('en-GB')}` };
+    saveTasks();
+  }
+}
 const AGENT_QUESTIONS = ['Floorplan', 'Size of every bedroom in m² (HMO minimums: single 6.51 m², double 10.22 m²)', 'Living / kitchen size', 'HMO licence (and for how many)', 'Still available, and from when', 'Will the landlord allow rent-to-rent / a company let?'];
 
 /** Send a file of any kind (photo, PDF floorplan…) to a client. */
@@ -2523,7 +2550,7 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
     note += '\n\n(I left the drafts alone: say "approve 12" or "send Mei\'s draft" when you want one sent.)';
   }
   // Anything that sends something to a client waits for your "yes" first, with exactly what will go out.
-  const SENDS = new Set(['send_attached_photos', 'send_property_photos', 'message_person', 'send_full_details', 'delete_sent']);
+  const SENDS = new Set(['send_attached_photos', 'send_property_photos', 'message_person', 'send_full_details', 'delete_sent', 'email_agents', 'send_email']);
   const sends = (res.actions || []).filter((a) => SENDS.has(a.type) || (a.type === 'drive_folder' && a.exact));
   if (sends.length && config.chat?.confirmBeforeSending !== false) {
     const lines = [];
@@ -2544,6 +2571,14 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
         lines.push(`• Send ${name} ${n} photo(s) of ${a.n ? `deal ${a.n}` : 'the properties'} from their pack${a.label === 'address' ? `, each property labelled with its address${info.some((d) => d.address) ? `:\n${info.map((d, i) => (a.n && i !== a.n - 1 ? '' : `   Deal ${i + 1}: ${d.address || d.area}`)).filter(Boolean).join('\n')}` : ' (no addresses found: deal numbers instead)'}` : a.label === 'number' ? ', labelled Deal 1, Deal 2…' : ''}`);
       } else if (a.type === 'send_full_details') lines.push(`• Send ${name} the full details (addresses, listings, evidence) of their deal pack`);
       else if (a.type === 'drive_folder') lines.push(`• Make a Google Drive folder for ${name} and send them the link`);
+      else if (a.type === 'email_agents' && who) {
+        if (!email.ready()) {
+          lines.push(`• Email the agents for ${name}: ⚠️ email isn't set up yet (handbook → Email), so this can't be sent`);
+          continue;
+        }
+        a.drafts = await Promise.all((a.n ? [a.n] : packDealInfo(who.chatId).map((_, i) => i + 1)).map((n) => draftAgentEmail(who.chatId, n, a.text).catch((err) => ({ error: err.message, deal: n }))));
+        lines.push(...a.drafts.map((m) => (m.error ? `• Deal ${m.deal}: ⚠️ ${m.error}` : `• Email to ${m.to} (${m.agent || 'agent'}, deal ${m.deal})\n   Subject: ${m.subject}\n   ${m.body.replace(/\n+/g, '\n   ')}`)));
+      } else if (a.type === 'send_email') lines.push(`• Email to ${a.person}: ${a.exact ? `"${a.text}"` : `(written for you) ${a.text}`}`);
       else if (a.type === 'delete_sent') lines.push(`• Delete for everyone the ${a.n ? `last ${a.n}` : 'last batch of'} ${/photo/i.test(a.text || '') ? 'photos' : /message/i.test(a.text || '') ? 'messages' : 'things'} I sent ${name}`);
     }
     pendingSend = { actions: res.actions, images: images.slice(0, 6), at: Date.now() };
@@ -2679,6 +2714,36 @@ async function runAction(a, ctx = {}) {
       if (!ok) throw new Error(`I couldn't delete them (${errs[0]}).${/unknown|not a function|call/i.test(errs[0] || '') ? ' Press Restart WhatsApp in Diagnostics once, then ask me again.' : ''}`);
       activity.log('system', `Deleted ${ok} message(s) the bot had sent to ${who.name}`, { chatId: who.chatId });
       return `deleted ${ok} ${kinds.length === 1 ? kinds[0] : 'item'}${ok === 1 ? '' : 's'} I sent to ${who.name} (for everyone)${errs.length ? `; ${errs.length} couldn't be deleted` : ''}`;
+    }
+    case 'email_agents': {
+      const who = await findChat(a.person);
+      if (!who || !leads[who.chatId]) throw new Error(`${a.person} isn't in the pipeline.`);
+      const drafts = a.drafts || (await Promise.all((a.n ? [a.n] : packDealInfo(who.chatId).map((_, i) => i + 1)).map((n) => draftAgentEmail(who.chatId, n, a.text).catch((err) => ({ error: err.message, deal: n })))));
+      const out = [];
+      for (const m of drafts) {
+        if (m.error) { out.push(`deal ${m.deal}: ${m.error}`); continue; }
+        try {
+          await sendAgentEmail(who.chatId, m);
+          out.push(`deal ${m.deal}: emailed ${m.to}`);
+        } catch (err) {
+          out.push(`deal ${m.deal}: not sent (${err.message})`);
+        }
+      }
+      return `agent emails for ${who.name}:\n  ${out.join('\n  ')}`;
+    }
+    case 'send_email': {
+      const to = String(a.person || '').trim();
+      let subject = 'Hello', body = a.text;
+      if (!a.exact) {
+        const w = await writeAsOwner({ config, styleGuide: '', contactName: to, history: [], instruction: `Write a short, professional email (not a text message) saying: ${a.text}. First line: "Subject: ..." then a blank line, then the body, signed ${config.ownerName}.` }).catch(() => null);
+        if (!w) throw new Error("The AI didn't write the email, so nothing was sent.");
+        const m = w.match(/^Subject:\s*(.+)\n+([\s\S]*)$/i);
+        subject = m ? m[1].trim() : 'Hello';
+        body = m ? m[2].trim() : w;
+      }
+      await email.send({ to, subject, text: body });
+      activity.log('system', `✉️ Emailed ${to}: "${clip(subject, 80)}"`);
+      return `emailed ${to}: "${clip(subject, 80)}"`;
     }
     case 'add_task': {
       const who = await findChat(a.person);
@@ -3359,6 +3424,23 @@ const dashboardApi = {
     activity.log('client', `✅ Task done for ${t.name}: ${t.text} (${sent} file${sent === 1 ? '' : 's'} sent)`, { chatId: t.chatId });
     return { ok: true, message: `Sent to ${t.name}${sent ? `: ${sent} file${sent === 1 ? '' : 's'}` : ''}.` };
   },
+  /** Your tasks: draft the email to one agent (you check it, then send). */
+  async taskEmailDraft(id, deal) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    if (!email.ready()) throw new HttpError(409, "Email isn't set up yet: see the handbook → Email.");
+    return draftAgentEmail(t.chatId, Number(deal)).catch((err) => {
+      throw new HttpError(409, err.message);
+    });
+  },
+  async taskEmailSend(id, m) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    await sendAgentEmail(t.chatId, { to: String(m.to || ''), subject: String(m.subject || ''), body: String(m.body || ''), deal: Number(m.deal), address: String(m.address || ''), agent: String(m.agent || '') }).catch((err) => {
+      throw new HttpError(409, err.message);
+    });
+    return { ok: true, message: `Sent from ${email.address()} to ${m.to}` };
+  },
   taskAdd(chatId, text) {
     if (!leads[chatId] && !String(chatId).includes('@') && !String(chatId).startsWith('li:')) throw new HttpError(404, 'Pick a client.');
     if (!String(text || '').trim()) throw new HttpError(400, 'Write the task.');
@@ -3736,6 +3818,13 @@ const dashboardApi = {
         if (!d.installed) warn('Google Drive', 'Google Drive app', 'Not found on this Mac, so the bot can\'t make Drive folders', 'Install Google Drive for desktop from google.com/drive/download, sign in with your Google account, then run diagnostics again.');
         else add('Google Drive', 'Google Drive app', !!d.root, d.root ? `Folders are made in My Drive → "${d.folderName}". Set that folder to "Anyone with the link can view" once, so clients can open what the bot sends.` : 'Found, but the folder couldn\'t be made', 'Check the Google Drive app is signed in and running.');
       }
+    }
+    {
+      const es = email.status();
+      if (es.enabled && (es.address || es.hasPassword)) {
+        const ok = await email.verify().then(() => true, (err) => err.message);
+        add('Email', 'Email to agents', ok === true, ok === true ? `Sends from ${es.address}` : ok, 'Check the address in the settings and the app password (handbook → Email), then restart the bot.');
+      } else warn('Email', 'Email to agents', 'Not set up: the bot can\'t email agents for you yet', 'See the handbook → Email (about 3 minutes).');
     }
     add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
     add('Settings', 'Learned texting style', !!style.guide, style.guide ? `From ${style.general?.length ?? 0} examples (${style.updatedAt ? new Date(style.updatedAt).toLocaleDateString('en-GB') : ''})` : 'Not learned yet', 'Relearn it from your chats.', 'relearn');

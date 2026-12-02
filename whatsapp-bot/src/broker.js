@@ -315,6 +315,16 @@ export async function embedPhotos(deals, { perDeal = 3, maxBytes = 1_500_000, to
  * evidence links, agent, auction house or website names; comparables by description only.
  * Always ends "Found by Deal Pro".
  */
+/** What has to be confirmed before a client can use a property for their strategy (shown in every pack). */
+export function strategyCheck(strategy = '') {
+  const s = String(strategy).toLowerCase();
+  if (/r2r|r2hmo|r2sa|rent[- ]?to[- ]?rent|company let|serviced|\bsa\b|social|supported|exempt|sublet/.test(s))
+    return 'Not yet confirmed for rent-to-rent. Each property still has to be confirmed with the agent/landlord for your strategy (consent to a company let and subletting, and for HMO/SA use where relevant) before you commit or pay anything. We confirm this for the ones you want to go ahead with.';
+  if (/hmo/.test(s)) return 'Not yet confirmed for HMO use. Licensing, Article 4/planning and room sizes still have to be confirmed for each property before you commit.';
+  if (/flip|brrr|refurb|develop|convert|planning/.test(s)) return 'Not yet confirmed for your plans. Planning, building condition and the numbers still have to be confirmed for each property before you commit.';
+  return 'Each property still has to be confirmed for your strategy (and checked with your own due diligence) before you commit.';
+}
+
 export function packHtml({ clientName, ownerName, details, summary, deals, includeLinks = false, expanded = false }) {
   const owner = includeLinks;
   const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -360,6 +370,7 @@ export function packHtml({ clientName, ownerName, details, summary, deals, inclu
         ${(d.numbers || []).length ? `<h3>Numbers after all costs</h3>${table(['', 'Figure'], d.numbers.map((r) => [bold(r.label), /^(total|profit|roi)/i.test(r.label) ? `<b>${esc(r.value)}</b>` : esc(r.value)]))}` : ''}
         <h3>Why it fits you</h3><p class="facts">${esc(d.whyItFits)}</p>
         ${d.watchOut ? `<h3>What to check</h3><p class="facts">${esc(d.watchOut)}</p>` : ''}
+        <p class="small"><b>To confirm:</b> ${esc(strategyCheck(details?.strategy))}</p>
         ${owner ? '' : '<p class="small">Pre-NDA summary: the address, listing and full evidence are shared once you\'d like to proceed with this deal.</p>'}
         <div class="pfoot"><span>${owner ? 'DEAL EVIDENCE' : 'PRE-NDA DEAL PACK'}</span><span>Made with Deal Pro</span></div>
       </div></details></div>
@@ -416,6 +427,7 @@ th{background:var(--soft);font-weight:600;color:var(--ink);white-space:nowrap}td
   <h1>${deals.length} deal${deals.length === 1 ? '' : 's'} for ${esc(clientName)}</h1>
   <p>${esc(summary || '')}</p>
   <p><b>What you asked for:</b> ${esc(criteriaText(details).replace(/\n/g, ' · '))}</p>
+  <p style="border-left:4px solid #c8102e;padding:8px 12px;background:rgba(200,16,46,.08);border-radius:8px"><b>⚠️ To confirm:</b> ${esc(strategyCheck(details?.strategy))}</p>
   <ul>${deals.map((d, i) => `<li><b>Deal ${i + 1}: ${esc(d.title)}</b>, ${esc(d.area)}. ${esc(d.headline || d.price)}</li>`).join('')}</ul>
   <p>Prepared by ${esc(ownerName)} · ${date}. Tap <b>View deal pack</b> on any deal for the full numbers.</p>
 </div>

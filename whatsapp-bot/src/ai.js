@@ -183,6 +183,25 @@ export async function readAgentContact({ config, text }) {
   return ask({ config, tier: 'light', system: 'You read property listing pages.', prompt: `From this property listing page, give the estate/letting agent marketing it: agent (company name), branch (town/branch), phone (the branch's UK phone number), email (only if shown). Empty strings for anything not on the page. Never guess.\n\n${String(text).slice(0, 30000)}`, schema, maxTokens: 500 }).catch(() => null);
 }
 
+/** An email to the agent marketing a property, from the owner: { subject, body }. */
+export async function writeAgentEmail({ config, property, client, extra = '', signature = '' }) {
+  const schema = { type: 'object', properties: { subject: { type: 'string' }, body: { type: 'string' } }, required: ['subject', 'body'], additionalProperties: false };
+  return ask({
+    config,
+    system: `You write short, polite, professional emails from ${config.ownerName}, a UK property deal sourcer, to estate/letting agents.`,
+    prompt: `Write an email to the agent about this property.
+
+PROPERTY: ${property.address || property.area} · ${property.title || ''} · ${property.price || ''}${property.url ? ` · listing: ${property.url}` : ''}
+WHAT THE CLIENT WANTS IT FOR (never name the client): strategy ${client.strategy || 'not stated'}; ${client.notes || ''}
+${extra ? `THE OWNER ALSO WANTS TO ASK/SAY: ${extra}\n` : ''}
+Ask for (unless the owner said otherwise): the floorplan, the size of every bedroom in m², all photos, whether it is still available and from when, and when it can be viewed. If the strategy is rent-to-rent / R2HMO / R2SA / company let / social or supported housing, be upfront about it and ask whether the landlord would consent to it (a company let to a professional operator who sublets), because that has to be confirmed before the client can go ahead. If occupancy is relevant, say one adult per bedroom unless the notes say otherwise.
+Subject: short, with the street and the listing reference if there is one. Body: plain text, under 150 words, no markdown, British English, end with exactly this signature:
+${signature || config.ownerName}`,
+    schema,
+    maxTokens: 1500,
+  });
+}
+
 /** A tiny test question (for diagnostics). */
 export const askQuick = (config) => ask({ config, system: 'Answer with the single word OK.', prompt: 'Say OK', tier: 'light' });
 
@@ -259,8 +278,9 @@ export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s plat
 
 export function businessFacts(config) {
   const fee = config.broker?.sourcingFee ? `\n- HOW THE SOURCING FEE WORKS (explain it simply when they ask how the fee works or what it costs; never negotiate it or agree a different figure: ${config.ownerName || 'the owner'} confirms the exact fee): ${config.broker.sourcingFee}` : '';
+  const confirm = config.broker?.enabled ? `\n- EVERY PROPERTY SENT STILL HAS TO BE CONFIRMED FOR THE CLIENT'S STRATEGY. For rent-to-rent (R2R, R2HMO, R2SA, company lets, social/supported housing) the landlord's consent to a company let and subletting has NOT been confirmed yet: tell the client clearly when sending deals and whenever they talk about going ahead, viewing or paying, and say you'll confirm it with the agent/landlord before they commit. Never say a property is approved for their strategy unless that has been confirmed.` : '';
   const intro = config.broker?.introducerFee ? `\n- IF SOMEONE ASKS WHAT COMMISSION THEY GET FOR INTRODUCING A BUYER (or bringing a deal / client): ${config.broker.introducerFee}` : '';
-  return baseFacts(config) + fee + intro;
+  return baseFacts(config) + fee + intro + confirm;
 }
 function baseFacts(config) {
   if (config.businessFacts === false) return '';
@@ -589,7 +609,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'add_task', 'delete_sent', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'add_task', 'delete_sent', 'email_agents', 'send_email', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -629,6 +649,8 @@ What the actions do:
 - search_deals: run a new Claude deal search for that client now.
 - drive_folder: make a Google Drive folder. With a client (person): their property photos from their latest deal pack, one subfolder per deal (n = one deal only, else 0), plus their pre-NDA pack, plus any photos attached to this message. Without a person: a folder named text with the attached photos. exact = true if the owner wants the link SENT to the person ("make Elena a drive folder and send it to her"), false to just make it and give the owner the link. text = a folder name only if they gave one (then exact is ignored for naming).
 - delete_sent: delete (for everyone, in WhatsApp) what the bot recently sent to "person". text = "photos", "messages" or "all"; n = how many of the most recent to delete, or 0 for the last batch it sent. WhatsApp only allows this for about 2 days.
+- email_agents: email the agents of a client's properties from the owner's own email ("email the agents for Elena's floorplans", "email the agent for deal 3"). person = the client; n = one deal number, or 0 for every property in their latest pack; text = anything extra to ask or say (e.g. "it's for social housing, 4 people"). The emails are written for each property and shown to the owner before they go.
+- send_email: send an email from the owner's address. person = the email address; text = what to say (the gist, or exact words with exact=true).
 - add_task: put something in the owner's "Your tasks" list for a client (person) with text = the task, e.g. "send Elena the photos labelled by address". Use it when the owner wants to do something themselves before it goes to the client, or says "make it a task".
 - voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
 - set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet), "ready" (wants to proceed) or "agreement" (subject to agreement: a contract needs to be put in place). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.

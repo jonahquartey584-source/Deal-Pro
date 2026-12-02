@@ -94,6 +94,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
       <li><a href="#whatsapp">WhatsApp</a></li>
       <li><a href="#ai">AI (replies and chat)</a></li>
       <li><a href="#connections">Connections</a></li>
+      <li><a href="#email">Email</a></li>
       <li><a href="#drive">Google Drive</a></li>
       <li><a href="#search">Claude (deal search)</a></li>
       <li><a href="#homebase">Qp Homebase planner</a></li>
@@ -265,6 +266,24 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
         <article id="replies-written-by-ai">
           <h3>Replies written by AI</h3>
           <p>Every reply is written by the AI at the moment it's sent: OpenAI first, Claude only if OpenAI can't answer. To check any message, open the <span class="btnname">Activity log</span>: each sent message ends with "written by OpenAI gpt-5-mini" (or Claude). A message with no "written by" was a fixed phrase, used only when the AI was down.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="email">
+      <h2><span class="area">Area</span> Email</h2>
+      <p class="intro">The bot can email agents from your own address: "email the agents for Elena's floorplans" in the chat, or ✉️ Email this agent in a task. You always see the email first; it goes only after your yes (or Send). Sent emails appear in your Gmail Sent folder, and agents reply to your inbox.</p>
+      <div class="entries">
+        <article id="email-to-agents">
+          <h3>Email to agents <span class="tag warn">amber</span></h3>
+          <p class="says"><b>Not set up</b>, or the login was refused.</p>
+          <ol class="steps">
+            <li>In <code>config.business.json</code> set <code>"email": { "address": "you@gmail.com", "name": "Jonah", "phone": "07…" }</code>.</li>
+            <li>Google Account → Security → turn on <b>2-Step Verification</b> → <b>App passwords</b> → create one called "Deal bot". Copy the 16 letters.</li>
+            <li>In Terminal (paste your app password between the quotes):</li>
+          </ol>
+          <div class="cmd"><pre>echo 'export EMAIL_APP_PASSWORD="xxxx xxxx xxxx xxxx"' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div>
+          <p>Then restart the bot from that Terminal window and run Diagnostics. Never paste the app password into a chat or the settings file.</p>
         </article>
       </div>
     </section>
