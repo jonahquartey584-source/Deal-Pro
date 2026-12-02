@@ -280,7 +280,8 @@ export function businessFacts(config) {
   const fee = config.broker?.sourcingFee ? `\n- HOW THE SOURCING FEE WORKS (explain it simply when they ask how the fee works or what it costs; never negotiate it or agree a different figure: ${config.ownerName || 'the owner'} confirms the exact fee): ${config.broker.sourcingFee}` : '';
   const confirm = config.broker?.enabled ? `\n- EVERY PROPERTY SENT STILL HAS TO BE CONFIRMED FOR THE CLIENT'S STRATEGY. For rent-to-rent (R2R, R2HMO, R2SA, company lets, social/supported housing) the landlord's consent to a company let and subletting has NOT been confirmed yet: tell the client clearly when sending deals and whenever they talk about going ahead, viewing or paying, and say you'll confirm it with the agent/landlord before they commit. Never say a property is approved for their strategy unless that has been confirmed.` : '';
   const intro = config.broker?.introducerFee ? `\n- IF SOMEONE ASKS WHAT COMMISSION THEY GET FOR INTRODUCING A BUYER (or bringing a deal / client): ${config.broker.introducerFee}` : '';
-  return baseFacts(config) + fee + intro + confirm;
+  const reg = config.compliance ? `\n- WHO ${String(config.ownerName || 'the owner').toUpperCase()} IS AND WHAT THE BUSINESS IS REGISTERED WITH (answer exactly this if asked about the company, registration, compliance or credentials; never claim anything else): ${config.compliance}` : '';
+  return baseFacts(config) + fee + intro + confirm + reg;
 }
 function baseFacts(config) {
   if (config.businessFacts === false) return '';

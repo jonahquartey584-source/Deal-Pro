@@ -121,6 +121,7 @@
   "chatPictures": true,
   "_chatPictures_help": "Send a picture of the conversation with every alert in Qp Homebase.",
 
+  "compliance": "A sole trader (not a limited company), registered with the ICO (Information Commissioner's Office, for data protection) and a member of the Property Redress Scheme (PRS). Those are the only registrations: don't claim HMRC anti-money-laundering supervision, client money protection, professional indemnity insurance, Propertymark/NAEA/ARLA or a company number. If a client asks about any of those, say you'll come back to them on it and hold, so the owner answers.",
   "strategy": { "buyOnly": true },
   "_strategy_help": "buyOnly: the bot sources properties to BUY; brand-new clients who want to rent (rooms, lets, rent-to-rent, SA, social housing leases) are pointed to Deal Pro instead. Clients who messaged before it was switched on keep the old way.",
   "email": { "address": "", "name": "", "phone": "", "signature": "" },
@@ -154,5 +155,5 @@
 
   "ai": { "provider": "openai", "model": "gpt-5-mini", "lightModel": "gpt-5-mini", "claudeFallback": true, "claudeModel": "sonnet", "claudeLightModel": "haiku", "effort": "low" },
   "_ai_help": "Replies use your OpenAI key first (gpt-5-mini: good and cheap; gpt-5.5 is better but much dearer). The moment OpenAI can't answer (out of credit, key rejected), the bot uses your Claude subscription instead, and keeps doing so for 30 minutes before trying OpenAI again. claudeFallback false = never use Claude for replies. provider \"claude\" = Claude first, OpenAI as the backup.",
-  "configVersion": 11
+  "configVersion": 12
 }
