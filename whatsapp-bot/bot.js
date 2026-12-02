@@ -2267,7 +2267,9 @@ async function handleChat(chat, person) {
   // a call already asked for (same day/time) is not acknowledged again, so they get a normal reply instead.
   const callKey = result?.callRequest?.wants ? `${result.callRequest.date || ''}|${result.callRequest.time || ''}|${(result.callRequest.when || '').toLowerCase().replace(/\W+/g, '')}` : '';
   const prevCall = handled[`callreq:${chatId}`];
-  const repeatCall = callKey && prevCall && Date.now() - prevCall.at < 7 * 86_400_000 && (prevCall.key === callKey || (!result.callRequest.date && !result.callRequest.time));
+  // Only a call asked for in THEIR new message counts (not one the AI spots further up the chat).
+  const askedNow = /\b(call|phone|ring|speak|talk|zoom|teams|meet(ing)?|facetime)\b/i.test(latest);
+  const repeatCall = !askedNow || callKey && prevCall && Date.now() - prevCall.at < 7 * 86_400_000 && (prevCall.key === callKey || (!result.callRequest.date && !result.callRequest.time));
   if (result?.callRequest?.wants && !repeatCall && config.calls?.enabled !== false) {
     handled[`callreq:${chatId}`] = { key: callKey, at: Date.now() };
     saveJson(paths.handled, handled);
@@ -2278,8 +2280,10 @@ async function handleChat(chat, person) {
     // They still get an answer straight away: anything else they asked, and that you'll confirm the time.
     const history = recent.map((m) => ({ fromMe: m.fromMe, text: describe(m) })).filter((m) => !m.text.startsWith(BOT_TAG));
     const ack = await writeAsOwner({ config, styleGuide: style.guide, contactName: person.name, history, instruction: `They want a call${call.when ? ` (${call.when})` : ''}. Say yes, happy to, and that you'll confirm the exact time shortly${call.when ? '' : ' (ask what day and time suit them)'}. Don't confirm a time yet. Also answer anything else in their latest message. Short.` }).catch(() => null);
-    if (ack) {
-      if (await botSend(chat, tidyEmoji([ack], recent.filter((m) => m.fromMe).slice(-8).map((m) => m.body || ''))[0] || ack, { readMs: 2500 })) countReply(chatId);
+    if (result?.ownerTask) await ownerTask(chatId, person, result.ownerTask).catch(() => {});
+    const fresh = ack ? withoutRepeats([ack], recent)[0] : '';
+    if (fresh) {
+      if (await botSend(chat, tidyEmoji([fresh], recent.filter((m) => m.fromMe).slice(-8).map((m) => m.body || ''))[0] || fresh, { readMs: 2500 })) countReply(chatId);
     }
     await brokerStep(chat, person, result, recent);
     return;
