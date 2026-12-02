@@ -121,6 +121,8 @@
   "chatPictures": true,
   "_chatPictures_help": "Send a picture of the conversation with every alert in Qp Homebase.",
 
+  "strategy": { "buyOnly": true },
+  "_strategy_help": "buyOnly: the bot sources properties to BUY; brand-new clients who want to rent (rooms, lets, rent-to-rent, SA, social housing leases) are pointed to Deal Pro instead. Clients who messaged before it was switched on keep the old way.",
   "email": { "address": "", "name": "", "phone": "", "signature": "" },
   "_email_help": "The bot emails agents from this address (shown to you first, sent only after your yes). Gmail: Google Account → Security → 2-Step Verification on → App passwords → create one for Mail, then in Terminal: echo 'export EMAIL_APP_PASSWORD=\"xxxx xxxx xxxx xxxx\"' >> ~/.zshrc and restart the bot from a new Terminal window. Never put the password in this file.",
 
@@ -152,5 +154,5 @@
 
   "ai": { "provider": "openai", "model": "gpt-5-mini", "lightModel": "gpt-5-mini", "claudeFallback": true, "claudeModel": "sonnet", "claudeLightModel": "haiku", "effort": "low" },
   "_ai_help": "Replies use your OpenAI key first (gpt-5-mini: good and cheap; gpt-5.5 is better but much dearer). The moment OpenAI can't answer (out of credit, key rejected), the bot uses your Claude subscription instead, and keeps doing so for 30 minutes before trying OpenAI again. claudeFallback false = never use Claude for replies. provider \"claude\" = Claude first, OpenAI as the backup.",
-  "configVersion": 10
+  "configVersion": 11
 }

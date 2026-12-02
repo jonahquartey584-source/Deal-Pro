@@ -31,3 +31,9 @@ test('deal search covers every Deal Pro platform and the off-market pass', async
   const com = searchPrompt({ strategy: 'Commercial supermarket-let', areas: 'Yorkshire', budget: '£700k' }, {});
   assert.match(com, /LoopNet/);
 });
+
+test('renting vs buying is told apart for the buy-only strategy', async () => {
+  const { wantsToRent } = await import('../src/broker.js');
+  for (const s of ['R2HMO', 'Rental - rooms for clients', 'Serviced Accommodation / Company-let takeovers', '5-7 bed HMO to lease for supported accommodation']) assert.equal(wantsToRent({ strategy: s }), true, s);
+  for (const s of ['BTL', 'HMO purchase', 'BRRR', 'Commercial supermarket-let']) assert.equal(wantsToRent({ strategy: s }), false, s);
+});

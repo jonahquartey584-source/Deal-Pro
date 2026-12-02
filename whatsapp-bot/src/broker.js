@@ -112,6 +112,8 @@ export function isReady(details, config) {
 }
 
 /** True when the client wants somewhere to rent (rooms, flats, houses), not a deal to buy. */
+/** They want to RENT property (for themselves, rooms, or rent-to-rent / company lets / SA / social housing leases), not buy it. */
+export const wantsToRent = (details = {}) => isRental(details) || /rent.?to.?rent|\br2r\b|r2hmo|r2sa|company let|serviced accom|\bsa\b.*(rent|lease)|lease (a|the) |social housing|supported (accommodation|living|housing)|to lease/i.test(`${details.strategy || ''} ${details.lookingFor || ''} ${details.notes || ''}`);
 export const isRental = (details) => /\b(rental|to rent|for rent|rent(ing)? (a|rooms?)|rooms?|lodg|pcm|per month|monthly rent|let(ting)?s?)\b/i.test(`${details.strategy || ''} ${details.lookingFor || ''}`) && !/rent.?to.?rent|r2r|r2sa|serviced/i.test(`${details.strategy || ''} ${details.lookingFor || ''}`);
 
 // Every platform Deal Pro's Deal Finder searches, plus its off-market signals (kept in step with Deal Pro).

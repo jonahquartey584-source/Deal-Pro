@@ -10,7 +10,7 @@ import { decide, inList } from './src/rules.js';
 import { learnStyle, learnClientAnswers, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
-import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental } from './src/broker.js';
+import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental, wantsToRent } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
 import { findWatermarks, readDealAddresses, readAgentContact, writeAgentEmail, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
@@ -91,7 +91,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 10) return;
+  if (v >= 11) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -131,7 +131,12 @@ function migrateConfig() {
     // What someone earns for introducing a buyer (your own answer to this question).
     config.broker.introducerFee = "If the deal goes through, the sourcing fee is usually 1-2%, and they get 40% of what we make.";
   }
-  config.configVersion = 10;
+  if (v < 11) {
+    // New strategy: source properties to BUY; brand-new clients who want to rent are pointed to Deal Pro.
+    // Only clients who first message from now on (existing chats keep the old way).
+    config.strategy = { buyOnly: true, buyOnlySince: new Date().toISOString(), ...(config.strategy || {}) };
+  }
+  config.configVersion = 11;
   saveConfig();
   console.log('Settings updated for this version.');
 }
@@ -578,7 +583,7 @@ function remindLater(chatId, name, about) {
 }
 
 /** Post (or update) a deal sourcing task in homebase when an investor tells us what they want. */
-async function trackLead(chatId, person, lead) {
+async function trackLead(chatId, person, lead, recent = []) {
   // Someone offering US property (agent, sourcer, landlord, SA operator) isn't a client: never search for them.
   const existing = leads[chatId];
   if (lead?.offeringToUs && existing && !existing.supplier && !(existing.packs || []).length && !existing.manual) {
@@ -594,8 +599,20 @@ async function trackLead(chatId, person, lead) {
   if (before === JSON.stringify(details)) return; // nothing new
   const isNew = !leads[chatId];
   delete handled[`removed:${chatId}`];
-  leads[chatId] = { stage: 'new', packs: [], ...leads[chatId], channel: channelOf(chatId), name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
+  // New strategy (from strategy.buyOnlySince): source properties to BUY; brand-new clients who want to RENT are
+  // helped onto Deal Pro instead. Anyone who messaged before it started keeps the old way.
+  const since = Date.parse(config.strategy?.buyOnlySince || '') || Infinity;
+  const firstAt = (recent[0]?.timestamp || 0) * 1000;
+  const brandNew = isNew && firstAt > since && !hadHistory(chatId);
+  leads[chatId] = { stage: 'new', packs: [], ...(isNew ? { createdAt: new Date().toISOString(), newStrategy: brandNew && buyOnly() } : {}), ...leads[chatId], channel: channelOf(chatId), name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
   saveJson(paths.leads, leads);
+  const L = leads[chatId];
+  if (L.newStrategy && wantsToRent(details) && !L.dealProReferral) {
+    L.dealProReferral = new Date().toISOString();
+    saveJson(paths.leads, leads);
+    activity.log('client', `${person.name} wants to rent (${short(details)}): pointing them to Deal Pro instead of sourcing it`, { chatId });
+    await trackProspect(chatId, person, 'curious').catch(() => {});
+  }
   await syncHomebase(chatId);
   await homebase.logActivity(leads[chatId].contactId, `${isNew ? 'New investor from WhatsApp' : 'Updated criteria'}:\n${criteriaText(details)}`);
   activity.log('client', `${isNew ? 'New client' : 'Client updated'}: ${person.name} — ${short(details) || 'criteria so far: ' + Object.values(details).join(', ')}`, { chatId });
@@ -607,6 +624,21 @@ async function trackLead(chatId, person, lead) {
 
 // ---------- deal broker: criteria → Claude search → deal pack → feedback → … ----------
 const short = (d) => [d.strategy, d.areas, d.budget].filter(Boolean).join(' · ');
+
+/** For a brand-new chat under the buy-only strategy: what to do if they turn out to want to rent. */
+function newClientRule(chatId, recent) {
+  if (!buyOnly() || leads[chatId]) return '';
+  const since = Date.parse(config.strategy.buyOnlySince) || Infinity;
+  if (!((recent[0]?.timestamp || 0) * 1000 > since) || hadHistory(chatId)) return '';
+  return `\n\nHOW WE WORK NOW: we source property for clients to BUY (buy-to-let, HMO, BRRR, flips, commercial, auction, below market value). If this person wants to RENT (a home or rooms, rent-to-rent, R2HMO, R2SA, company lets, serviced accommodation, social/supported housing leases), we don't source rentals: don't promise to find or send them rentals. Recommend Deal Pro (usedealpro.com) instead, in a helpful way: it searches the rental sites in one go, finds landlords letting direct or open to a company let, and runs the rent-to-rent / HMO / SA numbers, and it's free to start. If they want to buy, source it as normal.`;
+}
+
+/** The buy-only strategy is on for clients who first message after it started. */
+const buyOnly = () => config.strategy?.buyOnly !== false && !!config.strategy?.buyOnlySince;
+/** Did this chat exist before the new strategy started (any reply, draft, contact or learned messages)? */
+function hadHistory(chatId) {
+  return Boolean(prospects[chatId] || network.get(chatId) || style.chats?.[chatId] || handled[`sent:${chatId}`]);
+}
 
 /** Keep the Qp Homebase planner (plan step + CRM contact) in step with where this investor is. */
 async function syncHomebase(chatId) {
@@ -649,6 +681,7 @@ function dealContext(chatId) {
   const net = networkContext(chatId);
   if (!L || !config.broker?.enabled) return net;
   const lines = net ? [net] : [];
+  if (L.dealProReferral) lines.push(`THIS CLIENT WANTS TO RENT, AND WE NO LONGER SOURCE RENTALS (we source properties to BUY). Don't promise to find or send them rentals and don't run a search. Instead, in a friendly, helpful way, recommend Deal Pro (usedealpro.com): its Deal Finder searches the rental sites (OpenRent, SpareRoom, Rightmove, Zoopla, Gumtree, Facebook Marketplace) in one go, off-market mode finds landlords letting direct or open to a company let, and the Deal Analyser runs the rent-to-rent / HMO / SA numbers. It's free to start. Relate it to exactly what they want, answer their questions about it, and offer help getting started. If they would also consider BUYING, say you can source purchase deals for them.`);
   if (L.stage === 'searching') lines.push('You are searching for deals that match what they asked for. Tell them they are on the way if they ask; never make up deals.');
   if (L.stage === 'nodeals') lines.push('Your last search found nothing suitable yet. You are still looking.');
   // Photos the bot sent them, and which property each is of (so "which one is this for?" can be answered).
@@ -695,7 +728,7 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
     return;
   }
 
-  if (L.supplier || ['searching', 'ready', 'agreement'].includes(L.stage) || !isReady(L.details, config)) return;
+  if (L.supplier || L.dealProReferral || ['searching', 'ready', 'agreement'].includes(L.stage) || !isReady(L.details, config)) return;
   // Searches are expensive (your Claude subscription), so they run only when what the client wants
   // has really changed, or they ask for more/different deals, and at most twice a day per client
   // (Run search on the dashboard always works).
@@ -2111,7 +2144,7 @@ async function handleChat(chat, person) {
   // whatever else is going on in the chat (nothing is sent without you, so it's always safe).
   // Chats labelled "Deal Pro prospect": the bot works on getting them onto Deal Pro, and handles
   // them itself unless prospects.auto is false.
-  const prospect = await isProspect(chat);
+  const prospect = (await isProspect(chat)) || !!leads[chatId]?.dealProReferral;
   const prospectAuto = prospect && config.prospects?.auto !== false;
   const allAuto = channelOf(chatId) === 'linkedin' ? config.linkedin?.replyToEveryone === true : everyoneAuto();
   const approvalOnly = !person.forced && !person.ownerAsked && config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
@@ -2196,7 +2229,7 @@ async function handleChat(chat, person) {
       dealContext: dealContext(chatId),
       dealProProspect: prospect,
       channel: channelOf(chatId),
-      memory: memory.forReply(chatId) + (dealProMentioned(chatId, recent) && !prospect ? `\n\nYou have ALREADY told them about Deal Pro. Do NOT mention Deal Pro or usedealpro.com again unless they ask about it.` : ''),
+      memory: memory.forReply(chatId) + newClientRule(chatId, recent) + (dealProMentioned(chatId, recent) && !prospect ? `\n\nYou have ALREADY told them about Deal Pro. Do NOT mention Deal Pro or usedealpro.com again unless they ask about it.` : ''),
     });
   } catch (err) {
     console.error('AI request failed:', err.message);
@@ -2206,7 +2239,7 @@ async function handleChat(chat, person) {
   await contractCheck(chatId, person, result, recent, lastInId).catch((err) => console.error('Contract check failed:', err.message));
   await bookingFromChat(chatId, person, result).catch((err) => console.error('Schedule check failed:', err.message));
 
-  await trackLead(chatId, person, result?.lead).catch((err) => console.error('Could not post lead:', err.message));
+  await trackLead(chatId, person, result?.lead, recent).catch((err) => console.error('Could not post lead:', err.message));
   // You asked for a reply: always send one (never "hold on" or just an alert).
   if ((person.forced || person.ownerAsked) && result && (result.action !== 'reply' || !result.messages?.length)) {
     let words = result.messages?.length ? result.messages : result.suggestedReply ? [result.suggestedReply] : [];
@@ -3284,6 +3317,7 @@ const dashboardApi = {
         waitingOnYou: isWaitingOnYou(chatId),
         waitingFor: isWaitingOnYou(chatId) ? waitingReason.get(chatId) || '' : '',
         supplier: !!L.supplier,
+        dealProReferral: !!L.dealProReferral,
         contract: L.contract || null,
         channel: channelOf(chatId),
         rental: isRental(L.details || {}),
