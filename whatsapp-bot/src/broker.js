@@ -114,6 +114,23 @@ export function isReady(details, config) {
 /** True when the client wants somewhere to rent (rooms, flats, houses), not a deal to buy. */
 export const isRental = (details) => /\b(rental|to rent|for rent|rent(ing)? (a|rooms?)|rooms?|lodg|pcm|per month|monthly rent|let(ting)?s?)\b/i.test(`${details.strategy || ''} ${details.lookingFor || ''}`) && !/rent.?to.?rent|r2r|r2sa|serviced/i.test(`${details.strategy || ''} ${details.lookingFor || ''}`);
 
+// Every platform Deal Pro's Deal Finder searches, plus its off-market signals (kept in step with Deal Pro).
+const PLATFORMS = {
+  rent: ['OpenRent (openrent.co.uk, mostly private landlords)', 'SpareRoom (spareroom.co.uk, rooms and whole homes)', 'Rightmove to-rent', 'Zoopla to-rent', 'OnTheMarket', 'Gumtree property', 'Facebook Marketplace property (facebook.com/marketplace/item/…)', 'local letting agents\' own sites'],
+  buy: ['Rightmove', 'Zoopla', 'OnTheMarket', 'PrimeLocation', 'Purplebricks', 'Gumtree property', 'Facebook Marketplace property (facebook.com/marketplace/item/…)', 'EIG Property Auctions (lots from many auctioneers, incl. unsold lots)', 'Auction House UK', 'Allsop', 'SDL Auctions', 'Savills Auctions', 'iamsold', 'Pugh / BTG Eddisons auctions'],
+  commercial: ['Rightmove Commercial', 'LoopNet', 'Zoopla commercial', 'EIG and Allsop / Savills / Acuitus commercial lots', 'commercial agents\' own sites'],
+};
+const OFF_MARKET = {
+  buy: 'probate or deceased-estate sales, repossessions / mortgagee / receiver sales, auction lots and lots unsold in the last 30 days ("post-auction", "available now"), "cash buyers only" or unmortgageable, needs modernisation, reduced several times or on the market for months, chain-free quick sales, tenanted investments, and sales direct from owners (Facebook Marketplace, Gumtree)',
+  rent: 'landlords letting direct with no agent (OpenRent, Gumtree, Facebook Marketplace), landlords who say they are open to a company let, sublet, rent-to-rent or serviced accommodation, homes available for weeks or reduced, and tired or unfurnished homes a landlord wants let quickly',
+};
+function platformGuide(details, mode) {
+  const commercial = /commercial|retail|shop|office|industrial|mixed[- ]use|supermarket|warehouse/i.test(`${details.strategy} ${details.lookingFor} ${details.notes}`);
+  return `- Search EVERY relevant platform Deal Pro uses (use "site:" searches, e.g. site:openrent.co.uk …): ${[...PLATFORMS[mode], ...(commercial ? PLATFORMS.commercial : [])].join('; ')}.
+- ALSO run an off-market pass and prefer what it finds: ${OFF_MARKET[mode]}. Tag each deal's verdictText with why it stands out (e.g. "Probate", "Landlord direct", "Unsold at auction", "Open to company let").
+- Facebook: Marketplace adverts can be found through web search (site:facebook.com/marketplace …). Facebook groups need a login, so don't try them; say "check the Facebook groups" in the summary if the search was thin.`;
+}
+
 function rentalPrompt(details, { exclude = [], count = 4 }) {
   return `You are finding UK rental properties for a client (they may be renting for themselves or placing their own clients). Find ${count} real, currently available rentals that match.
 
@@ -121,7 +138,8 @@ WHAT THEY NEED:
 ${criteriaText(details)}
 
 How to search:
-- Use web search to find live rental listings: SpareRoom (rooms), OpenRent, Rightmove and Zoopla to-rent, OnTheMarket, Gumtree, and letting agents. Rooms in shared houses if they want rooms; whole flats/houses if they want a whole property.
+${platformGuide(details, 'rent')}
+- Use web search to find live rental listings: SpareRoom (rooms), OpenRent, Rightmove and Zoopla to-rent, OnTheMarket, Gumtree, Facebook Marketplace and letting agents. Rooms in shared houses if they want rooms; whole flats/houses if they want a whole property.
 - Open each listing page to confirm it's still available and the rent, bills, deposit and available date are right. Leave out anything let agreed or that you couldn't open.
 - Stay within their monthly budget and area. If little matches, widen to neighbouring areas with good transport links and say so in the summary.
 - From each listing page, collect up to 4 direct photo URLs of the property (the gallery images or the og:image).
@@ -129,7 +147,7 @@ How to search:
 ${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- Never invent a listing. If you genuinely can't find suitable live rentals, return an empty "deals" list and explain why in the summary.`;
 }
 
-function searchPrompt(details, { exclude = [], count = 4, fee = '' }) {
+export function searchPrompt(details, { exclude = [], count = 4, fee = '' }) {
   if (isRental(details)) return rentalPrompt(details, { exclude, count });
   return `You are sourcing UK property investment deals for an investor. Find ${count} real, currently available properties that match their criteria.
 
@@ -137,6 +155,7 @@ THE INVESTOR'S CRITERIA:
 ${criteriaText(details)}
 
 How to search:
+${platformGuide(details, /r2r|r2hmo|r2sa|rent[- ]?to[- ]?rent|serviced|\bsa\b|company let|social|supported/i.test(details.strategy || '') ? 'rent' : 'buy')}
 - Use web search to find live listings on UK property sites: Rightmove, Zoopla, OnTheMarket, auction sites (EIG, Auction House, Allsop, SDL, iamsold) for purchases, and OpenRent, SpareRoom, Rightmove and Zoopla lettings for rent-to-rent or serviced accommodation.
 - Open each listing page to confirm it is still available and the details are right. Leave out anything sold, let, under offer or that you could not open.
 - From each listing page, collect up to 4 direct photo URLs of the property (the gallery images or the og:image), so the deal pack can show them.
@@ -149,7 +168,7 @@ How to search:
   - An itemised refurbishment breakdown with a contingency, if work is needed.
   - The numbers after all costs, row by row (stamp duty at additional-property rates, legal and survey, fees, refurbishment, holding costs${'${FEE}'}, total cash in, end value or rent, selling costs, profit, ROI / yield / cash flow), and the highest price at which it still works.
 - Use realistic local rents and costs and mark every estimate "(est.)". Never invent facts about a property; say "not found" where you couldn't confirm something.
-${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- Be efficient (this runs on the owner's Claude subscription): aim for about 12 web searches and 15 page opens in total, stop once you have enough good deals, and don't re-check pages you've already read.
+${exclude.length ? `- They have already been sent these, so do not include them again:\n${exclude.map((u) => `  - ${u}`).join('\n')}\n` : ''}- Be efficient (this runs on the owner's Claude subscription): aim for about 16 web searches and 16 page opens (cover the platforms in as few searches as you can) in total, stop once you have enough good deals, and don't re-check pages you've already read.
 - If you genuinely cannot find any suitable live deals, return an empty "deals" list and explain why in the summary.`.replace('${FEE}', fee ? `, the sourcing fee (${fee})` : '');
 }
 

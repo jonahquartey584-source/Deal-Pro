@@ -18,3 +18,16 @@ test("the client's pack has no listing links; your copy does", () => {
   assert.ok(packHtml({ ...data, includeLinks: true }).includes('rightmove.co.uk'));
   assert.ok(!packHtml({ ...data, clientName: '<b>x</b>' }).includes('<b>x</b>'));
 });
+
+test('deal search covers every Deal Pro platform and the off-market pass', async () => {
+  const { searchPrompt } = await import('../src/broker.js');
+  const r2r = searchPrompt({ strategy: 'R2HMO', areas: 'Coventry CV1', budget: '£1,500 pcm' }, {});
+  assert.match(r2r, /OpenRent/);
+  assert.match(r2r, /Facebook Marketplace/);
+  assert.match(r2r, /landlords letting direct/);
+  const btl = searchPrompt({ strategy: 'BTL', areas: 'Leeds', budget: '£120k' }, {});
+  assert.match(btl, /EIG Property Auctions/);
+  assert.match(btl, /probate/);
+  const com = searchPrompt({ strategy: 'Commercial supermarket-let', areas: 'Yorkshire', budget: '£700k' }, {});
+  assert.match(com, /LoopNet/);
+});
