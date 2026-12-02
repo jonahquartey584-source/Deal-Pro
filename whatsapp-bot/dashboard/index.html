@@ -1136,7 +1136,7 @@ $('#taskList').addEventListener('click', async (e) => {
     box.innerHTML = '<div class="small muted">Writing the email…</div>';
     try {
       const m = await api('/api/tasks/email-draft', { id: openTask.id, deal: Number(em.dataset.email) });
-      box.innerHTML = `<div class="tgroup" style="background:var(--panel2)"><div class="small muted">To ${esc(m.to)} (${esc(m.agent || 'agent')}) · sent from your email · check it, edit it, then send</div>
+      box.innerHTML = `<div class="tgroup" style="background:var(--panel2)"><div class="small muted">From <b>${esc(m.from || '')}</b> to ${esc(m.to)} (${esc(m.agent || 'agent')}) · check it, edit it, then send</div>
         <input data-em-subject value="${esc(m.subject)}" style="margin:6px 0"><textarea data-em-body rows="8">${esc(m.body)}</textarea>
         <div class="row" style="margin-top:6px;gap:8px"><div class="spacer"></div><button class="btn small" data-em-cancel>Cancel</button><button class="btn primary small" data-em-send='${esc(JSON.stringify({ to: m.to, deal: m.deal, address: m.address, agent: m.agent }))}'>Send email</button></div></div>`;
     } catch (err) { box.innerHTML = `<div class="banner bad">${esc(err.message)}</div>`; }

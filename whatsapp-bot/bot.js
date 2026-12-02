@@ -2592,8 +2592,8 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
           continue;
         }
         a.drafts = await Promise.all((a.n ? [a.n] : packDealInfo(who.chatId).map((_, i) => i + 1)).map((n) => draftAgentEmail(who.chatId, n, a.text).catch((err) => ({ error: err.message, deal: n }))));
-        lines.push(...a.drafts.map((m) => (m.error ? `• Deal ${m.deal}: ⚠️ ${m.error}` : `• Email to ${m.to} (${m.agent || 'agent'}, deal ${m.deal})\n   Subject: ${m.subject}\n   ${m.body.replace(/\n+/g, '\n   ')}`)));
-      } else if (a.type === 'send_email') lines.push(`• Email to ${a.person}: ${a.exact ? `"${a.text}"` : `(written for you) ${a.text}`}`);
+        lines.push(...a.drafts.map((m) => (m.error ? `• Deal ${m.deal}: ⚠️ ${m.error}` : `• Email from ${email.address()} to ${m.to} (${m.agent || 'agent'}, deal ${m.deal})\n   Subject: ${m.subject}\n   ${m.body.replace(/\n+/g, '\n   ')}`)));
+      } else if (a.type === 'send_email') lines.push(`• Email from ${email.address()} to ${a.person}: ${a.exact ? `"${a.text}"` : `(written for you) ${a.text}`}`);
       else if (a.type === 'delete_sent') lines.push(`• Delete for everyone the ${a.n ? `last ${a.n}` : 'last batch of'} ${/photo/i.test(a.text || '') ? 'photos' : /message/i.test(a.text || '') ? 'messages' : 'things'} I sent ${name}`);
     }
     pendingSend = { actions: res.actions, images: images.slice(0, 6), at: Date.now() };
@@ -3444,7 +3444,7 @@ const dashboardApi = {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
     if (!email.ready()) throw new HttpError(409, "Email isn't set up yet: see the handbook → Email.");
-    return draftAgentEmail(t.chatId, Number(deal)).catch((err) => {
+    return draftAgentEmail(t.chatId, Number(deal)).then((m) => ({ ...m, from: email.address() })).catch((err) => {
       throw new HttpError(409, err.message);
     });
   },
