@@ -91,7 +91,7 @@ let config = loadConfig();
 // Settings from older versions that are now changed for everyone (your own edits are kept otherwise).
 function migrateConfig() {
   const v = Number(config.configVersion) || 0;
-  if (v >= 12) return;
+  if (v >= 11) return;
   if (config.youTakeOverMinutes === undefined || config.youTakeOverMinutes === 15) config.youTakeOverMinutes = 3; // pause 3 min after you text
   if ((config.maxRepliesPerChatPerHour ?? 10) <= 10) config.maxRepliesPerChatPerHour = 20;
   if (Array.isArray(config.businessFacts)) {
@@ -136,10 +136,7 @@ function migrateConfig() {
     // Only clients who first message from now on (existing chats keep the old way).
     config.strategy = { buyOnly: true, buyOnlySince: new Date().toISOString(), ...(config.strategy || {}) };
   }
-  if (v < 12 && !config.compliance) {
-    config.compliance = "A sole trader (not a limited company), registered with the ICO (Information Commissioner's Office, for data protection) and a member of the Property Redress Scheme (PRS). Those are the only registrations: don't claim HMRC anti-money-laundering supervision, client money protection, professional indemnity insurance, Propertymark/NAEA/ARLA or a company number. If a client asks about any of those, say you'll come back to them on it and hold, so the owner answers.";
-  }
-  config.configVersion = 12;
+  config.configVersion = 11;
   saveConfig();
   console.log('Settings updated for this version.');
 }
