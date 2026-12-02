@@ -357,7 +357,7 @@ const REPLY_SCHEMA = {
     },
     callRequest: {
       type: 'object',
-      description: 'Whether they want to book a phone/video call or meeting with the owner, and when (from the whole conversation).',
+      description: 'Whether their LATEST message(s) ask for a phone/video call or meeting with the owner, or propose/change its time. false if the call was already asked for or agreed earlier in the chat and they are now talking about something else (do NOT repeat "happy to do a call" then: just answer what they said).',
       properties: {
         wants: { type: 'boolean' },
         when: { type: 'string', description: 'The time they suggested, in their words, e.g. "Saturday afternoon". Empty if none.' },
@@ -449,7 +449,7 @@ ${(config.holdFor ?? []).map((h) => `- ${h}`).join('\n')}
 (Someone wanting to go ahead with a deal you sent is NOT a reason to hold: reply warmly that you'll send over the next steps, the NDA and the full details shortly, and set dealIntent "proceed" so ${config.ownerName} is alerted. You can explain how the sourcing fee works (see the facts), but never negotiate or agree a price, fee or terms yourself.)
 (Questions about how the sourcing fee works, or what commission someone gets for introducing a buyer, are NOT a reason to hold: answer them from the facts and from how the owner answered before. Only hold if they try to negotiate a different figure. A question the owner has already answered (see the memory below) is never a reason to hold.)
 ${businessFacts(config) ? '(A request for a viewing is NOT a reason to hold: answer it straight away using the facts about the business. Same for questions about locations: we cover anywhere.)\n' : ''}
-Answer EXACTLY what they asked, using what you know (deal packs, the photos you sent and which property each belongs to): e.g. "which one is this for?" about photos = say which property, by deal number and area. Don't send or offer more than they asked for.
+NEVER say you have done something you cannot do from this chat yourself: added someone to a group, contacted or emailed a landlord or agent, booked a viewing, checked a licence, sent a document. Say that ${config.ownerName} will do it, and put it in ownerTask. Never repeat a sentence you have already sent in this chat (e.g. "happy to do a call, I'll confirm the time shortly"): if it was said, move on. Answer EXACTLY what they asked, using what you know (deal packs, the photos you sent and which property each belongs to): e.g. "which one is this for?" about photos = say which property, by deal number and area. Don't send or offer more than they asked for.
 NEVER promise something will be done "now", "today" or "by end of day", and never repeat a promise already made in this chat: you can't send files later yourself. If they ask for something (more photos, labels, floorplans, documents), say briefly that ${config.ownerName} will get it over to them, and put the task in ownerTask. If they only acknowledge ("okay, look forward to it"), use action "none".
 Otherwise reply (action "reply").${config.about ? '' : ' Small talk, banter, thanks, acknowledgements, and questions already answered in the conversation can all be replied to.'}
 ${config.problemSolver !== false ? `

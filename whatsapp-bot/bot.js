@@ -1986,6 +1986,15 @@ async function ownerTask(chatId, person, task) {
   await homebase.addTodo(`${person.name}: ${t}`).catch(() => {});
 }
 
+/** Never say the same sentence twice in a chat ("happy to do a call tomorrow, I'll confirm the time shortly"…). */
+function withoutRepeats(messages, recent) {
+  const key = (t) => normText(t).replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+  const said = new Set(recent.filter((m) => m.fromMe).slice(-15).flatMap((m) => String(m.body || '').split(/(?<=[.!?🙏])\s+|\n+/)).map(key).filter((k) => k.length > 20));
+  return messages
+    .map((msg) => String(msg).split(/(?<=[.!?🙏])\s+|\n+/).filter((sent) => !said.has(key(sent))).join(' ').replace(/\s+([.,!?])/g, '$1').trim())
+    .filter((m) => m.length > 1);
+}
+
 /** What really happened in a chat since `started`: the words sent, or why nothing was sent. */
 async function replyOutcome(chatId, person, started) {
   const chat = await getChat(chatId).catch(() => null);
@@ -2214,8 +2223,14 @@ async function handleChat(chat, person) {
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
   if (prospect) await trackProspect(chatId, person, result?.dealProInterest);
 
-  // Someone wants a call: you confirm every call yourself, then it goes in the CRM.
-  if (result?.callRequest?.wants && config.calls?.enabled !== false) {
+  // Someone wants a call: you confirm every call yourself, then it goes in the CRM. Only once per request:
+  // a call already asked for (same day/time) is not acknowledged again, so they get a normal reply instead.
+  const callKey = result?.callRequest?.wants ? `${result.callRequest.date || ''}|${result.callRequest.time || ''}|${(result.callRequest.when || '').toLowerCase().replace(/\W+/g, '')}` : '';
+  const prevCall = handled[`callreq:${chatId}`];
+  const repeatCall = callKey && prevCall && Date.now() - prevCall.at < 7 * 86_400_000 && (prevCall.key === callKey || (!result.callRequest.date && !result.callRequest.time));
+  if (result?.callRequest?.wants && !repeatCall && config.calls?.enabled !== false) {
+    handled[`callreq:${chatId}`] = { key: callKey, at: Date.now() };
+    saveJson(paths.handled, handled);
     const c = result.callRequest;
     const call = { when: c.when, date: /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? c.date : '', time: /^\d{2}:\d{2}$/.test(c.time) ? c.time : '', minutes: c.minutes || 30 };
     activity.log('client', `📞 ${person.name} wants a call${call.date ? `: ${callLabel(call)}` : ''} — waiting for you to confirm`, { chatId });
@@ -2303,7 +2318,7 @@ async function handleChat(chat, person) {
 
   // Emojis like a person: not the same one every message, and not on every message.
   const myRecent = recent.filter((m) => m.fromMe).slice(-8).map((m) => m.body || '');
-  const toSend = humanise(withoutRepeatDealPro(tidyEmoji(result.messages, myRecent), chatId, recent, latest, prospect));
+  const toSend = humanise(withoutRepeats(withoutRepeatDealPro(tidyEmoji(result.messages, myRecent), chatId, recent, latest, prospect), recent));
   if (!toSend.length) return;
   const since = Date.now();
   const readMs = Math.min(1200 + latest.length * 25, 6000) * (0.8 + Math.random() * 0.4); // reading their message first
