@@ -409,7 +409,7 @@ function render() {
   const s = S;
   $('#profilePill').textContent = `${s.profile === 'default' ? 'Personal' : s.profile[0].toUpperCase() + s.profile.slice(1)} number${s.owner ? ' · ' + s.owner : ''}`;
   const [cls, label] = waLabel(s.whatsapp.status);
-  $('#waPill').className = `pill ${cls}`; $('#waPill').innerHTML = `<span class="dot"></span> ${esc(label)}`;
+  $('#waPill').className = `pill ${cls}`; $('#waPill').innerHTML = `<span class="dot"></span> ${esc(label)}${s.whatsapp.loading ? ` ${esc(s.whatsapp.loading.percent)}% (syncing your chats)` : ''}`;
   $('#versionPill').textContent = `v${s.version}`;
   try { renderSchedule(); } catch (err) { console.error(err); }
   try { renderTasks(); } catch (err) { console.error(err); }

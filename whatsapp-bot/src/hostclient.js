@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import puppeteer from 'puppeteer';
 
@@ -84,6 +85,19 @@ export function createHostClient({ here, profile, show = false, log = console })
   // ---------- start the connection if needed, then listen to it ----------
   async function ensureHost() {
     let h = readHost();
+    // Running an older copy of the connection (from before an update)? Restart it so the update applies.
+    // It stays signed in (the login is saved), so no QR code is needed.
+    const code = crypto.createHash('sha1').update(fs.readFileSync(path.join(here, 'wa-host.js'))).digest('hex').slice(0, 12);
+    if (h && h.code !== code) {
+      log.log('Updating the WhatsApp connection to the new version (you stay signed in)…');
+      try {
+        await fetch(`http://127.0.0.1:${h.port}/call`, { method: 'POST', headers: { Authorization: `Bearer ${h.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'stop', args: [] }), signal: AbortSignal.timeout(5000) });
+      } catch {}
+      for (let i = 0; i < 40 && readHost(); i++) await new Promise((r) => setTimeout(r, 500));
+      if (readHost()) try { process.kill(h.pid, 'SIGTERM'); } catch {}
+      await new Promise((r) => setTimeout(r, 2000));
+      h = readHost();
+    }
     if (h) return h;
     log.log('Starting the WhatsApp connection (it keeps running when the bot restarts)…');
     const out = fs.openSync(logFile, 'a');

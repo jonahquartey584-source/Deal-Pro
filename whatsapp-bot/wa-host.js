@@ -98,6 +98,10 @@ let lastCode = null;
 let everLoggedIn = false;
 let reopening = false;
 let startingSince = Date.now();
+let lastProgressAt = Date.now(); // the last sign WhatsApp is still loading (a new loading %, signing in…)
+let loading = null; // { percent, message } while WhatsApp syncs after signing in
+// This file's own fingerprint, so the bot can tell when it's running an older copy and restart it.
+const CODE = crypto.createHash('sha1').update(fs.readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 const listeners = new Set();
 function emit(event, data) {
   const line = `data: ${JSON.stringify({ event, data })}\n\n`;
@@ -133,7 +137,7 @@ const content = (c) => (typeof c === 'string' ? c : new MessageMedia(c.mimetype,
 
 // ---------- what the bot can ask for ----------
 const calls = {
-  hello: () => ({ protocol: HOST_PROTOCOL, status, qr: status === 'waiting-for-scan' ? lastQr : null, code: status === 'waiting-for-scan' ? lastCode : null, info: client.info ? { wid: { _serialized: client.info.wid._serialized, user: client.info.wid.user }, pushname: client.info.pushname } : null, everLoggedIn }),
+  hello: () => ({ protocol: HOST_PROTOCOL, code: CODE, loading, status, qr: status === 'waiting-for-scan' ? lastQr : null, code: status === 'waiting-for-scan' ? lastCode : null, info: client.info ? { wid: { _serialized: client.info.wid._serialized, user: client.info.wid.user }, pushname: client.info.pushname } : null, everLoggedIn }),
   getState: () => client.getState(),
   getChats: async () => (await client.getChats()).map(serChat),
   getChat: async (id) => serChat(await chat(id)),
@@ -178,13 +182,21 @@ client.on('code', (code) => {
 client.on('authenticated', () => {
   everLoggedIn = true;
   status = 'linking';
+  lastProgressAt = Date.now();
   lastQr = lastCode = null;
   emit('authenticated');
 });
 client.on('auth_failure', (m) => emit('auth_failure', String(m)));
+// While WhatsApp syncs after signing in (can take several minutes after a night offline), it reports a %.
+client.on('loading_screen', (percent, message) => {
+  lastProgressAt = Date.now();
+  loading = { percent: Number(percent) || 0, message: String(message || '') };
+  emit('loading', loading);
+});
 client.on('ready', () => {
   everLoggedIn = true;
   status = 'ready';
+  loading = null;
   log(`WhatsApp connected as ${client.info?.pushname} (+${client.info?.wid?.user})`);
   emit('ready', calls.hello());
 });
@@ -211,6 +223,8 @@ async function reopen(why) {
   reopening = true;
   status = 'starting';
   startingSince = Date.now();
+  lastProgressAt = Date.now();
+  loading = null;
   log(`Opening WhatsApp (${why})…`);
   emit('starting', why);
   try {
@@ -234,7 +248,10 @@ async function reopen(why) {
 setInterval(() => {
   if (reopening || ['waiting-for-scan', 'needs-link'].includes(status)) return;
   if (client.pupBrowser && !client.pupBrowser.connected) reopen('the window was closed');
-  else if (['starting', 'linking'].includes(status) && Date.now() - startingSince > 3 * 60_000) reopen('loading took too long');
+  // Opening: 3 minutes. Signed in and syncing: as long as it keeps making progress (up to 10 minutes with no
+  // progress, 30 minutes in all), so a long sync after a night offline is never cut off and started again.
+  else if (status === 'starting' && Date.now() - startingSince > 3 * 60_000) reopen('opening took too long');
+  else if (status === 'linking' && (Date.now() - lastProgressAt > 10 * 60_000 || Date.now() - startingSince > 30 * 60_000)) reopen('loading stopped making progress');
 }, 15_000).unref();
 
 // ---------- the local connection the bot uses ----------
@@ -273,7 +290,7 @@ const server = http.createServer(async (req, res) => {
   res.end();
 });
 server.listen(0, '127.0.0.1', () => {
-  fs.writeFileSync(hostFile, JSON.stringify({ pid: process.pid, port: server.address().port, token, protocol: HOST_PROTOCOL, startedAt: new Date().toISOString() }), { mode: 0o600 });
+  fs.writeFileSync(hostFile, JSON.stringify({ pid: process.pid, port: server.address().port, token, protocol: HOST_PROTOCOL, code: CODE, startedAt: new Date().toISOString() }), { mode: 0o600 });
   log(`WhatsApp connection running (process ${process.pid}).`);
 });
 

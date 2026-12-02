@@ -1582,6 +1582,10 @@ client.on('host-error', (m) => {
   lastHostError = m;
   activity.log('error', m);
 });
+let waLoading = null; // { percent, message } while WhatsApp syncs after signing in
+client.on('loading', (l) => {
+  waLoading = l;
+});
 client.on('host-status', (st) => {
   if (st && st !== 'ready') waStatus = st; // "ready" is set by the ready handler
 });
@@ -3338,6 +3342,7 @@ const dashboardApi = {
       brokerEnabled: !!config.broker?.enabled,
       startedAt,
       whatsapp: {
+        loading: waStatus === 'linking' ? waLoading : null,
         status: waStatus,
         name: client.info?.pushname || null,
         number: client.info?.wid?.user || null,
