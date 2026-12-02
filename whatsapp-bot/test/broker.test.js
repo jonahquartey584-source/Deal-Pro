@@ -37,3 +37,36 @@ test('renting vs buying is told apart for the buy-only strategy', async () => {
   for (const s of ['R2HMO', 'Rental - rooms for clients', 'Serviced Accommodation / Company-let takeovers', '5-7 bed HMO to lease for supported accommodation']) assert.equal(wantsToRent({ strategy: s }), true, s);
   for (const s of ['BTL', 'HMO purchase', 'BRRR', 'Commercial supermarket-let']) assert.equal(wantsToRent({ strategy: s }), false, s);
 });
+
+test('lease options and other routes to ownership are purchases, even run as SA', async () => {
+  const { wantsToRent } = await import('../src/broker.js');
+  for (const s of ['Lease option, run as serviced accommodation', 'Rent to buy', 'Purchase option for SA', 'Exchange with delayed completion']) assert.equal(wantsToRent({ strategy: s }), false, s);
+});
+
+test('Deal Pro search: the client\'s criteria become Deal Finder filters, and results become pack deals', async () => {
+  const { dealProQuery, toDeals } = await import('../src/dealpro.js');
+  const q = dealProQuery({ strategy: 'Lease option, serviced accommodation', areas: 'Anywhere in England', budget: 'Purchase price below 750k', finance: 'Mortgage' });
+  assert.equal(q.filters.mode, 'buy');
+  assert.equal(q.filters.max, 750000);
+  assert.equal(q.filters.min, undefined);
+  assert.ok(q.filters.loc.includes('Manchester'));
+  assert.ok(q.sites.includes('Rightmove') && !q.sites.includes('OpenRent'));
+  const r = dealProQuery({ strategy: 'R2HMO', areas: 'Coventry', budget: '£2,000 pcm', lookingFor: '4-5 bed house' });
+  assert.equal(r.filters.mode, 'rent');
+  assert.equal(r.filters.max, 2000);
+  assert.equal(r.filters.beds, '4');
+  const out = toDeals({
+    listings: [
+      { site: 'Rightmove', url: 'https://www.rightmove.co.uk/properties/1', title: '1 High St', type: 'Terraced house', beds: 3, area: 'Leeds', postcode: 'LS6 1AA', price: 200000, mode: 'buy', confirmed: true, photos: ['https://media.rightmove.co.uk/a.jpg'], signals: ['Price reduced'] },
+      { site: 'Zoopla', url: 'https://www.zoopla.co.uk/for-sale/details/2', title: '2 Low Rd', type: 'Flat', beds: 2, area: 'Leeds', postcode: 'LS1 2BB', price: 150000, mode: 'buy', confirmed: true },
+    ],
+    ranking: { explanation: 'Two good options.', picks: [{ id: '1', score: 80, verdict: 'Strong', reason: 'Cheap', key_figure: 'Est. yield 8%' }] },
+  }, { details: { strategy: 'BTL' }, exclude: [], count: 4 });
+  assert.equal(out.summary, 'Two good options.');
+  assert.equal(out.deals.length, 2);
+  assert.equal(out.deals[0].listingUrl, 'https://www.zoopla.co.uk/for-sale/details/2');
+  assert.equal(out.deals[0].verdict, 'Strong');
+  assert.equal(out.deals[1].area, 'Leeds LS6');
+  assert.ok(out.deals[1].watchOut.includes('Price reduced'));
+  assert.equal(toDeals({ listings: [{ url: 'x', price: 1, confirmed: true }] }, { exclude: ['x'] }).deals.length, 0);
+});

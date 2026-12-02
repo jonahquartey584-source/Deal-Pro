@@ -21,6 +21,7 @@ import { createHostClient } from './src/hostclient.js';
 import { createDrive } from './src/drive.js';
 import { createPhotoCleaner } from './src/photos.js';
 import { createEmail } from './src/email.js';
+import { createDealPro } from './src/dealpro.js';
 import { loadJson, saveJson } from './src/store.js';
 import { startDashboard, HttpError } from './src/dashboard.js';
 import QRCode from 'qrcode';
@@ -166,6 +167,8 @@ const botSends = new Set(); // "chatId|text" of messages the bot is sending (so 
 const pending = new Map(); // chatId -> timer, so a burst of messages gets one reply
 const schedule = loadJson(paths.schedule, {}); // chatId -> { dueAt, name, number }: replies waiting to go out (survives restarts)
 const leads = loadJson(paths.leads, {}); // chatId -> last lead details posted to homebase
+// Clients wrongly pointed to Deal Pro as renters who are really buying (e.g. lease options for SA): source for them again.
+for (const L of Object.values(leads)) if (L.dealProReferral && !wantsToRent(L.details || {})) delete L.dealProReferral;
 // A client who has had a deal pack belongs in "pack sent", not "getting criteria" (a failed re-search used to put them back).
 for (const L of Object.values(leads)) if (L.stage === 'new' && (L.packs || []).length) L.stage = 'sent';
 const reminders = new Map(); // chatId -> timer for "you still need to respond" reminders
@@ -191,6 +194,10 @@ const searchProcs = new Map(); // run id -> the running Claude Code process (so 
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const drive = createDrive({ getConfig: () => config }); // Google Drive (through the Drive app on this Mac)
 const email = createEmail({ getConfig: () => config }); // emails from your own address (e.g. to agents)
+const dealPro = createDealPro({ getConfig: () => config }); // deal searches through your Deal Pro account
+/** Which search finds the deals: "claude" (your Claude subscription) or "dealpro" (Deal Pro's Deal Finder). */
+const searchEngine = () => (config.broker?.searchEngine === 'dealpro' ? 'dealpro' : 'claude');
+const engineName = (e = searchEngine()) => (e === 'dealpro' ? 'Deal Pro' : 'Claude');
 // Pre-NDA: agent logos, watermarks and names in listing photos are blurred before any client sees them.
 const photoCleaner = createPhotoCleaner({ config: () => config, findWatermarks, getBrowser: () => client.pupBrowser, dir: path.join(here, `photo-checks${paths.profile === 'default' ? '' : `-${paths.profile}`}`), log: console });
 // Every message the bot itself sent, so "Learn from clients" only learns from what YOU wrote.
@@ -610,6 +617,12 @@ async function trackLead(chatId, person, lead, recent = []) {
   leads[chatId] = { stage: 'new', packs: [], ...(isNew ? { createdAt: new Date().toISOString(), newStrategy: brandNew && buyOnly() } : {}), ...leads[chatId], channel: channelOf(chatId), name: person.name, number: person.number, details, updatedAt: new Date().toISOString() };
   saveJson(paths.leads, leads);
   const L = leads[chatId];
+  if (L.dealProReferral && !wantsToRent(details)) {
+    // They turned out to be buying after all (e.g. a lease option with the option to buy): source it for them.
+    delete L.dealProReferral;
+    saveJson(paths.leads, leads);
+    activity.log('client', `${person.name} is buying after all (${short(details)}): sourcing deals for them, not pointing them to Deal Pro`, { chatId });
+  }
   if (L.newStrategy && wantsToRent(details) && !L.dealProReferral) {
     L.dealProReferral = new Date().toISOString();
     saveJson(paths.leads, leads);
@@ -702,6 +715,7 @@ function dealContext(chatId) {
     lines.push(`Deal pack #${i + 1} sent ${new Date(p.at).toLocaleDateString('en-GB')}:\n${p.deals.map((d, j) => `  ${j + 1}. ${d.title}, ${d.area}, ${d.price} (${d.strategy})`).join('\n')}`),
   );
   if (L.stage === 'ready') lines.push(`They want to go ahead (${L.proceedWith}). ${config.ownerName} has been told and will be in touch about next steps (agreement, fee, viewings arranged by them, due diligence). Keep looking after them: answer questions, confirm you've passed it on and that ${config.ownerName} will be in touch shortly, remind them to do their own due diligence. Don't agree prices, fees or terms yourself.`);
+  lines.push(`A deal search starts by itself the moment their strategy, areas and budget are all known (it runs on ${engineName()}); then say the deals are being pulled together. Never say you're searching when one of those is still missing: ask for it.`);
   if (!isReady(L.details, config)) lines.push(`Before you can search you still need: ${(config.broker.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !L.details[f]).join(', ')}.`);
   return lines.join('\n');
 }
@@ -711,6 +725,10 @@ async function brokerStep(chat, person, result, recent) {
   const chatId = chat.id._serialized;
   const L = leads[chatId];
   if (!config.broker?.enabled || !L) return;
+  if (L.dealProReferral && !wantsToRent(L.details || {})) {
+    delete L.dealProReferral; // they're buying after all (e.g. a lease option): source it
+    saveJson(paths.leads, leads);
+  }
 
   if (result?.dealIntent === 'proceed' && L.stage !== 'ready' && L.stage !== 'agreement') {
     L.stage = 'ready';
@@ -731,7 +749,25 @@ The bot keeps the conversation going (without agreeing terms) until you step in.
     return;
   }
 
-  if (L.supplier || L.dealProReferral || ['searching', 'ready', 'agreement'].includes(L.stage) || !isReady(L.details, config)) return;
+  // When a search starts (exactly): as soon as their strategy, areas and budget are all known, it starts by itself.
+  // Anything that stops it is logged, and you're told when it's a judgement call (renter or supplier), so you can override it.
+  const missing = (config.broker.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !String(L.details?.[f] || '').trim());
+  const blocked = L.supplier ? 'they supply deals rather than buy them' : L.dealProReferral ? 'they look like they want to RENT, so they were pointed to Deal Pro' : missing.length ? `still need their ${missing.join(', ')}` : '';
+  if (blocked && !['searching', 'ready', 'agreement'].includes(L.stage)) {
+    const key = `sblock:${chatId}`;
+    const why = `${blocked}|${criteriaKey(L.details)}`;
+    if (handled[key] !== why) {
+      handled[key] = why;
+      saveJson(paths.handled, handled);
+      activity.log('search', `Not searching for ${L.name} yet: ${blocked}`, { chatId });
+      if (!missing.length) await tellMe(`🔎 *No deal search for ${L.name}*: ${blocked}.
+${criteriaText(L.details)}
+
+_If that's wrong, press Run search on their card (or tell me "search for ${L.name}")._`).catch(() => {});
+    }
+    return;
+  }
+  if (['searching', 'ready', 'agreement'].includes(L.stage)) return;
   // Searches are expensive (your Claude subscription), so they run only when what the client wants
   // has really changed, or they ask for more/different deals, and at most twice a day per client
   // (Run search on the dashboard always works).
@@ -850,14 +886,14 @@ setInterval(() => {
 async function runSearch(chatId) {
   const L = leads[chatId];
   await within(15_000, syncHomebase(chatId));
-  await within(15_000, tellMe(`🔎 Searching for deals for *${L.name}* (Claude)…
+  await within(15_000, tellMe(`🔎 Searching for deals for *${L.name}* (${engineName()})…
 ${criteriaText(L.details)}`));
   console.log(`Searching deals for ${L.name}: ${short(L.details)}`);
-  const run = { id: Date.now(), chatId, name: L.name, criteria: { ...L.details }, model: config.broker?.model || 'default', startedAt: new Date().toISOString(), status: 'running' };
+  const run = { id: Date.now(), chatId, name: L.name, criteria: { ...L.details }, engine: searchEngine(), model: searchEngine() === 'dealpro' ? `Deal Pro ${config.dealPro?.level || 'standard'}` : config.broker?.model || 'default', startedAt: new Date().toISOString(), status: 'running' };
   searchRuns.push(run);
   if (searchRuns.length > 100) searchRuns.splice(0, searchRuns.length - 100);
   saveJson(paths.searches, searchRuns);
-  activity.log('search', `🔎 Claude is searching deals for ${L.name} (${short(L.details)})`, { chatId });
+  activity.log('search', `🔎 ${engineName()} is searching deals for ${L.name} (${short(L.details)})`, { chatId });
   const finishRun = (status, extra = {}) => {
     Object.assign(run, { status, finishedAt: new Date().toISOString(), seconds: Math.round((Date.now() - Date.parse(run.startedAt)) / 1000), ...extra });
     L.searchRestarts = 0;
@@ -868,7 +904,7 @@ ${criteriaText(L.details)}`));
     const exclude = (L.packs ?? []).flatMap((p) => p.deals.map((d) => d.url)).filter(Boolean);
     run.steps = [];
     let saveSoon = null;
-    res = await searchDeals(config, L.details, {
+    res = await (searchEngine() === 'dealpro' ? dealPro.searchDeals : searchDeals)(config, L.details, {
       exclude,
       onStart: (child) => {
         searchProcs.set(run.id, child);
@@ -3342,6 +3378,8 @@ const dashboardApi = {
       updateAvailable: !!latestVersion && newer(latestVersion, BOT_VERSION),
       owner: config.ownerName,
       mode: config.mode,
+      searchEngine: searchEngine(),
+      dealProReady: dealPro.ready(),
       approvalMode: !!config.approval?.enabled,
       brokerEnabled: !!config.broker?.enabled,
       startedAt,
@@ -3710,6 +3748,16 @@ const dashboardApi = {
     return { ok: true };
   },
 
+  /** Switch which search finds deals: Claude or Deal Pro. */
+  setSearchEngine(engine) {
+    if (!['claude', 'dealpro'].includes(engine)) throw new HttpError(400, 'The search must be claude or dealpro');
+    if (engine === 'dealpro' && !dealPro.ready()) throw new HttpError(409, 'Deal Pro isn\'t set up yet: add "dealPro": { "email": "…" } to the settings and DEALPRO_PASSWORD in Terminal (see the handbook → Deal Pro search).');
+    config.broker = { ...(config.broker || {}), searchEngine: engine };
+    saveConfig();
+    activity.log('system', `🔎 Deal searches now run on ${engineName(engine)}`);
+    return { ok: true, engine };
+  },
+
   search(chatId) {
     const L = leads[chatId];
     if (!L) throw new HttpError(404, 'Unknown client');
@@ -3748,7 +3796,7 @@ const dashboardApi = {
       saveJson(paths.searches, searchRuns);
       saveJson(paths.leads, leads);
     }
-    activity.log('search', `Claude search for ${run.name} stopped from the dashboard`, { chatId: run.chatId });
+    activity.log('search', `${engineName(run.engine)} search for ${run.name} stopped from the dashboard`, { chatId: run.chatId });
     return { ok: true };
   },
 
@@ -3886,6 +3934,13 @@ const dashboardApi = {
         const ok = await email.verify().then(() => true, (err) => err.message);
         add('Email', 'Email to agents', ok === true, ok === true ? `Sends from ${es.address}` : ok, 'Check the address in the settings and the app password (handbook → Email), then restart the bot.');
       } else warn('Email', 'Email to agents', 'Not set up: the bot can\'t email agents for you yet', 'See the handbook → Email (about 3 minutes).');
+    }
+    {
+      const dp = dealPro.status();
+      if (searchEngine() === 'dealpro' || dp.email || dp.hasPassword) {
+        const ok = await dealPro.verify().then(() => true, (err) => err.message);
+        add('Deal search', 'Deal Pro account', ok === true, ok === true ? `Signed in as ${dp.email}${searchEngine() === 'dealpro' ? ' (deal searches use Deal Pro)' : ' (switch "Search with" to Deal Pro to use it)'}` : ok, 'Add "dealPro": { "email": "…" } to the settings and DEALPRO_PASSWORD in Terminal (handbook → Deal Pro search), then restart the bot.');
+      } else warn('Deal search', 'Deal Pro account', 'Not set up: deal searches use Claude', 'To search with Deal Pro instead, see the handbook → Deal Pro search.');
     }
     add('Settings', 'Your name', !!config.ownerName && config.ownerName !== 'Your name', config.ownerName, 'Set the name the bot writes as (used in replies and on deal packs).', 'set-name');
     add('Settings', 'Learned texting style', !!style.guide, style.guide ? `From ${style.general?.length ?? 0} examples (${style.updatedAt ? new Date(style.updatedAt).toLocaleDateString('en-GB') : ''})` : 'Not learned yet', 'Relearn it from your chats.', 'relearn');

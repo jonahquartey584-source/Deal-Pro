@@ -115,6 +115,8 @@ export function isReady(details, config) {
 /** They want to RENT property (for themselves, rooms, or rent-to-rent / company lets / SA / social housing leases), not buy it. */
 export const wantsToRent = (details = {}) => {
   const t = `${details.strategy || ''} ${details.lookingFor || ''} ${details.notes || ''}`;
+  // Routes that end in owning it are purchases, even if they're run as SA or HMO meanwhile.
+  if (/lease.?option|option to (buy|purchase)|purchase option|rent.?to.?(buy|own)|delayed completion|seller financ|vendor financ|\bexchange with\b/i.test(t)) return false;
   const rentToRent = /rent.?to.?rent|\br2r\b|r2hmo|r2sa|company let|serviced accom|to lease|lease (a|the) |social housing|supported (accommodation|living|housing)/i.test(t);
   // Buying signals win (a "supermarket-let investment" or "buy-to-let" is a purchase, not a rental).
   if (!rentToRent && /\bbuy|purchas|invest|freehold|\bbtl\b|yield|commercial|auction|\bbmv\b|brrr|flip|develop|let to |-let\b|tenanted/i.test(t)) return false;

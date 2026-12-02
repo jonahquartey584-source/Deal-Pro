@@ -95,6 +95,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
       <li><a href="#ai">AI (replies and chat)</a></li>
       <li><a href="#connections">Connections</a></li>
       <li><a href="#email">Email</a></li>
+      <li><a href="#deal-search">Deal search</a></li>
       <li><a href="#drive">Google Drive</a></li>
       <li><a href="#search">Claude (deal search)</a></li>
       <li><a href="#homebase">Qp Homebase planner</a></li>
@@ -284,6 +285,23 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
           </ol>
           <div class="cmd"><pre>echo 'export EMAIL_APP_PASSWORD="xxxx xxxx xxxx xxxx"' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div>
           <p>Then restart the bot from that Terminal window and run Diagnostics. Never paste the app password into a chat or the settings file.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="deal-search">
+      <h2><span class="area">Area</span> Deal search</h2>
+      <p class="intro">Deals can be found by Claude (your Claude subscription) or by Deal Pro's Deal Finder (every Deal Pro platform, plus off-market mode for purchases). Choose with <b>Search with</b> at the top of the dashboard. A search starts by itself the moment a client's strategy, areas and budget are all known. If it doesn't start, the Activity log says why, and you get a message when it's a judgement call (they looked like a renter, or a supplier). Run search on their card always overrides.</p>
+      <div class="entries">
+        <article id="deal-pro-account">
+          <h3>Deal Pro account <span class="tag warn">amber</span></h3>
+          <p class="says"><b>Not set up</b>, or the sign-in was refused.</p>
+          <ol class="steps">
+            <li>In <code>config.business.json</code> set <code>"dealPro": { "email": "your Deal Pro login email" }</code>.</li>
+            <li>In Terminal (paste your Deal Pro password between the quotes):</li>
+          </ol>
+          <div class="cmd"><pre>echo 'export DEALPRO_PASSWORD="your password"' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div>
+          <p>Restart the bot from that Terminal window, run Diagnostics, then set <b>Search with</b> to Deal Pro. Searches use your Deal Pro account (as the admin, no credits are used up). Never paste the password into a chat or the settings file.</p>
         </article>
       </div>
     </section>

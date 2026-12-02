@@ -98,6 +98,7 @@
     "model": "sonnet",
     "claudePath": "claude",
     "searchTimeoutMinutes": 20,
+    "searchEngine": "claude",
     "maxSearchesPerClientPerDay": 2,
     "maxSearchesPerDay": 6,
     "packFormat": "html"
@@ -125,6 +126,8 @@
   "strategy": { "buyOnly": true },
   "_strategy_help": "buyOnly: the bot sources properties to BUY; brand-new clients who want to rent (rooms, lets, rent-to-rent, SA, social housing leases) are pointed to Deal Pro instead. Clients who messaged before it was switched on keep the old way.",
   "email": { "address": "", "name": "", "phone": "", "signature": "" },
+  "dealPro": { "email": "", "level": "standard", "offMarket": true },
+  "_dealPro_help": "To search for deals with Deal Pro instead of Claude: put your usedealpro.com login email here, then in Terminal: echo 'export DEALPRO_PASSWORD=\"your password\"' >> ~/.zshrc and restart the bot from a new Terminal window. Switch with \"Search with\" at the top of the dashboard. Never put the password in this file.",
   "_email_help": "The bot emails agents from this address (shown to you first, sent only after your yes). Gmail: Google Account → Security → 2-Step Verification on → App passwords → create one for Mail, then in Terminal: echo 'export EMAIL_APP_PASSWORD=\"xxxx xxxx xxxx xxxx\"' >> ~/.zshrc and restart the bot from a new Terminal window. Never put the password in this file.",
 
   "holdFor": [

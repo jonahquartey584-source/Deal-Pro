@@ -156,6 +156,7 @@
     <button class="btn primary" id="runMsgsTop" title="Go through every chat and answer anything missed">Run Messages</button>
     <button class="btn" id="learnTop" title="Reads only your client chats and learns how you reply to clients (skips anything the bot wrote)">Learn from clients</button>
     <button class="btn" id="diagTop">Run Diagnostics</button>
+    <label class="small" title="Which search finds deals for clients">Search with <select id="engineSel"><option value="claude">Claude</option><option value="dealpro">Deal Pro</option></select></label>
     <button class="btn" id="modeBtn">Pause</button>
   </div>
   <nav id="tabs">
@@ -415,6 +416,7 @@ function render() {
   try { renderTasks(); } catch (err) { console.error(err); }
   $('#versionPill').className = s.updateAvailable ? 'pill warn' : 'pill muted';
   $('#versionPill').title = s.updateAvailable ? `Version ${s.latestVersion} is available` : s.latestVersion ? 'Up to date' : 'Bot version';
+  if (document.activeElement !== $('#engineSel')) $('#engineSel').value = s.searchEngine || 'claude';
   $('#modeBtn').textContent = s.mode === 'off' ? 'Resume' : 'Pause';
   $('#modeBtn').className = s.mode === 'off' ? 'btn primary' : 'btn';
 
@@ -966,6 +968,7 @@ async function skip(n, btn) {
   catch (err) { toast(err.message); item?.querySelectorAll('button').forEach((b) => (b.disabled = false)); }
 }
 async function setMode(mode) { try { await api('/api/mode', { mode }); toast(mode === 'off' ? 'Bot paused' : 'Bot resumed'); refresh(); } catch (err) { toast(err.message); } }
+$('#engineSel').addEventListener('change', async (e) => { try { await api('/api/search-engine', { engine: e.target.value }); toast(`Deal searches now use ${e.target.value === 'dealpro' ? 'Deal Pro' : 'Claude'}`); } catch (err) { toast(err.message); } refresh(); });
 $('#modeBtn').addEventListener('click', () => setMode(S?.mode === 'off' ? 'auto' : 'off'));
 
 // ---------- Claude live ----------
