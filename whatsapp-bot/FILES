@@ -46,3 +46,4 @@ src/drive.js
 test/drive.test.js
 src/photos.js
 src/email.js
+src/dealpro.js

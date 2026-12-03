@@ -88,7 +88,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
     <ol>
       <li class="grp">Start here</li>
       <li><a href="#first-steps">First three things to try</a></li>
-      <li><a href="#commands">Terminal commands</a></li>
+      <li><a href="#commands">Commands</a></li>
       <li class="grp">Diagnostics checks</li>
       <li><a href="#computer">Computer</a></li>
       <li><a href="#whatsapp">WhatsApp</a></li>
@@ -547,19 +547,47 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
     </section>
 
     <section id="commands">
-      <h2>Terminal commands</h2>
-      <p class="intro">Run these in Terminal on the Mac. Stop the bot with <code>Ctrl</code>+<code>C</code> first unless the command says otherwise.</p>
-      <div class="tablewrap"><table>
-        <thead><tr><th>Command</th><th>Use it to</th></tr></thead>
-        <tbody>
-          <tr><td><code>cd ~/whatsapp-bot && npm run show -- business</code></td><td>Start the bot</td></tr>
-          <tr><td><code>npm run update</code></td><td>Get the latest version (backs up your data first)</td></tr>
-          <tr><td><code>npm run version</code></td><td>See which version you have</td></tr>
-          <tr><td><code>npm run stop-whatsapp -- business</code></td><td>Close a stuck WhatsApp connection (no new QR needed)</td></tr>
-          <tr><td><code>claude</code> then <code>/exit</code></td><td>Sign in to your Claude account</td></tr>
-          <tr><td><code>npm test</code></td><td>Check the bot's own code is healthy</td></tr>
-        </tbody>
-      </table></div>
+      <h2>Commands</h2>
+      <p class="intro">Copy these into Terminal on your Mac (press <b>Copy</b>, click in Terminal, press <code>⌘</code>+<code>V</code>, then <code>Enter</code>). To stop the bot, click its Terminal window and press <code>Ctrl</code>+<code>C</code>. Stop it before updating or resetting.</p>
+      <h3 style="margin-top:18px">Every day</h3>
+      <div class="entries">
+          <article><h3>Start the bot (keeps the Mac awake; WhatsApp window visible)</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run show -- business</pre><button type="button">Copy</button></div></article>
+          <article><h3>Start the bot without showing the WhatsApp window</h3><div class="cmd"><pre>cd ~/whatsapp-bot && caffeinate -i node bot.js business</pre><button type="button">Copy</button></div></article>
+          <article><h3>Open the dashboard</h3><div class="cmd"><pre>open http://localhost:4322</pre><button type="button">Copy</button></div></article>
+          <article><h3>Open this handbook</h3><div class="cmd"><pre>open http://localhost:4322/handbook</pre><button type="button">Copy</button></div></article>
+      </div>
+      <h3 style="margin-top:18px">Updating</h3>
+      <div class="entries">
+          <article><h3>Get the latest version (keeps your settings, clients and login; backs up first)</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run update</pre><button type="button">Copy</button></div></article>
+          <article><h3>See which version you have</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run version</pre><button type="button">Copy</button></div></article>
+          <article><h3>Update and start again in one go</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run update && npm run show -- business</pre><button type="button">Copy</button></div></article>
+      </div>
+      <h3 style="margin-top:18px">Fixing WhatsApp</h3>
+      <div class="entries">
+          <article><h3>Close a stuck WhatsApp connection (no new QR needed)</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run stop-whatsapp -- business</pre><button type="button">Copy</button></div></article>
+          <article><h3>See what WhatsApp is doing (send this to Claude if it's stuck on "Linking")</h3><div class="cmd"><pre>tail -30 ~/whatsapp-bot/wa-host.business.log</pre><button type="button">Copy</button></div></article>
+          <article><h3>Forget the WhatsApp login and link again with a new QR (last resort)</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run reset -- business</pre><button type="button">Copy</button></div></article>
+      </div>
+      <h3 style="margin-top:18px">Passwords and keys (paste yours between the quotes, then restart the bot from a NEW Terminal window)</h3>
+      <div class="entries">
+          <article><h3>OpenAI key (replies and the chat)</h3><div class="cmd"><pre>echo 'export OPENAI_API_KEY="sk-..."' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div></article>
+          <article><h3>Gmail app password (emailing agents)</h3><div class="cmd"><pre>echo 'export EMAIL_APP_PASSWORD="xxxx xxxx xxxx xxxx"' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div></article>
+          <article><h3>Deal Pro password (searching with Deal Pro)</h3><div class="cmd"><pre>echo 'export DEALPRO_PASSWORD="your password"' >> ~/.zshrc && source ~/.zshrc</pre><button type="button">Copy</button></div></article>
+          <article><h3>Check which keys are saved (shows a count, never the keys)</h3><div class="cmd"><pre>grep -c "OPENAI_API_KEY\|EMAIL_APP_PASSWORD\|DEALPRO_PASSWORD" ~/.zshrc</pre><button type="button">Copy</button></div></article>
+      </div>
+      <h3 style="margin-top:18px">Claude (deal search)</h3>
+      <div class="entries">
+          <article><h3>Sign in to your Claude account (then type /exit to leave)</h3><div class="cmd"><pre>claude</pre><button type="button">Copy</button></div></article>
+          <article><h3>Check Claude Code is installed</h3><div class="cmd"><pre>claude --version</pre><button type="button">Copy</button></div></article>
+          <article><h3>Install Claude Code if it's missing</h3><div class="cmd"><pre>npm install -g --prefix ~/.local @anthropic-ai/claude-code</pre><button type="button">Copy</button></div></article>
+      </div>
+      <h3 style="margin-top:18px">Checks</h3>
+      <div class="entries">
+          <article><h3>Check the bot's own code is healthy (all should say "pass")</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm test</pre><button type="button">Copy</button></div></article>
+          <article><h3>Practice chat: see what the bot would reply, without sending anything</h3><div class="cmd"><pre>cd ~/whatsapp-bot && npm run try -- business</pre><button type="button">Copy</button></div></article>
+          <article><h3>See if the bot is already running (anything listed = it's on)</h3><div class="cmd"><pre>lsof -i :4322</pre><button type="button">Copy</button></div></article>
+      </div>
+      <p>Never paste a password or key into a chat (WhatsApp, the dashboard chat or Claude): only into Terminal like this.</p>
     </section>
 
     <p class="empty-search" id="noresults" hidden>Nothing matches. Try a single word such as "QR" or "OpenAI".</p>
