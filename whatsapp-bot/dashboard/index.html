@@ -439,12 +439,12 @@ function render() {
 
  // QR
   if (s.whatsapp.status === 'needs-link') {
-    $('#qrBox').innerHTML = `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body"><p style="margin-top:0">WhatsApp logged this bot out (or a code wasn't scanned in time), so it needs linking once more. Have your phone ready, then press the button and scan the code with <b>WhatsApp Business → Linked devices → Link a device</b>.</p><button class="btn primary" onclick="fix('link-whatsapp')">Link WhatsApp</button></div></div>`;
+    $('#qrBox').innerHTML = `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body"><p style="margin-top:0">WhatsApp logged this bot out (or a code wasn't scanned in time), so it needs linking once more. Have your phone ready, then press the button and scan the code with <b>WhatsApp Business → Linked devices → Link a device</b>.</p><button class="btn primary" onclick="fix('link-whatsapp')">Link WhatsApp</button><p class="small" style="margin-top:8px">Already signed in? <button class="btn small" onclick="fix('check-whatsapp')">I'm signed in: check again</button></p></div></div>`;
   } else $('#qrBox').innerHTML = s.whatsapp.qr || s.whatsapp.code ? `<div class="panel" style="margin-bottom:12px"><h2>Link WhatsApp</h2><div class="body qr">
       ${s.whatsapp.qr ? `<img src="${s.whatsapp.qr}" alt="WhatsApp QR code">` : ''}
       <div><p style="margin-top:0"><b>On the phone with this number:</b><br>WhatsApp Business → ⋮ / Settings → <b>Linked devices</b> → <b>Link a device</b>, then scan.</p>
       ${s.whatsapp.code ? `<p>Or type this pairing code: <b style="font-size:20px;letter-spacing:.1em">${esc(s.whatsapp.code)}</b></p>` : ''}
-      <p class="muted small">The code changes about every 20 seconds and updates here by itself. The bot stops after 5 unscanned codes so WhatsApp doesn't block linking.</p></div></div></div>` : '';
+      <p class="muted small">The code changes about every 20 seconds and updates here by itself. The bot stops after 5 unscanned codes so WhatsApp doesn't block linking.</p><p class="small" style="margin-top:8px">Already signed in? <button class="btn small" onclick="fix('check-whatsapp')">I'm signed in: check again</button></p></div></div></div>` : '';
 
   // status cards
   const c = s.services.claude;

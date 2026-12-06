@@ -157,6 +157,21 @@ const calls = {
     reopen('restarted from the bot');
     return true;
   },
+  /** "I'm already signed in": check now. Already connected → tell the bot again; signed in on the page → catch up;
+   *  otherwise reopen WhatsApp with the saved login (only shows a QR if there's no saved login). */
+  recheck: async () => {
+    if (status === 'ready') {
+      emit('ready', calls.hello());
+      return 'connected';
+    }
+    const seen = await pageSignedIn();
+    if (seen?.chats && !seen.qr) {
+      await checkSignedIn();
+      return status === 'ready' ? 'connected' : 'signed-in';
+    }
+    reopen('checking whether you are signed in');
+    return 'reopening';
+  },
   link: () => {
     everLoggedIn = false;
     reopen('linking');
@@ -253,6 +268,52 @@ setInterval(() => {
   else if (status === 'starting' && Date.now() - startingSince > 3 * 60_000) reopen('opening took too long');
   else if (status === 'linking' && (Date.now() - lastProgressAt > 10 * 60_000 || Date.now() - startingSince > 30 * 60_000)) reopen('loading stopped making progress');
 }, 15_000).unref();
+
+// Signed in, whatever way it happened: every 20 seconds, look at WhatsApp's own page. If it shows your chats
+// (you're signed in) but the connection still says "scan the QR" / "linking", it catches up by itself:
+// first it asks WhatsApp directly, and if the bot still hasn't been told after a minute, it reopens WhatsApp,
+// which then loads straight in with the saved login (no QR needed).
+let signedInSeenAt = 0;
+async function pageSignedIn() {
+  const page = client.pupPage;
+  if (!page || page.isClosed?.()) return null;
+  return page
+    .evaluate(() => {
+      const chats = !!document.querySelector('#pane-side, [aria-label="Chat list"], [data-testid="chat-list"], div[role="grid"][aria-label]');
+      const qr = !!document.querySelector('canvas[aria-label], div[data-ref] canvas, [data-testid="qrcode"]');
+      return { chats, qr };
+    })
+    .catch(() => null);
+}
+async function checkSignedIn() {
+  if (reopening || status === 'ready') return (signedInSeenAt = 0);
+  const seen = await pageSignedIn();
+  if (!seen?.chats || seen.qr) return (signedInSeenAt = 0);
+  if (!signedInSeenAt) {
+    signedInSeenAt = Date.now();
+    log(`WhatsApp's page shows you're signed in, but the connection still says "${status}": catching up.`);
+    everLoggedIn = true;
+    lastQr = lastCode = null;
+    if (status !== 'linking') {
+      status = 'linking';
+      lastProgressAt = Date.now();
+      emit('authenticated');
+    }
+    const state = await client.getState().catch(() => null);
+    if (state === 'CONNECTED' && client.info?.wid) {
+      status = 'ready';
+      loading = null;
+      log(`WhatsApp connected as ${client.info?.pushname} (+${client.info?.wid?.user})`);
+      emit('ready', calls.hello());
+    }
+    return;
+  }
+  if (Date.now() - signedInSeenAt > 60_000) {
+    signedInSeenAt = 0;
+    reopen('signed in, but WhatsApp never said it was ready');
+  }
+}
+setInterval(checkSignedIn, 20_000).unref();
 
 // ---------- the local connection the bot uses ----------
 const token = crypto.randomBytes(24).toString('hex');

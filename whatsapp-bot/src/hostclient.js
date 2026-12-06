@@ -79,6 +79,7 @@ export function createHostClient({ here, profile, show = false, log = console })
   client.getState = () => call('getState');
   client.restartConnection = () => call('restart');
   client.link = () => call('link');
+  client.recheck = () => call('recheck');
   client.stopConnection = () => call('stop');
   client.connected = () => connected;
 

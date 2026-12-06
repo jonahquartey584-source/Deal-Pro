@@ -3468,6 +3468,13 @@ const dashboardApi = {
     const pics = (Array.isArray(images) ? images : []).filter((u) => /^data:image\/(jpeg|png|webp);base64,/.test(String(u))).slice(0, 6);
     const t = String(text || '').trim().slice(0, 2000) || (pics.length ? '(photo attached)' : '');
     if (!t) throw new HttpError(400, 'Type something.');
+    // "I'm already signed in / I scanned it": check WhatsApp's own page instead of trusting the old status.
+    if (waStatus !== 'ready' && hostMode && /(signed|logged|log) ?in|scanned|already (linked|connected)|qr (code )?(doesn'?t|does not|isn'?t|won'?t) work/i.test(t)) {
+      const r = await this.fix('check-whatsapp').catch((err) => ({ message: err.message }));
+      logChat('you', t, 'dashboard');
+      logChat('bot', r.message, 'dashboard');
+      return { reply: r.message, log: chatLog.slice(-60) };
+    }
     const answer = await assistant(t, '', { reply: (x) => x, via: 'dashboard', images: pics });
     return { reply: answer || 'Done.', log: chatLog.slice(-60) };
   },
@@ -3960,6 +3967,19 @@ const dashboardApi = {
       saveConfig();
       activity.log('system', `Your name is now set to ${name}`);
       return { ok: true, message: `Saved: ${name}` };
+    }
+    if (action === 'check-whatsapp') {
+      if (!hostMode) throw new HttpError(409, 'Restart the bot to check again.');
+      const r = await client.recheck().catch((err) => `error: ${err.message}`);
+      activity.log('system', `Checked whether WhatsApp is signed in: ${r}`);
+      return {
+        ok: true,
+        message:
+          r === 'connected' ? 'WhatsApp is connected.'
+          : r === 'signed-in' ? "You're signed in: WhatsApp is catching up. It shows as connected within a minute."
+          : r === 'reopening' ? 'Reopening WhatsApp with your saved login. If you really are signed in it connects in about a minute, with no QR code. If a QR code appears, the bot isn\'t linked yet.'
+          : `Couldn't check: ${r}`,
+      };
     }
     if (action === 'link-whatsapp') {
       everLoggedIn = false;
