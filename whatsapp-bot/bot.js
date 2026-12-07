@@ -3557,14 +3557,16 @@ const dashboardApi = {
   async task(id) {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
-    const info = await packDealInfoFull(t.chatId);
-    const agents = t.kind === 'agents' ? await packAgents(t.chatId).catch(() => []) : [];
-    const allPhotos = (await safePackPhotos(t.chatId)) || [];
+    // Each part has a time limit, so Open always shows something even if one part is slow or fails.
+    const info = (await within(20_000, packDealInfoFull(t.chatId), [])) || [];
+    const agents = t.kind === 'agents' ? (await within(30_000, packAgents(t.chatId), [])) || [] : [];
+    const allPhotos = (await within(20_000, safePackPhotos(t.chatId), [])) || [];
     const groups = (t.kind === 'agents' ? info.map((_, i) => allPhotos[i] || []) : allPhotos).map((photos, i) => {
       const d = info[i] || {};
       return { deal: i + 1, notes: t.notes?.[i + 1] || '', done: !!t.called?.[i + 1], agent: agents[i] || null, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
     }).filter((g) => g.photos.length || t.kind === 'agents');
-    const draft = (await writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history: await channelHistory(t.chatId, 15), instruction: `You're now doing what you said: ${t.text}. One short line to go with it (the files follow). No new promises.` }).catch(() => null)) || '';
+    const history = (await within(15_000, channelHistory(t.chatId, 15), [])) || [];
+    const draft = (await within(30_000, writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history, instruction: `You're now doing what you said: ${t.text}. One short line to go with it (the files follow). No new promises.` }), null)) || '';
     return { task: t, groups, draft, questions: t.kind === 'agents' ? AGENT_QUESTIONS : [] };
   },
   /** Do a task: send the message, each property's photos with its label, and any files you added. */

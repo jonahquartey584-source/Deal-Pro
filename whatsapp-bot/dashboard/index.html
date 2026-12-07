@@ -1113,15 +1113,27 @@ function renderTasks() {
   if (sel && !sel.matches(':focus')) sel.innerHTML = (S?.clients || []).map((c) => `<option value="${esc(c.chatId)}">${esc(c.name)}</option>`).join('');
   if (openTask && !list.some((t) => t.id === openTask.id)) openTask = null;
   if (openTask) return; // don't redraw while you're working on one
-  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span><div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
+  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span>${taskFrom(t)}<div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
     : '<div class="panel"><div class="empty">Nothing to do. When the bot tells a client you\'ll send them something, it shows up here with what you need.</div></div>';
 }
+// Where the client is from: WhatsApp or LinkedIn, their number, where they are in the pipeline and what they want.
+function taskFrom(t) {
+  const c = (S?.clients || []).find((x) => x.chatId === t.chatId);
+  const num = c?.number || (/@c\.us$/.test(t.chatId || '') ? t.chatId.replace(/@.*/, '') : '');
+  const stage = c && (STAGES.find(([id]) => id === c.stage) || [])[1];
+  const wants = c ? [c.details?.strategy, c.details?.areas, c.details?.budget].filter(Boolean).join(' · ') : '';
+  return `<div class="small muted" style="margin:3px 0 4px">${chTag(t.chatId)}${num ? ` +${esc(num)}` : ''}${stage ? ` · ${esc(stage)}` : c ? '' : ' · not in the pipeline'}${wants ? ` · ${esc(wants)}` : ''}${c ? ` · <a href="#" data-preview="${esc(c.chatId)}">See client and chat</a>` : ''}</div>`;
+}
 async function openTaskTools(id) {
-  const box = document.querySelector(`[data-task-body="${CSS.escape(id)}"]`);
-  box.innerHTML = '<div class="muted small" style="margin-top:8px">Getting their photos and a message ready…</div>';
+  const box0 = document.querySelector(`[data-task-body="${CSS.escape(id)}"]`);
+  if (box0) box0.innerHTML = '<div class="muted small" style="margin-top:8px">Getting their photos and a message ready (up to a minute)…</div>';
+  openTask = { id, loading: true, extra: {}, files: [] }; // stops the 5-second refresh redrawing the list while it loads
   try {
     const data = await api(`/api/task?id=${encodeURIComponent(id)}`);
+    if (openTask?.id !== id) return; // you opened another one meanwhile
     openTask = { id, data, extra: {}, files: [] };
+    const box = document.querySelector(`[data-task-body="${CSS.escape(id)}"]`);
+    if (!box) throw new Error('That task has gone.');
     const g = data.groups;
     const agentsTask = data.task.kind === 'agents';
     if (agentsTask) {
@@ -1150,7 +1162,12 @@ async function openTaskTools(id) {
       <textarea data-msg rows="2">${esc(data.draft)}</textarea>
       <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><label class="btn small" style="cursor:pointer">+ Attach other files<input type="file" multiple data-files style="display:none"></label><span class="small muted" data-files-n></span><div class="spacer"></div><button class="btn" data-task-cancel>Close</button><button class="btn primary" data-task-send>Send to ${esc(data.task.name)}</button></div>
     </div>`;
-  } catch (err) { box.innerHTML = `<div class="banner bad">${esc(err.message)}</div>`; openTask = null; }
+  } catch (err) {
+    toast(`Couldn't open the task: ${err.message}`);
+    const box = document.querySelector(`[data-task-body="${CSS.escape(id)}"]`);
+    if (box) box.innerHTML = `<div class="banner bad" style="margin-top:8px">Couldn't open it: ${esc(err.message)}</div>`;
+    if (openTask?.id === id) openTask = { id, failed: true, extra: {}, files: [] }; // keep the message showing until you close or reopen
+  }
 }
 const readFile = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res({ name: f.name, data: r.result }); r.onerror = rej; r.readAsDataURL(f); });
 $('#taskList').addEventListener('change', async (e) => {
