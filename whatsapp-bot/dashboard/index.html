@@ -149,7 +149,7 @@
     <div class="title">Deal Bot</div>
     <span class="pill" id="profilePill">—</span>
     <span class="pill muted" id="versionPill" title="Bot version">v—</span>
-    <span class="pill muted" id="waPill"><span class="dot"></span> Starting…</span>
+    <span class="pill muted" id="waPill" style="cursor:pointer" title="Click to check whether WhatsApp is connected" onclick="fix('check-whatsapp')"><span class="dot"></span> Starting…</span>
     <div class="spacer"></div>
     <div class="seg" id="chanSeg" title="Show WhatsApp, LinkedIn or both"><button data-ch="all" class="on">All</button><button data-ch="whatsapp">WhatsApp</button><button data-ch="linkedin">LinkedIn</button></div>
     <span class="small muted" id="updated"></span>
@@ -450,7 +450,7 @@ function render() {
   const c = s.services.claude;
   const card = (k, ok, v, sub) => `<div class="panel card"><div class="k">${k}</div><div class="v"><span class="pill ${ok === true ? 'ok' : ok === 'warn' ? 'warn' : ok === null ? 'muted' : 'bad'}"><span class="dot"></span>${esc(v)}</span></div><div class="s">${sub}</div></div>`;
   $('#statusCards').innerHTML = [
-    card('WhatsApp', s.whatsapp.status === 'ready' ? true : s.whatsapp.status === 'disconnected' ? false : 'warn', label, s.whatsapp.number ? `${esc(s.whatsapp.name || '')} · +${esc(s.whatsapp.number)}` : s.whatsapp.status === 'waiting-for-scan' ? 'Not linked: scan the QR code' : s.whatsapp.status === 'disconnected' ? 'Reconnecting…' : 'Loading WhatsApp (up to a minute or two)…'),
+    card('WhatsApp', s.whatsapp.status === 'ready' ? true : s.whatsapp.status === 'disconnected' ? false : 'warn', label, s.whatsapp.number ? `${esc(s.whatsapp.name || '')} · +${esc(s.whatsapp.number)}` : s.whatsapp.status === 'waiting-for-scan' ? 'Not linked: scan the QR code' : s.whatsapp.status === 'disconnected' ? 'Reconnecting…' : 'Loading WhatsApp (up to a minute or two)…' + `<div style="margin-top:8px"><button class="btn small" onclick="fix('check-whatsapp')" title="Looks at WhatsApp itself and updates this if it's wrong">Check connection</button></div>`),
     card('Alerts group', s.whatsapp.status !== 'ready' ? null : s.whatsapp.homebaseFound, s.whatsapp.homebaseFound ? 'Found' : s.whatsapp.status === 'ready' ? 'Not found' : 'Waiting', `"${esc(s.whatsapp.homebaseChat)}"`),
     card('Claude Code (deal search)', !c ? null : c.installed && c.loggedIn, !c ? 'Checking…' : !c.installed ? 'Not installed' : c.loggedIn ? 'Signed in' : 'Not signed in', c?.version ? esc(c.version) : 'Uses your Claude subscription'),
     (() => { const ai = s.services.ai || {}; const u = ai.usage || {}; const claude = ai.provider === 'claude'; return card('AI (replies & chat)', claude ? (s.services.claude?.loggedIn ? (u.lastError && u.claudeFailures && !u.claude ? 'warn' : true) : false) : !s.services.openai.keySet || ai.openaiPaused ? (s.services.claude?.loggedIn ? 'warn' : false) : true, claude ? (s.services.claude?.loggedIn ? 'Claude subscription' : 'Claude not signed in') : !s.services.openai.keySet ? 'Claude (no OpenAI key)' : ai.openaiPaused ? 'Claude (OpenAI out of credit)' : 'OpenAI · Claude backup', `${claude ? `Claude ${esc(ai.model || 'sonnet')}` : `OpenAI ${esc(ai.model || 'gpt-5-mini')}`} · ${u.openai || 0} OpenAI replies · ${u.claude || 0} Claude replies since start (≈ $${(u.claudeEquivUsd || 0).toFixed(2)} value, covered by your subscription)${u.lastError ? `<br><span class="small" style="color:var(--warn,#e0a800)">${esc(u.lastError.slice(0, 120))}</span>` : ''}`); })(),

@@ -1672,6 +1672,14 @@ setInterval(() => {
 }, 15_000).unref();
 
 let startupDone = false;
+// Every minute while WhatsApp doesn't show as connected: ask the connection where it really is,
+// so "Starting…" / "Scan the QR code" never sticks when it's actually connected.
+if (hostMode) {
+  setInterval(() => {
+    if (waStatus === 'ready' || typeof client.resync !== 'function') return;
+    client.resync().catch(() => {});
+  }, 60_000).unref();
+}
 client.on('ready', async () => {
   everLoggedIn = true;
   // Connected: mark it straight away, so nothing (like a slow chat list) can leave it stuck on "Starting…".
@@ -3969,8 +3977,23 @@ const dashboardApi = {
       return { ok: true, message: `Saved: ${name}` };
     }
     if (action === 'check-whatsapp') {
-      if (!hostMode) throw new HttpError(409, 'Restart the bot to check again.');
-      const r = await client.recheck().catch((err) => `error: ${err.message}`);
+      if (!hostMode) {
+        const st = await client.getState().catch(() => null);
+        if (st === 'CONNECTED' && waStatus !== 'ready') waStatus = 'ready';
+        return { ok: true, message: st === 'CONNECTED' ? 'WhatsApp is connected.' : `WhatsApp says: ${st || 'not connected yet'}.` };
+      }
+      // 1) Ask the connection directly (the bot may just have missed being told it's connected).
+      let r = await client
+        .resync()
+        .then((st) => (st === 'ready' ? 'connected' : null))
+        .catch(async () => {
+          // 2) The bot lost its link to the connection: reconnect to it (WhatsApp stays signed in).
+          await client.initialize().catch(() => {});
+          await new Promise((res) => setTimeout(res, 3000));
+          return client.resync().then((st) => (st === 'ready' ? 'connected' : null)).catch(() => null);
+        });
+      // 3) Look at WhatsApp's own page, and reopen it with the saved login if needed.
+      if (!r) r = await client.recheck().catch((err) => `error: ${err.message}`);
       activity.log('system', `Checked whether WhatsApp is signed in: ${r}`);
       return {
         ok: true,

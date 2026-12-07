@@ -80,6 +80,12 @@ export function createHostClient({ here, profile, show = false, log = console })
   client.restartConnection = () => call('restart');
   client.link = () => call('link');
   client.recheck = () => call('recheck');
+  /** Ask the connection where it really is and catch up (e.g. it's connected but the bot missed being told). */
+  client.resync = async () => {
+    const h = await call('hello');
+    handle({ event: 'hello', data: h });
+    return h.status;
+  };
   client.stopConnection = () => call('stop');
   client.connected = () => connected;
 

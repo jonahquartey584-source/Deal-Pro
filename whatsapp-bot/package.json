@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-personal-bot",
-  "version": "3.19.2",
+  "version": "3.19.3",
   "private": true,
   "type": "module",
   "description": "Personal WhatsApp assistant that runs on your Mac: auto-replies, AI drafts you approve, and alerts sent to your own chat.",
