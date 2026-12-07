@@ -1826,6 +1826,7 @@ async function onIncoming(msg, opts = {}) {
   const name = contact.name || contact.pushname || contact.number || 'Someone';
   const text = describe(msg);
   if (textOf(msg)) lastFromThem.set(chatId, text);
+  if (leads[chatId]) leads[chatId].last = { text: clip(text, 160), fromMe: false, at: new Date().toISOString() };
   activity.log('in', `${name}${chat.isGroup ? ` in ${chat.name}` : ''}: ${clip(text, 300)}`, { chatId });
   inbox.push({ time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), contactName: name, text });
   if (inbox.length > 500) inbox.shift();
@@ -3078,6 +3079,7 @@ async function onMine(msg) {
   const body = (msg.body || '').trim();
 
   if (await isControlChat(chat)) return onControl(msg);
+  if (leads[chatId] && !body.startsWith(BOT_TAG)) leads[chatId].last = { text: clip(body || describe(msg), 160), fromMe: true, at: new Date().toISOString() };
 
   // A message in a normal chat: either the bot sent it, or you typed it yourself.
   if (msg.hasMedia && botMedia.has(chatId)) {
@@ -3377,6 +3379,7 @@ const dashboardApi = {
         channel: channelOf(chatId),
         rental: isRental(L.details || {}),
         recovered: !!L.recovered,
+        last: L.last || null,
       }))
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     return {
@@ -3701,6 +3704,18 @@ const dashboardApi = {
       activity.log('error', `Network scan failed: ${err.message}`);
     });
     return { ok: true, message: 'Reading your chats — this takes a few minutes. Progress shows on this page.' };
+  },
+
+  /** Show this chat in the bot's own WhatsApp window (works even when WhatsApp hides the number). */
+  async openInWhatsApp(chatId) {
+    if (!/^[\w.-]+@(c\.us|lid|g\.us)$/.test(String(chatId))) throw new HttpError(400, 'Unknown chat');
+    if (waStatus !== 'ready') throw new HttpError(409, "WhatsApp isn't connected right now.");
+    if (hostMode) await client.call('openChat', chatId);
+    else {
+      await client.interface.openChatWindow(chatId);
+      await client.pupPage?.bringToFront().catch(() => {});
+    }
+    return { ok: true, message: showWindow ? 'Opened in the bot\'s WhatsApp window.' : 'Opened, but the bot\'s WhatsApp window is hidden: start the bot with npm run show -- business to see it.' };
   },
 
   async chat(chatId) {

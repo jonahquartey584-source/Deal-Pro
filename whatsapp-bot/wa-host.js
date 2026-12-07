@@ -172,6 +172,11 @@ const calls = {
     reopen('checking whether you are signed in');
     return 'reopening';
   },
+  openChat: async (id) => {
+    await client.interface.openChatWindow(id);
+    await client.pupPage?.bringToFront().catch(() => {});
+    return true;
+  },
   link: () => {
     everLoggedIn = false;
     reopen('linking');

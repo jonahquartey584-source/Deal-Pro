@@ -78,6 +78,8 @@
   .col { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-height: 160px; }
   .col h3 { margin: 0; padding: 10px 12px; font-size: 13px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
   .col .list { padding: 8px; }
+  .client .preview { color: var(--ink); background: rgba(255,255,255,.04); border-radius: 8px; padding: 6px 8px; margin-top: 6px }
+  .client .cardbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px }
   .client { border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; background: var(--panel2); text-align: left; width: 100%; font: inherit; color: inherit; }
   .client:hover { border-color: rgba(179, 18, 27, .6); }
   .client b { display: block; }
@@ -792,10 +794,12 @@ function renderClients() {
   $('#kanban').innerHTML = STAGES.map(([id, l, hint]) => {
     const items = list.filter((c) => c.stage === id);
     return `<div class="col" style="${stageFilter && stageFilter !== id ? 'opacity:.55' : ''}"><h3>${l} <span class="pill muted">${items.length}</span></h3><div class="list">
-      ${items.map((c) => `<button class="client" data-client="${esc(c.chatId)}"><b>${esc(c.name)}</b>${chTag(c.chatId)}${c.rental ? '<span class="ch" style="background:rgba(255,255,255,.08)">Rental</span>' : ''}
+      ${items.map((c) => `<div class="client" role="button" tabindex="0" data-client="${esc(c.chatId)}"><b>${esc(c.name)}</b>${chTag(c.chatId)}${c.rental ? '<span class="ch" style="background:rgba(255,255,255,.08)">Rental</span>' : ''}
         <div class="c">${esc([c.details.strategy, c.details.areas, c.details.budget].filter(Boolean).join(' · ') || 'No criteria yet')}</div>
         ${c.stage === 'searching' ? (() => { const r = S.searches.find((x) => x.chatId === c.chatId && x.status === 'running'); const last = r?.steps?.filter((x) => x.kind !== 'note').at(-1); return `<div class="c" style="color:var(--ink)"><span class="dot" style="display:inline-block;color:var(--brand-hi);margin-right:6px"></span>${r ? `Claude · ${dur(Date.now() - Date.parse(r.startedAt))} · ${esc(last ? last.text : 'starting…')}` : queueText(c.chatId)}</div>`; })() : ''}
-        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''}${c.packs.some((p) => p.files?.full) ? ' (full details ready)' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ` · <span style="color:var(--bad)" title="The bot told them to hold on and is waiting for your reply. It carries on by itself after a couple of hours.">waiting for your reply${c.waitingFor ? ': ' + esc(c.waitingFor) : ''}</span>` : ''}${c.supplier ? ' · offering you properties (no search)' : ''}${c.dealProReferral ? ' · <span style="color:var(--brand-hi)">wants to rent → referred to Deal Pro</span>' : ''}${c.contract ? ` · <span style="color:var(--brand-hi)">${c.contract.kind === 'they_sent' ? '📄 sent you a contract' : '✍️ time to send a contract'} (${esc(c.contract.about)}, ${ago(c.contract.at)})</span>` : ''}${c.manual ? ' · logged by hand' : ''}</div></button>`).join('') || `<div class="empty small">${hint}</div>`}
+        <div class="c">${c.packs.length ? `${c.packs.length} pack${c.packs.length > 1 ? 's' : ''}${c.packs.some((p) => p.files?.full) ? ' (full details ready)' : ''} · ` : ''}${ago(c.updatedAt)}${c.waitingOnYou ? ` · <span style="color:var(--bad)" title="The bot told them to hold on and is waiting for your reply. It carries on by itself after a couple of hours.">waiting for your reply${c.waitingFor ? ': ' + esc(c.waitingFor) : ''}</span>` : ''}${c.supplier ? ' · offering you properties (no search)' : ''}${c.dealProReferral ? ' · <span style="color:var(--brand-hi)">wants to rent → referred to Deal Pro</span>' : ''}${c.contract ? ` · <span style="color:var(--brand-hi)">${c.contract.kind === 'they_sent' ? '📄 sent you a contract' : '✍️ time to send a contract'} (${esc(c.contract.about)}, ${ago(c.contract.at)})</span>` : ''}${c.manual ? ' · logged by hand' : ''}</div>
+        ${c.last ? `<div class="c preview" title="${esc(c.last.text)}"><b>${c.last.fromMe ? 'You' : esc(String(c.name).split(' ')[0])}:</b> ${esc(c.last.text.length > 110 ? c.last.text.slice(0, 110) + '…' : c.last.text)} <span class="muted">· ${ago(c.last.at)}</span></div>` : ''}
+        <div class="cardbtns"><button class="btn small" data-preview="${esc(c.chatId)}">Preview chat</button>${openRealLink(c.chatId, c.number)}</div></div>`).join('') || `<div class="empty small">${hint}</div>`}
     </div></div>`;
   }).join('');
 }
@@ -885,6 +889,9 @@ async function loadChat(chatId) {
 function closeDrawer() { $('#drawer').classList.remove('on'); openClientId = null; }
 // "View chat" and client buttons: one click handler that works whatever is in the name.
 document.addEventListener('click', (e) => {
+  const pv = e.target.closest('[data-preview]');
+  if (pv) { e.preventDefault(); e.stopPropagation(); openClient(pv.dataset.preview); setTimeout(() => $('#chatBox')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150); return; }
+  if (e.target.closest('.cardbtns a, .cardbtns button')) return; // open-in-WhatsApp links and buttons on a card
   const v = e.target.closest('[data-chat]');
   if (v) { e.preventDefault(); return openClientChat(v.dataset.chat, v.dataset.name || ''); }
   const c = e.target.closest('[data-client]');
@@ -894,10 +901,13 @@ document.addEventListener('click', (e) => {
 function openRealLink(chatId, number) {
   if (String(chatId).startsWith('li:')) return `<a class="btn small" href="https://www.linkedin.com/messaging/thread/${encodeURIComponent(chatId.slice(3))}/" target="_blank" rel="noopener">Open in LinkedIn ↗</a>`;
   const d = String(number || (/@c\.us$/.test(chatId) ? chatId : '')).replace(/@.*/, '').replace(/\D/g, '');
-  return d ? `<a class="btn small" href="whatsapp://send?phone=${d}">Open in WhatsApp ↗</a>` : '';
+  return (d ? `<a class="btn small primary" href="https://web.whatsapp.com/send?phone=${d}" target="wa_web" rel="noopener" title="Opens this chat in WhatsApp Web">Open chat in WhatsApp ↗</a><a class="btn small" href="whatsapp://send?phone=${d}" title="Opens this chat in the WhatsApp app on this Mac">WhatsApp app</a>` : '')
+    + `<button class="btn small" onclick="openInBot('${esc(chatId)}')" title="Shows this chat in the bot's own WhatsApp window">Bot's window</button>`;
 }
+async function openInBot(chatId) { try { const r = await api('/api/open-chat', { chatId }); toast(r.message); } catch (err) { toast(err.message); } }
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+document.addEventListener('keydown', (e) => { const c = e.target.closest?.('div.client[data-client]'); if (c && e.key === 'Enter' && e.target === c) openClient(c.dataset.client); });
 
 async function sendFull(chatId, index, btn) {
   if (!confirm('Send this client the FULL details (addresses, listings, evidence)?\n\nOnly do this once they have signed the NDA.')) return;
