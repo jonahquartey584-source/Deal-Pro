@@ -742,7 +742,10 @@ async function changeStage(chatId, stage, by = 'the dashboard') {
     await within(15_000, syncHomebase(chatId));
   }
   activity.log('client', `${L.name} moved from "${STAGE_NAMES[from] || from}" to "${STAGE_NAMES[stage]}" by you (${by}): reading the chat to see why`, { chatId });
-  reviewAfterMove(chatId, from, stage).catch((err) => activity.log('error', `Couldn't review ${L.name}'s chat after the move: ${err.message}`, { chatId }));
+  L.reviewing = { to: stage, at: new Date().toISOString() };
+  reviewAfterMove(chatId, from, stage)
+    .catch((err) => activity.log('error', `Couldn't review ${L.name}'s chat after the move: ${err.message}`, { chatId }))
+    .finally(() => { delete L.reviewing; saveJson(paths.leads, leads); });
   return stage === 'searching' ? `moving ${L.name} to Searching: reading their chat first, then the search starts` : `moved ${L.name} to "${STAGE_NAMES[stage]}" (reading their chat to see what's needed next)`;
 }
 
@@ -769,11 +772,8 @@ async function reviewAfterMove(chatId, from, to) {
   if (!wantSearch) outcome = 'No search needed.';
   else if (!config.broker?.enabled) outcome = 'Deal search is turned off in the settings.';
   else if (missing.length) {
-    outcome = `They still need deals, but I can't search yet: I don't know their ${missing.join(', ')}. The bot will ask, or add it on their card.`;
-    if (L.stage !== 'new') {
-      L.stage = 'new';
-      saveJson(paths.leads, leads);
-    }
+    // Keep the status you picked: just say what's missing so the search can start.
+    outcome = `They still need deals, but I can't search yet: I don't know their ${missing.join(', ')}. The bot will ask, or add it on their card, then press Run search.`;
   } else if (L.stage === 'searching' || queuedSearches.has(chatId)) outcome = 'A search is already running for them.';
   else if (waStatus !== 'ready' && channelOf(chatId) !== 'linkedin') outcome = "They need deals, but WhatsApp isn't connected, so the pack couldn't be sent: press Run search on their card once it's connected.";
   else {
@@ -3418,6 +3418,7 @@ const dashboardApi = {
         name: chatId.endsWith('@lid') && /^\d{10,}$/.test(String(L.name || '').trim()) ? 'Unsaved contact (number hidden by WhatsApp)' : L.name,
         number: L.number,
         stage: L.stage || 'new',
+        reviewing: L.reviewing && Date.now() - Date.parse(L.reviewing.at) < 5 * 60_000 ? L.reviewing : null,
         details: L.details || {},
         auto: !!L.auto,
         manual: !!L.manual,

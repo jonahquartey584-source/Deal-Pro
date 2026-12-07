@@ -786,7 +786,7 @@ $('#scanBtn').addEventListener('click', async () => { if (!confirm('Read your re
 
 // ---------- clients ----------
 function renderClients() {
-  if (!S) return;
+  if (!S || pickingStage()) return;
   const q = $('#clientFilter').value.trim().toLowerCase();
   const hidden = S.clients.filter((c) => !chOk(c.chatId)).length;
   $('#hiddenNote')?.remove();
@@ -906,15 +906,32 @@ function openRealLink(chatId, number) {
     + `<button class="btn small" onclick="openInBot('${esc(chatId)}')" title="Shows this chat in the bot's own WhatsApp window">Bot's window</button>`;
 }
 function stageSelect(c) {
-  return `<select class="stageSel" title="Change their status: the bot reads the chat to see why and finds deals if they still need them" onchange="setStage('${esc(c.chatId)}', this.value, this)">${STAGES.map(([id, l]) => `<option value="${id}"${id === c.stage ? ' selected' : ''}>${id === c.stage ? '● ' : ''}${l}</option>`).join('')}</select>`;
+  const busy = c.reviewing ? `<span class="pill info" title="The bot is reading their chat after you changed the status">🔎 Reading chat${c.reviewing.to === 'searching' ? ', then searching' : ''}…</span>` : '';
+  return `${busy}<select class="stageSel" data-stage-for="${esc(c.chatId)}" title="Change their status: the bot reads the chat to see why and finds deals if they still need them">${STAGES.map(([id, l]) => `<option value="${id}"${id === c.stage ? ' selected' : ''}>${id === c.stage ? '● ' : ''}${l}</option>`).join('')}</select>`;
 }
+// The pipeline redraws every few seconds: hold off while you're picking a status, or the list closes under you.
+let stagePicking = 0;
+document.addEventListener('focusin', (e) => { if (e.target.matches?.('select.stageSel')) stagePicking = Date.now(); });
+document.addEventListener('pointerdown', (e) => { if (e.target.matches?.('select.stageSel')) stagePicking = Date.now(); }, true);
+document.addEventListener('focusout', (e) => { if (e.target.matches?.('select.stageSel')) stagePicking = 0; });
+const pickingStage = () => stagePicking && Date.now() - stagePicking < 60_000;
+document.addEventListener('change', (e) => {
+  const sel = e.target.closest?.('select.stageSel');
+  if (sel) { stagePicking = 0; setStage(sel.dataset.stageFor, sel.value, sel); }
+});
 async function setStage(chatId, stage, sel) {
   const c = S.clients.find((x) => x.chatId === chatId);
   if (!c || stage === c.stage) return;
   if (sel) sel.disabled = true;
-  try { const r = await api('/api/stage', { chatId, stage }); toast(r.message); } catch (err) { toast(err.message); }
+  try {
+    const r = await api('/api/stage', { chatId, stage });
+    toast(r.message.replace(/^./, (x) => x.toUpperCase()));
+    if (stage !== 'searching') c.stage = stage;
+    c.reviewing = { to: stage, at: new Date().toISOString() };
+  } catch (err) { toast(err.message); }
+  sel?.blur();
   await refresh();
-  if (openClientId === chatId) openClient(chatId);
+  if (openClientId === chatId && $('#drawer').classList.contains('on')) openClient(chatId);
 }
 async function openInBot(chatId) { try { const r = await api('/api/open-chat', { chatId }); toast(r.message); } catch (err) { toast(err.message); } }
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); });
