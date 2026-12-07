@@ -276,6 +276,19 @@ export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s plat
 - You can start free (2 deal analyses), then subscribe for unlimited analyses. Refer a friend and you both get 3 months half price.
 - Results are decision support: users should still verify legal, planning, licensing and financial information themselves.`;
 
+// Jonah's own script for Deal Pro prospects (from his notes). Each step is used once, in order, when the chat gets there.
+export const DEAL_PRO_SCRIPT = [
+  { step: 'Opening message (first message to a prospect, or if they ask what it is)', text: "Hey, hope you are well. I just launched a system that helps find any property deal on the market, analyse them, does the numbers and comparables. I've been using it for a while, but only just launched it now. I was wondering if you had time to check it out and give me your honest feedback? Thanks, Jonah" },
+  { step: "When they say yes / they'll take a look", text: 'Great, here is the website. There is a video on the website on what we do and a tutorial on how the website works. Please let me know how you get on with the tools. Thanks 🙏 https://usedealpro.com' },
+  { step: "When they've gone quiet after getting the link (follow-up)", text: 'Hey, just wanted to reach out to ask if you got to check out the new launch and what your thoughts were on it?' },
+  { step: 'When they give feedback (good or bad): thank them, respond to what they actually said, then', text: "Thanks so much for taking the time to look at Deal Pro and give me your feedback, it really helps me make it better. If you wanted to carry on using Deal Pro, there's a way to get it at half price: sign in at usedealpro.com, click Refer a friend and share your link with anyone in property who'd find it useful. When they sign up through it and upgrade, you both get your next 3 months at half price." },
+];
+
+export function dealProScriptText(config) {
+  const steps = Array.isArray(config.dealProScript) && config.dealProScript.length ? config.dealProScript : DEAL_PRO_SCRIPT;
+  return steps.map((x, i) => `${i + 1}. ${x.step}:\n"${String(x.text).replace(/\bJonah\b/g, config.ownerName || 'Jonah')}"`).join('\n');
+}
+
 export function businessFacts(config) {
   const fee = config.broker?.sourcingFee ? `\n- HOW THE SOURCING FEE WORKS (explain it simply when they ask how the fee works or what it costs; never negotiate it or agree a different figure: ${config.ownerName || 'the owner'} confirms the exact fee): ${config.broker.sourcingFee}` : '';
   const confirm = config.broker?.enabled ? `\n- EVERY PROPERTY SENT STILL HAS TO BE CONFIRMED FOR THE CLIENT'S STRATEGY. For rent-to-rent (R2R, R2HMO, R2SA, company lets, social/supported housing) the landlord's consent to a company let and subletting has NOT been confirmed yet: tell the client clearly when sending deals and whenever they talk about going ahead, viewing or paying, and say you'll confirm it with the agent/landlord before they commit. Never say a property is approved for their strategy unless that has been confirmed.` : '';
@@ -424,7 +437,10 @@ export async function replyAsOwner({ config, styleGuide, contactName, contactExa
 ${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS (always true, never contradict them):\n${businessFacts(config)}\n` : ''}${dealProProspect ? `
 THIS PERSON IS A DEAL PRO PROSPECT. Your goal in this chat is to get them using Deal Pro, by being genuinely helpful:
 ${(config.dealProFacts || DEAL_PRO_FACTS).replace('${OWNER}', config.ownerName)}
-How to handle it: answer their questions about it accurately and simply, relate it to what they're trying to do (their strategy, area, budget), and suggest they try it free at usedealpro.com. Offer to talk them through it on a quick call if they'd like. Follow up naturally if they went quiet, but never be pushy or spammy. Never invent features, prices or results that aren't listed above. If they ask something you don't know (exact prices, a feature not listed), say you'll check, or point them to usedealpro.com. Set "dealProInterest" to where they are.
+${config.ownerName.toUpperCase()}'S SCRIPT FOR DEAL PRO PROSPECTS (these are ${config.ownerName}'s own words: use them, follow the steps in order):
+${dealProScriptText(config)}
+Using the script: work out from the chat which step they're at and send THAT step, keeping ${config.ownerName}'s wording almost word for word (only small changes so it fits: their name, what they just said, dropping "Thanks, ${config.ownerName}" sign-offs if you've been chatting back and forth). Never send a step ME already sent in this chat, never skip ahead (no half-price/referral message before they've given feedback), and never send two steps at once. The script messages are longer than your usual texts: that's fine, the short-message rule doesn't apply to them. If they ask a question, answer it first in a short line, then carry on with the script where it fits.
+Beyond the script: answer their questions accurately and simply, relate it to what they're trying to do (their strategy, area, budget), and suggest they try it free at usedealpro.com. Offer to talk them through it on a quick call if they'd like. Follow up naturally if they went quiet, but never be pushy or spammy. Never invent features, prices or results that aren't listed above. If they ask something you don't know (exact prices, a feature not listed), say you'll check, or point them to usedealpro.com. Set "dealProInterest" to where they are.
 ` : ''}
 HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(No style guide yet. Copy the style of the ME messages below as closely as you can.)'}

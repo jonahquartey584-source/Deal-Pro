@@ -70,3 +70,12 @@ test('Deal Pro search: the client\'s criteria become Deal Finder filters, and re
   assert.ok(out.deals[1].watchOut.includes('Price reduced'));
   assert.equal(toDeals({ listings: [{ url: 'x', price: 1, confirmed: true }] }, { exclude: ['x'] }).deals.length, 0);
 });
+
+test('Deal Pro prospects get the owner script, in order', async () => {
+  const { dealProScriptText } = await import('../src/ai.js');
+  const t = dealProScriptText({ ownerName: 'Jonah' });
+  assert.ok(t.indexOf('I just launched a system') < t.indexOf('here is the website'));
+  assert.ok(t.indexOf('here is the website') < t.indexOf('half price'));
+  assert.match(t, /usedealpro\.com/);
+  assert.match(dealProScriptText({ ownerName: 'Jo', dealProScript: [{ step: 'Hi', text: 'Custom' }] }), /Custom/);
+});
