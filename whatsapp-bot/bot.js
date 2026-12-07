@@ -951,15 +951,19 @@ setInterval(() => {
 
 async function runSearch(chatId) {
   const L = leads[chatId];
+  // A retry from the dashboard can pick the engine for this one search; otherwise the "Search with" setting.
+  const engine = ['claude', 'dealpro'].includes(L.nextEngine) ? L.nextEngine : searchEngine();
+  delete L.nextEngine;
+  const engineLabel = engine === 'dealpro' ? 'Deal Pro' : 'Claude';
   await within(15_000, syncHomebase(chatId));
-  await within(15_000, tellMe(`🔎 Searching for deals for *${L.name}* (${engineName()})…
+  await within(15_000, tellMe(`🔎 Searching for deals for *${L.name}* (${engineLabel})…
 ${criteriaText(L.details)}`));
   console.log(`Searching deals for ${L.name}: ${short(L.details)}`);
-  const run = { id: Date.now(), chatId, name: L.name, criteria: { ...L.details }, engine: searchEngine(), model: searchEngine() === 'dealpro' ? `Deal Pro ${config.dealPro?.level || 'standard'}` : config.broker?.model || 'default', startedAt: new Date().toISOString(), status: 'running' };
+  const run = { id: Date.now(), chatId, name: L.name, criteria: { ...L.details }, engine, model: engine === 'dealpro' ? `Deal Pro ${config.dealPro?.level || 'standard'}` : config.broker?.model || 'default', startedAt: new Date().toISOString(), status: 'running' };
   searchRuns.push(run);
   if (searchRuns.length > 100) searchRuns.splice(0, searchRuns.length - 100);
   saveJson(paths.searches, searchRuns);
-  activity.log('search', `🔎 ${engineName()} is searching deals for ${L.name} (${short(L.details)})`, { chatId });
+  activity.log('search', `🔎 ${engineLabel} is searching deals for ${L.name} (${short(L.details)})`, { chatId });
   const finishRun = (status, extra = {}) => {
     Object.assign(run, { status, finishedAt: new Date().toISOString(), seconds: Math.round((Date.now() - Date.parse(run.startedAt)) / 1000), ...extra });
     L.searchRestarts = 0;
@@ -970,7 +974,7 @@ ${criteriaText(L.details)}`));
     const exclude = (L.packs ?? []).flatMap((p) => p.deals.map((d) => d.url)).filter(Boolean);
     run.steps = [];
     let saveSoon = null;
-    res = await (searchEngine() === 'dealpro' ? dealPro.searchDeals : searchDeals)(config, L.details, {
+    res = await (engine === 'dealpro' ? dealPro.searchDeals : searchDeals)(config, L.details, {
       exclude,
       onStart: (child) => {
         searchProcs.set(run.id, child);
@@ -3856,13 +3860,15 @@ const dashboardApi = {
     return { ok: true, engine };
   },
 
-  search(chatId) {
+  search(chatId, engine) {
     const L = leads[chatId];
+    if (engine === 'dealpro' && !dealPro.ready()) throw new HttpError(409, 'Deal Pro isn\'t set up: add dealPro.email in the settings and DEALPRO_PASSWORD in Terminal.');
     if (!L) throw new HttpError(404, 'Unknown client');
     if (!config.broker?.enabled) throw new HttpError(409, 'The deal search is turned off in the settings (broker.enabled).');
     if (!isReady(L.details || {}, config)) throw new HttpError(409, `Add their ${(config.broker.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !L.details?.[f]).join(', ')} first.`);
     if (L.stage === 'searching') throw new HttpError(409, 'A search for this client is already running.');
     if (waStatus !== 'ready') throw new HttpError(409, 'WhatsApp must be connected to send the deal pack.');
+    if (['claude', 'dealpro'].includes(engine)) L.nextEngine = engine;
     queueSearch(chatId, { force: true });
     return { ok: true };
   },
