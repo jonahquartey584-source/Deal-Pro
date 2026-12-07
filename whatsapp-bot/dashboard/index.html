@@ -1063,7 +1063,7 @@ function renderSearches() {
   $('#searchRows').innerHTML = rows.length ? rows.map((r) => {
     const [cls, label] = badge[r.status] || ['muted', r.status];
     const crit = Object.entries(r.criteria || {}).filter(([k]) => ['strategy', 'areas', 'budget', 'finance'].includes(k)).map(([, v]) => v).join(' · ');
-    const result = r.status === 'done' ? `${r.deals.length} deals ${r.files ? `· <a href="/packs/${encodeURIComponent(r.files.owner)}" target="_blank">open pack</a>` : ''}<div class="small muted">${r.deals.map((d) => esc(`${d.title}, ${d.area} — ${d.price}`)).join('<br>')}</div>`
+    const result = r.status === 'done' ? `${r.deals.length} deals ${r.files?.owner ? `· <a href="/packs/${encodeURIComponent(r.files.owner)}" target="_blank">open pack</a>` : ''}${packDownloads(r)}<div class="small muted">${r.deals.map((d) => esc(`${d.title}, ${d.area} — ${d.price}`)).join('<br>')}</div>`
       : r.status === 'failed' ? `<span style="color:var(--bad)">${esc(r.error || '')}</span>`
       : r.status === 'nodeals' ? `<span class="small">${esc(r.summary || '')}</span>` : '<span class="muted">Claude is searching…</span>';
     const secs = r.seconds ?? Math.round((Date.now() - Date.parse(r.startedAt)) / 1000);
@@ -1106,6 +1106,19 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#chat
 
 // ---------- your tasks ----------
 let openTask = null; // { id, data }
+// Download a search's deal pack: the pre-NDA one the client gets, and the full (post-NDA) one with addresses and links.
+function packDownloads(r) {
+  const f = r.files || {};
+  const day = String(r.startedAt || '').slice(0, 10);
+  const nice = (what, file) => `${(r.name || 'Client').replace(/[^\w ]+/g, '').trim()} - ${what} - ${day}.${file.split('.').pop()}`;
+  const dl = (file, what, label, title) => `<a class="btn small" href="/packs/${encodeURIComponent(file)}?download=1&name=${encodeURIComponent(nice(what, file))}" download="${esc(nice(what, file))}" title="${title}">⬇ ${label}</a>`;
+  const btns = [
+    f.client ? dl(f.client, 'Deal pack pre-NDA', `Pre-NDA ${f.client.endsWith('.html') ? 'HTML' : 'PDF'}`, 'What the client gets before the NDA: no addresses, agents or links') : '',
+    f.full ? dl(f.full, 'Deal pack full post-NDA', 'Post-NDA HTML', 'The full details for after the NDA: addresses, listing links and evidence') : '',
+  ].filter(Boolean);
+  if (!btns.length) return r.files ? '<div class="small muted" style="margin:6px 0">Pack files not on this computer any more.</div>' : '';
+  return `<div class="row" style="gap:6px;margin:6px 0;flex-wrap:wrap">${btns.join('')}${f.client && !f.full ? '<span class="small muted">No post-NDA version was saved for this older pack.</span>' : ''}</div>`;
+}
 function renderTasks() {
   const list = S?.tasks || [];
   $('#taskCount').textContent = list.length || '';

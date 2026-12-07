@@ -3474,7 +3474,7 @@ const dashboardApi = {
       searches: searchRuns
         .slice(-40)
         .reverse()
-        .map((r, i) => ({ ...r, steps: r.status === 'running' || i < 5 ? (r.steps || []).slice(-150) : undefined, stepCount: (r.steps || []).length, alive: r.status === 'running' ? searchProcs.has(r.id) : undefined })),
+        .map((r, i) => ({ ...r, files: r.files ? Object.fromEntries(Object.entries(r.files).filter(([, f]) => f && fs.existsSync(path.join(paths.packsDir, f)))) : r.files, steps: r.status === 'running' || i < 5 ? (r.steps || []).slice(-150) : undefined, stepCount: (r.steps || []).length, alive: r.status === 'running' ? searchProcs.has(r.id) : undefined })),
       style: { learnedFrom: style.general?.length ?? 0, updatedAt: style.updatedAt },
       network: {
         people: Object.values(network.people()).sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))),

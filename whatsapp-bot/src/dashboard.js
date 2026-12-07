@@ -86,7 +86,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
       if (req.method === 'GET' && url.pathname.startsWith('/packs/')) {
         const file = bot.packPath(decodeURIComponent(url.pathname.slice('/packs/'.length)));
         if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Not found');
-        res.writeHead(200, { 'Content-Type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/pdf', 'Content-Disposition': `inline; filename="${path.basename(file)}"`, 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'" });
+        res.writeHead(200, { 'Content-Type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/pdf', 'Content-Disposition': `${url.searchParams.get('download') ? 'attachment' : 'inline'}; filename="${String(url.searchParams.get('name') || path.basename(file)).replace(/[^\w .()-]+/g, '_').slice(0, 120)}"`, 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'" });
         return fs.createReadStream(file).pipe(res);
       }
 
