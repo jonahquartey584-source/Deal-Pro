@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-terminal';
 import wweb from 'whatsapp-web.js';
 import { decide, inList } from './src/rules.js';
-import { learnStyle, learnClientAnswers, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS } from './src/ai.js';
+import { learnStyle, learnClientAnswers, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS, reviewStage } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental, wantsToRent } from './src/broker.js';
@@ -697,6 +697,7 @@ function dealContext(chatId) {
   const net = networkContext(chatId);
   if (!L || !config.broker?.enabled) return net;
   const lines = net ? [net] : [];
+  if (L.stageNote?.why) lines.push(`${config.ownerName} moved this client to "${STAGE_NAMES[L.stageNote.to] || L.stageNote.to}" on ${new Date(L.stageNote.at).toLocaleDateString('en-GB')}. Why, from the chat: ${L.stageNote.why}${L.stageNote.next ? ` Next step: ${L.stageNote.next}.` : ''}`);
   if (L.dealProReferral) lines.push(`THIS CLIENT WANTS TO RENT, AND WE NO LONGER SOURCE RENTALS (we source properties to BUY). Don't promise to find or send them rentals and don't run a search. Instead, in a friendly, helpful way, recommend Deal Pro (usedealpro.com): its Deal Finder searches the rental sites (OpenRent, SpareRoom, Rightmove, Zoopla, Gumtree, Facebook Marketplace) in one go, off-market mode finds landlords letting direct or open to a company let, and the Deal Analyser runs the rent-to-rent / HMO / SA numbers. It's free to start. Relate it to exactly what they want, answer their questions about it, and offer help getting started. If they would also consider BUYING, say you can source purchase deals for them.`);
   if (L.stage === 'searching') lines.push('You are searching for deals that match what they asked for. Tell them they are on the way if they ask; never make up deals.');
   if (L.stage === 'nodeals') lines.push('Your last search found nothing suitable yet. You are still looking.');
@@ -718,6 +719,71 @@ function dealContext(chatId) {
   lines.push(`A deal search starts by itself the moment their strategy, areas and budget are all known (it runs on ${engineName()}); then say the deals are being pulled together. Never say you're searching when one of those is still missing: ask for it.`);
   if (!isReady(L.details, config)) lines.push(`Before you can search you still need: ${(config.broker.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !L.details[f]).join(', ')}.`);
   return lines.join('\n');
+}
+
+const STAGE_NAMES = { new: 'Getting criteria', searching: 'Searching', sent: 'Pack sent', nodeals: 'No deals yet', ready: 'Wants to proceed', agreement: 'Subject to agreement' };
+/**
+ * You moved a client to another stage (dashboard or chat). The client moves straight away; then the bot reads
+ * the whole chat to see why, fills in anything missing from what they want, and starts a deal search when they
+ * still need deals (none sent yet, asked for more, or you moved them to Searching). You're told what it found.
+ */
+async function changeStage(chatId, stage, by = 'the dashboard') {
+  const L = leads[chatId];
+  if (!L) throw new Error('That client isn\'t in the pipeline.');
+  if (!STAGE_NAMES[stage]) throw new Error(`There's no stage called "${stage}".`);
+  if (L.stage === 'searching' && stage !== 'searching') throw new Error(`${L.name}'s search is still running: stop it on their card first.`);
+  if (stage === 'sent' && !(L.packs || []).length) throw new Error(`${L.name} has no deal pack on record, so they can't be "Pack sent". Move them to Searching to find deals.`);
+  const from = L.stage || 'new';
+  if (stage !== 'searching') {
+    L.stage = stage;
+    if (stage === 'sent') L.searchedKey = criteriaKey(L.details);
+    L.updatedAt = new Date().toISOString();
+    saveJson(paths.leads, leads);
+    await within(15_000, syncHomebase(chatId));
+  }
+  activity.log('client', `${L.name} moved from "${STAGE_NAMES[from] || from}" to "${STAGE_NAMES[stage]}" by you (${by}): reading the chat to see why`, { chatId });
+  reviewAfterMove(chatId, from, stage).catch((err) => activity.log('error', `Couldn't review ${L.name}'s chat after the move: ${err.message}`, { chatId }));
+  return stage === 'searching' ? `moving ${L.name} to Searching: reading their chat first, then the search starts` : `moved ${L.name} to "${STAGE_NAMES[stage]}" (reading their chat to see what's needed next)`;
+}
+
+async function reviewAfterMove(chatId, from, to) {
+  const L = leads[chatId];
+  const history = await channelHistory(chatId, 60);
+  let r = null;
+  if (history.length) r = await reviewStage({ config, contactName: L.name, history, from: STAGE_NAMES[from] || from, to: STAGE_NAMES[to], details: L.details || {}, packs: L.packs || [] }).catch(() => null);
+  // Fill in what they want from the whole chat, without overwriting anything already on record.
+  const added = [];
+  for (const [k, v] of Object.entries(r?.criteria || {})) {
+    if (String(v || '').trim() && !String(L.details?.[k] || '').trim()) {
+      L.details = { ...(L.details || {}), [k]: String(v).trim() };
+      added.push(k);
+    }
+  }
+  if (added.length && L.dealProReferral && !wantsToRent(L.details)) delete L.dealProReferral;
+  L.stageNote = { why: r?.why || '', next: r?.nextStep || '', from, to, at: new Date().toISOString() };
+  saveJson(paths.leads, leads);
+  const hasPack = (L.packs || []).length > 0;
+  const wantSearch = to === 'searching' || r?.needsSearch || (!hasPack && !r?.hasDeal && ['new', 'nodeals', 'ready', 'agreement'].includes(to));
+  const missing = (config.broker?.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !String(L.details?.[f] || '').trim());
+  let outcome;
+  if (!wantSearch) outcome = 'No search needed.';
+  else if (!config.broker?.enabled) outcome = 'Deal search is turned off in the settings.';
+  else if (missing.length) {
+    outcome = `They still need deals, but I can't search yet: I don't know their ${missing.join(', ')}. The bot will ask, or add it on their card.`;
+    if (L.stage !== 'new') {
+      L.stage = 'new';
+      saveJson(paths.leads, leads);
+    }
+  } else if (L.stage === 'searching' || queuedSearches.has(chatId)) outcome = 'A search is already running for them.';
+  else if (waStatus !== 'ready' && channelOf(chatId) !== 'linkedin') outcome = "They need deals, but WhatsApp isn't connected, so the pack couldn't be sent: press Run search on their card once it's connected.";
+  else {
+    queueSearch(chatId, { force: true });
+    outcome = `Searching for deals now (${engineName()}).`;
+  }
+  const note = `🔀 *${L.name}* → ${STAGE_NAMES[to]}${r?.why ? `\n*Why (from the chat):* ${r.why}` : ''}${r?.nextStep ? `\n*Next:* ${r.nextStep}` : ''}${added.length ? `\n*Filled in from the chat:* ${added.map((k) => `${k}: ${L.details[k]}`).join(' · ')}` : ''}\n${outcome}`;
+  activity.log('client', note.replace(/\*/g, ''), { chatId });
+  await tellMe(note).catch(() => {});
+  await within(15_000, syncHomebase(chatId));
 }
 
 /** After replying: start a search when the criteria are complete (or changed), or hand over when they want to proceed. */
@@ -3021,19 +3087,7 @@ async function runAction(a, ctx = {}) {
     case 'set_stage': {
       const who = await findChat(a.person);
       if (!who || !leads[who.chatId]) throw new Error(`${a.person} isn't in the pipeline yet.`);
-      const names = { new: 'getting criteria', sent: 'pack sent', nodeals: 'no deals yet', ready: 'wants to proceed', agreement: 'subject to agreement' };
-      const stage = String(a.text || '').trim();
-      if (!names[stage]) throw new Error(`I can't move ${who.name} to "${stage}".`);
-      const L = leads[who.chatId];
-      if (L.stage === 'searching') throw new Error(`${who.name}'s search is still running: cancel it on their card first.`);
-      if (stage === 'sent' && !(L.packs || []).length) throw new Error(`${who.name} has no deal pack on record, so I can't mark it sent. Send one with search_deals first.`);
-      L.stage = stage;
-      if (stage === 'sent') L.searchedKey = criteriaKey(L.details); // don't search again for the same criteria
-      L.updatedAt = new Date().toISOString();
-      saveJson(paths.leads, leads);
-      await within(15_000, syncHomebase(who.chatId));
-      activity.log('client', `${who.name} moved to "${names[stage]}" from the chat`, { chatId: who.chatId });
-      return `moved ${who.name} to "${names[stage]}"`;
+      return changeStage(who.chatId, String(a.text || '').trim(), 'the chat');
     }
     case 'search_deals': {
       const who = await findChat(a.person);
@@ -3380,6 +3434,7 @@ const dashboardApi = {
         rental: isRental(L.details || {}),
         recovered: !!L.recovered,
         last: L.last || null,
+        stageNote: L.stageNote || null,
       }))
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     return {
@@ -3704,6 +3759,16 @@ const dashboardApi = {
       activity.log('error', `Network scan failed: ${err.message}`);
     });
     return { ok: true, message: 'Reading your chats — this takes a few minutes. Progress shows on this page.' };
+  },
+
+  /** Move a client to another stage from the dashboard: the bot reads the chat to see why and searches if they need deals. */
+  async setStage(chatId, stage) {
+    if (!leads[chatId]) throw new HttpError(404, 'Unknown client');
+    try {
+      return { ok: true, message: await changeStage(chatId, String(stage), 'the dashboard') };
+    } catch (err) {
+      throw new HttpError(409, err.message);
+    }
   },
 
   /** Show this chat in the bot's own WhatsApp window (works even when WhatsApp hides the number). */

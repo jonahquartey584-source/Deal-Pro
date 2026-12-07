@@ -99,6 +99,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/mode': () => bot.setMode(String(body.mode)),
           '/api/search-engine': () => bot.setSearchEngine(String(body.engine)),
           '/api/open-chat': () => bot.openInWhatsApp(String(body.chatId || '')),
+          '/api/stage': () => bot.setStage(String(body.chatId || ''), String(body.stage || '')),
           '/api/search': () => bot.search(String(body.chatId)),
           '/api/search/stop': () => bot.stopSearch(String(body.id || ''), body.chatId ? String(body.chatId) : ''),
           '/api/client': () => bot.saveClient(body),

@@ -534,6 +534,33 @@ const PERSON_SCHEMA = {
 };
 
 /** Read one chat and work out whether this person is an investor or needs investment. */
+const STAGE_REVIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    why: { type: 'string', description: 'One or two plain sentences: what is really going on with this client right now, from the chat, and why the owner moved them (e.g. "Said she wants to proceed, but no deal has been sent yet: she is still waiting for options").' },
+    hasDeal: { type: 'boolean', description: 'True only if a specific property/deal has actually been sent to them and they chose it.' },
+    needsSearch: { type: 'boolean', description: 'True if they still need deals found (none sent yet, or they asked for more/different ones, or what they want changed).' },
+    criteria: {
+      type: 'object',
+      description: 'What they want, from the WHOLE chat (fill in anything said; keep earlier values unless they changed). Empty strings if not said.',
+      properties: { strategy: { type: 'string' }, areas: { type: 'string' }, budget: { type: 'string' }, finance: { type: 'string' }, timeline: { type: 'string' }, lookingFor: { type: 'string' }, notes: { type: 'string' } },
+      required: ['strategy', 'areas', 'budget', 'finance', 'timeline', 'lookingFor', 'notes'],
+      additionalProperties: false,
+    },
+    nextStep: { type: 'string', description: 'The one next thing to do for this client, in a few words (e.g. "search for SA lease options in Brighton and York").' },
+  },
+  required: ['why', 'hasDeal', 'needsSearch', 'criteria', 'nextStep'],
+  additionalProperties: false,
+};
+
+/** The owner moved a client to another pipeline stage: read the chat to see why, what they want, and whether deals still need finding. */
+export async function reviewStage({ config, contactName, history, from, to, details = {}, packs = [] }) {
+  const transcript = history.map((m) => `${m.fromMe ? config.ownerName.toUpperCase() : 'THEM'}: ${m.text}`).join('\n');
+  const system = `You help ${config.ownerName}, a UK property deal sourcer, run their client pipeline. ${config.ownerName} has just moved a client from the "${from}" stage to "${to}" by hand. Read the whole chat and work out why, what the client wants, and whether deals still need to be found for them. Only use what the chat says; never invent criteria.`;
+  const prompt = `Client: ${contactName}\nCriteria on record: ${JSON.stringify(details)}\nDeal packs already sent: ${packs.length ? packs.map((p, i) => `#${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${(p.deals || []).map((d) => `${d.title}, ${d.area}, ${d.price}`).join('; ')}`).join(' | ') : 'none'}\n\nChat (oldest first):\n${transcript}`;
+  return ask({ config, system, prompt, schema: STAGE_REVIEW_SCHEMA, maxTokens: 2500, tier: 'main' });
+}
+
 export async function readPerson({ config, contactName, history }) {
   const transcript = history.map((m) => `${m.fromMe ? config.ownerName.toUpperCase() : 'THEM'}: ${m.text}`).join('\n');
   const system = `You read ${config.ownerName}'s WhatsApp chats (${config.ownerName} is a UK property deal sourcer) and note who each person is in their property network: an investor (has money, wants deals), someone seeking investment (needs funding, a JV partner or a buyer), both, or other. Only use what the chat says.`;
@@ -614,7 +641,7 @@ const CONTROL_SCHEMA = {
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
-          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, sent, nodeals, ready or agreement). voice_note: what the voice note says. Otherwise empty.' },
+          text: { type: 'string', description: 'reply_alert: the exact words to send. message_person: what the owner wants said (exact words if they gave them, otherwise the gist). set_name: the name. set_stage: the stage key (new, searching, sent, nodeals, ready or agreement). voice_note: what the voice note says. Otherwise empty.' },
           exact: { type: 'boolean', description: 'message_person: true if text is the exact wording to send, false if it should be written in the owner\'s style.' },
           label: { type: 'string', enum: ['none', 'number', 'address'], description: 'send_property_photos: caption each property\'s photos with its deal number and area ("number"), or with its full address ("address", only if the owner asks for addresses). "none" otherwise.' },
         },
@@ -654,7 +681,7 @@ What the actions do:
 - send_email: send an email from the owner's address. person = the email address; text = what to say (the gist, or exact words with exact=true).
 - add_task: put something in the owner's "Your tasks" list for a client (person) with text = the task, e.g. "send Elena the photos labelled by address". Use it when the owner wants to do something themselves before it goes to the client, or says "make it a task".
 - voice_note: the owner is telling you what someone's voice note says ("Raul's voice note says he wants Leeds now", "the voice note is asking about the fee"). person = who sent it; text = what it says, as the owner put it. The bot then answers them.
-- set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet), "ready" (wants to proceed) or "agreement" (subject to agreement: a contract needs to be put in place). Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
+- set_stage: move a client to another pipeline column. text = "new" (getting criteria), "sent" (pack sent), "nodeals" (no deals yet), "ready" (wants to proceed) or "agreement" (subject to agreement: a contract needs to be put in place), or "searching" (find them deals now). After a move the bot reads the client's chat to see why and starts a deal search by itself if they still need deals. Use it whenever the owner says to put/move/mark someone in a stage ("add her to pack sent"). Updating a note with remember does NOT move them.
 - relearn: re-read the owner's client chats and learn how they reply to clients ("learn from my clients", "update yourself", "go through how I respond and adapt"). digest: summary of recent messages. status: current settings. set_name: the name the bot writes as.
 reply_alert can also carry a rewritten version of the draft if they ask for a change ("make it shorter", "say Tuesday instead"): write it in their texting style.
 Do EXACTLY what ${config.ownerName} asks: every part of it, nothing more. "Respond to everyone", "reply to all", "run messages", "go through my chats and answer" = catch_up. "Respond to this person" with a screenshot = answer_chat with the number or name read from the screenshot. If none of the actions can do what they ask, say plainly that you can't do that yet and what they can do instead.
