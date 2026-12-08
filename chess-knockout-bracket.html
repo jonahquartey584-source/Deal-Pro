@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Knockout Bracket</title>
+<meta name="claude:search" content="A single-elimination chess knockout bracket for a 19-player after-school club session, laid out left to right from a play-in round through round of 16, quarter-finals, semi-finals and final. Tap a player's name to send them through; the bracket fills in and crowns a champion. Includes a 50-minute timetable and game-length rules, like a printed tournament wall chart.">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a coach's clipboard on club night: clear, quick, kid-friendly.
+   IDEA: the printed knockout wall chart pinned up beside the boards.
+   PICTURE: the bracket itself, full width, filling as winners are tapped.
+   COLOUR and TYPE: chessboard green and pale square, white panels, gold for the champion; Archivo.
+   LAYOUT: modest title, bracket first, then timetable and rules side by side. */
+:root{color-scheme:light dark;--bg:light-dark(#eef0e6,#141a12);--ink:light-dark(#18200f,#e9eedd);--mut:light-dark(#5d6650,#9aa58a);--pan:light-dark(#fff,#1f281b);--line:light-dark(#b9c2a6,#3d4a35);--grn:light-dark(#5f8a3e,#7fae58);--win:light-dark(#dfeccd,#2e4422);--gold:#d9a521}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+header.band{background:var(--grn);color:#fff;padding-bottom:22px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
+header p{margin:0;opacity:.9}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 16px;border-radius:8px;border:2px solid #fff;background:transparent;color:#fff;cursor:pointer}
+button:focus-visible,.p:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.hint{font-size:14px;opacity:.9}
+.scroll{overflow-x:auto;padding-bottom:8px}
+#br{position:relative;margin:0 auto}
+#br svg{position:absolute;inset:0;pointer-events:none}
+.col{position:absolute;top:0;font-size:13px;font-weight:700;color:var(--mut);text-align:center}
+.col b{display:block;color:var(--ink);font-size:15px}
+.m{position:absolute;background:var(--pan);border:1.5px solid var(--line);border-radius:8px;overflow:hidden;box-shadow:0 2px 0 var(--line)}
+.p{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;cursor:pointer;border:0;width:100%;background:none;color:inherit;font:inherit;font-size:15px;text-align:left}
+.p+.p{border-top:1px solid var(--line)}
+.p .s{flex:none;width:22px;font-size:12px;color:var(--mut);font-weight:700}
+.p .n{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p.w{background:var(--win);font-weight:700}
+.p.w .n::after{content:" ✓";color:var(--grn)}
+.p.l .n{color:var(--mut);text-decoration:line-through}
+.p.e{cursor:default;color:var(--mut);font-style:italic}
+.champ{position:absolute;border:3px solid var(--gold);border-radius:12px;background:var(--pan);text-align:center;padding:12px 8px}
+.champ small{display:block;font-weight:700;color:var(--gold);font-size:13px}
+.champ strong{font-size:20px;display:block;line-height:1.2}
+#pl{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+#pl label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--mut)}
+#pl input{flex:1;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px}
+button.alt{border-color:var(--line);color:var(--ink)}
+[contenteditable=true]{outline:2px dashed var(--grn);outline-offset:4px;border-radius:4px}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px}
+h2{font-size:22px;margin:0 0 10px}
+.card{background:var(--pan);border:1.5px solid var(--line);border-radius:10px;padding:18px 20px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mut)}
+td.t{white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums}
+td.c{white-space:nowrap}
+ul{margin:0;padding-left:20px}li{margin-bottom:8px}
+.note{font-size:13px;color:var(--mut);margin-top:10px}
+@media(max-width:760px){#pl{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+#pl label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--mut)}
+#pl input{flex:1;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px}
+button.alt{border-color:var(--line);color:var(--ink)}
+[contenteditable=true]{outline:2px dashed var(--grn);outline-offset:4px;border-radius:4px}
+.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+  <h1>Southborough Chess Knockout</h1>
+  <p>After-school club · Tue 8 Dec 2026 · 15:20–16:10 · 19 players</p>
+  <div class="bar"><button id="reset" type="button">Reset bracket</button><button id="edit" type="button" aria-pressed="false">Edit</button><span class="hint">Tap a name to send them through. Tap again to undo. Edit changes names, times and rules.</span></div>
+</header>
+
+<section class="band" id="ed" hidden><div class="card"><h2>Edit players</h2><p class="note" style="margin-top:0">Change any name by seed. Timetable and rules below can be edited by typing straight into them while Edit is on. Changes save in this browser.</p><div id="pl"></div><div class="bar"><button id="restore" type="button" class="alt">Restore original</button></div></div></section>
+<section class="band"><div class="scroll"><div id="br"></div></div>
+<p class="note">Seeds come from the T column on the register (highest first); ties broken by school year, then alphabetically. Seeds 1–13 get a bye past the play-in round.</p></section>
+
+<section class="band grid">
+  <div class="card ce" id="c1">
+    <h2>Timetable (50 minutes)</h2>
+    <table class="stack">
+      <thead><tr><th>Time</th><th>Round</th><th>Clock</th><th>Games</th></tr></thead>
+      <tbody>
+        <tr><td class="t">15:20–15:25</td><td>Arrive, register, set boards</td><td class="c">–</td><td>–</td></tr>
+        <tr><td class="t">15:25–15:32</td><td>Play-in (others: puzzle sheet)</td><td class="c">3 min + 2 s</td><td>3</td></tr>
+        <tr><td class="t">15:33–15:40</td><td>Round of 16</td><td class="c">3 min + 2 s</td><td>8</td></tr>
+        <tr><td class="t">15:41–15:48</td><td>Quarter-finals</td><td class="c">3 min + 2 s</td><td>4</td></tr>
+        <tr><td class="t">15:49–15:56</td><td>Semi-finals</td><td class="c">3 min + 2 s</td><td>2</td></tr>
+        <tr><td class="t">15:57–16:06</td><td>Final (everyone watches)</td><td class="c">4 min + 2 s</td><td>1</td></tr>
+        <tr><td class="t">16:06–16:10</td><td>Champion, applause, pack away</td><td class="c">–</td><td>–</td></tr>
+      </tbody>
+    </table>
+    <p class="note">3+2 means 3 minutes each plus 2 seconds added per move: a 40-move game lasts at most about 7½ minutes, so each round fits its 7-minute slot with 1 minute to re-pair.</p>
+  </div>
+  <div class="card ce" id="c2">
+    <h2>Rules so there's always a winner</h2>
+    <ul>
+      <li><strong>Win</strong> by checkmate, opponent's flag falling, or resignation.</li>
+      <li><strong>Draw</strong> (stalemate, repetition, not enough pieces): play one <strong>Armageddon</strong> game straight away. White 2 min, Black 1½ min; a draw counts as a win for Black.</li>
+      <li><strong>Illegal move</strong>: first one gets a warning and the move is taken back; the second loses the game.</li>
+      <li><strong>No clocks?</strong> Coach calls time at the end of the slot. More material wins (Q 9, R 5, B 3, N 3, pawn 1); if level, Black wins (Armageddon rule).</li>
+      <li>Higher seed plays White in each match.</li>
+      <li>Knocked out? Play friendlies or puzzles quietly until the final, then come and watch.</li>
+    </ul>
+  </div>
+</section>
+
+<script>
+{
+const S0={1:'Edward Clough',2:'Xavya Mangal',3:'Aubrey Ayoola',4:'Jacob Zamani',5:'Sophia Ounissi',6:'Tioluwa Adetunji',7:'Lydia Pearse',8:'Jan Gossa',9:'Frankie Tough',10:'Ambrose Li',11:'Arabella Swayn',12:'Joshua Zamani',13:'Zayne Mangal',14:'Paige Thomas',15:'Telmen Munkhkhuj',16:'Benjamin Perkins',17:'Zachar Berezhny',18:'Blake Thomas',19:'Arran Shah'};
+let S={...S0};try{Object.assign(S,JSON.parse(localStorage.getItem('sbp-ko-names'))||{})}catch(e){}
+const sd=n=>({seed:n,get name(){return S[n]}});
+// play-in matches feed R16 slots
+const M={
+ P1:{r:0,a:sd(14),b:sd(19)}, P2:{r:0,a:sd(15),b:sd(18)}, P3:{r:0,a:sd(16),b:sd(17)},
+ R1:{r:1,i:0,a:sd(1),b:{from:'P3'}}, R2:{r:1,i:1,a:sd(8),b:sd(9)},
+ R3:{r:1,i:2,a:sd(5),b:sd(12)}, R4:{r:1,i:3,a:sd(4),b:sd(13)},
+ R5:{r:1,i:4,a:sd(6),b:sd(11)}, R6:{r:1,i:5,a:sd(3),b:{from:'P1'}},
+ R7:{r:1,i:6,a:sd(7),b:sd(10)}, R8:{r:1,i:7,a:sd(2),b:{from:'P2'}},
+ Q1:{r:2,i:0,a:{from:'R1'},b:{from:'R2'}}, Q2:{r:2,i:1,a:{from:'R3'},b:{from:'R4'}},
+ Q3:{r:2,i:2,a:{from:'R5'},b:{from:'R6'}}, Q4:{r:2,i:3,a:{from:'R7'},b:{from:'R8'}},
+ S1:{r:3,i:0,a:{from:'Q1'},b:{from:'Q2'}}, S2:{r:3,i:1,a:{from:'Q3'},b:{from:'Q4'}},
+ F:{r:4,i:0,a:{from:'S1'},b:{from:'S2'}}
+};
+// play-in sits beside the R16 slot it feeds
+const feeds={P1:['R6','b'],P2:['R8','b'],P3:['R1','b']};
+const KEY='sbp-ko-2026-12-08';
+let W={};try{W=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(W))}catch(e){}};
+const who=s=>s.from?(W[s.from]?resolveSlot(M[s.from],W[s.from]):null):s;
+const resolveSlot=(m,side)=>who(m[side]);
+const parentOf=id=>Object.keys(M).find(k=>M[k].a.from===id||M[k].b.from===id);
+const clearUp=id=>{const p=parentOf(id);if(p&&W[p]){delete W[p];clearUp(p)}};
+
+const CW=180,GAP=36,P=96,TOP=64;
+const names=['Play-in','Round of 16','Quarter-finals','Semi-finals','Final'];
+const times=['15:25','15:33','15:41','15:49','15:57'];
+const br=document.getElementById('br');
+const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const yOf=(r,i)=>TOP+(i+.5)*P*2**(r-1);
+function pos(id){const m=M[id];
+  if(m.r===0){const [t,side]=feeds[id];const y=yOf(1,M[t].i)+(side==='a'?-17:17);return {x:0,y}}
+  return {x:m.r*(CW+GAP),y:yOf(m.r,m.i)}}
+function render(){
+  const H=TOP+8*P+50,Wd=5*(CW+GAP)+CW;
+  br.style.width=Wd+'px';br.style.height=H+'px';
+  let h=names.map((n,r)=>`<div class="col" style="left:${r*(CW+GAP)}px;width:${CW}px"><b>${n}</b>${times[r]}</div>`).join('');
+  h+=`<div class="col" style="left:${5*(CW+GAP)}px;width:${CW}px"><b>Champion</b>16:06</div>`;
+  let paths='';
+  for(const id in M){const m=M[id],{x,y}=pos(id);
+    const row=side=>{const p=who(m[side]);
+      if(!p)return `<div class="p e"><span class="s"></span><span class="n">Winner ${esc(m[side].from)}</span></div>`;
+      const st=W[id]?(W[id]===side?' w':' l'):'';
+      return `<button type="button" class="p${st}" data-m="${id}" data-s="${side}"><span class="s">${p.seed}</span><span class="n">${esc(p.name)}</span></button>`};
+    h+=`<div class="m" style="left:${x}px;top:${y-35}px;width:${CW}px" title="Match ${id}">${row('a')}${row('b')}</div>`;
+    const par=parentOf(id);if(par){const q=pos(par),side=M[par].a.from===id?-17:17,x1=x+CW,x2=q.x,ty=q.y+side,mx=x1+GAP/2;
+      paths+=`<path d="M${x1} ${y}H${mx}V${ty}H${x2}"/>`}}
+  const f=pos('F');
+  const cx=5*(CW+GAP);paths+=`<path d="M${f.x+CW} ${f.y}H${cx}"/>`;
+  h+=`<div class="champ" style="left:${cx}px;top:${f.y-40}px;width:${CW}px"><small>🏆 Winner</small><strong>${W.F?esc(who(M.F[W.F]).name):'?'}</strong></div>`;
+  br.innerHTML=`<svg viewBox="0 0 ${Wd} ${H}" width="${Wd}" height="${H}"><g fill="none" stroke="var(--line)" stroke-width="2">${paths}</g></svg>`+h;
+}
+br.addEventListener('click',e=>{const b=e.target.closest('button.p');if(!b)return;
+  const id=b.dataset.m,s=b.dataset.s;
+  if(W[id]===s){delete W[id]}else{W[id]=s}
+  clearUp(id);save();render();
+  const nb=br.querySelector(`[data-m="${id}"][data-s="${s}"]`);if(nb)nb.focus();});
+document.getElementById('reset').addEventListener('click',()=>{W={};save();render()});
+render();
+const ed=document.getElementById('ed'),pl=document.getElementById('pl'),eb=document.getElementById('edit');
+const T0={};document.querySelectorAll('.ce').forEach(c=>{T0[c.id]=c.innerHTML;try{const v=localStorage.getItem('sbp-ko-'+c.id);if(v)c.innerHTML=v}catch(e){}
+  c.addEventListener('input',()=>{try{localStorage.setItem('sbp-ko-'+c.id,c.innerHTML)}catch(e){}})});
+const drawInputs=()=>{pl.innerHTML=Object.keys(S0).map(n=>`<label>${n}<input id="s${n}" data-n="${n}" value="${esc(S[n])}"></label>`).join('')};
+drawInputs();
+pl.addEventListener('input',e=>{const i=e.target;if(!i.dataset.n)return;S[i.dataset.n]=i.value;try{localStorage.setItem('sbp-ko-names',JSON.stringify(S))}catch(err){}render()});
+eb.addEventListener('click',()=>{const on=ed.hidden;ed.hidden=!on;eb.setAttribute('aria-pressed',on);eb.textContent=on?'Done editing':'Edit';
+  document.querySelectorAll('.ce').forEach(c=>c.contentEditable=on);});
+document.getElementById('restore').addEventListener('click',()=>{S={...S0};document.querySelectorAll('.ce').forEach(c=>{c.innerHTML=T0[c.id]});
+  try{['names','c1','c2'].forEach(k=>localStorage.removeItem('sbp-ko-'+k))}catch(e){}drawInputs();render()});
+}
+</script>
+</body>
+</html>
