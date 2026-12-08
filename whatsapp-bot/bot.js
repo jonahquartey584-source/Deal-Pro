@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import qrcode from 'qrcode-terminal';
 import wweb from 'whatsapp-web.js';
 import { decide, inList } from './src/rules.js';
-import { learnStyle, learnClientAnswers, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS, reviewStage } from './src/ai.js';
+import { learnStyle, learnClientAnswers, replyAsOwner, summarise, writeAsOwner, matchInvestors, readPerson, writeGroupPost, LEAD_FIELDS, reviewStage, waitingOnUs } from './src/ai.js';
 import { createFacebook, GROUP_TYPES, GROUP_SEARCHES } from './src/facebook.js';
 import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental, wantsToRent } from './src/broker.js';
@@ -1295,6 +1295,7 @@ async function chatLabels(chat) {
   labelCache.set(id, { at: Date.now(), names });
   return names;
 }
+const DEAL_PRO_OPENER = /just launched a system|check it out and give me your (honest )?feedback|new launch and what your thoughts|here is the website\. there is a video/i;
 async function isProspect(chat) {
   const want = (config.prospectLabels ?? ['Deal Pro prospect', 'Deal Pro prospects', 'Deal Pro']).map((x) => String(x).trim().toLowerCase());
   return (await chatLabels(chat)).some((n) => want.includes(n));
@@ -1429,6 +1430,89 @@ async function sweepUnread(reason = 'check', { ownerAsked = false } = {}) {
   }
 }
 setInterval(() => sweepUnread('every few minutes'), (config.unread?.sweepMinutes ?? 5) * 60_000).unref();
+
+// ---------- staying on top of clients ----------
+// Every 30 minutes (and when you press Run messages or "Who's waiting?") the bot reads each active client's
+// chat and works out whether they're waiting on you: for deals it starts the search itself; for things only
+// you can send (the full pack after the NDA, photos, paperwork) it makes a task and tells you, once per chaser.
+let followRunning = false;
+let followReport = null;
+async function followThrough(reason = 'every 30 minutes', { force = false } = {}) {
+  if (followRunning || !config.broker?.enabled || config.mode === 'off') return followReport;
+  followRunning = true;
+  const report = { at: new Date().toISOString(), reason, checked: 0, searching: [], needsYou: [], notReady: [], upToDate: 0 };
+  try {
+    const recentCutoff = Date.now() - (config.broker?.followUpDays ?? 21) * 86_400_000;
+    const active = Object.entries(leads)
+      .filter(([, L]) => !L.supplier && Date.parse(L.last?.at || L.updatedAt || 0) > recentCutoff)
+      .sort(([, a], [, b]) => Date.parse(b.last?.at || b.updatedAt || 0) - Date.parse(a.last?.at || a.updatedAt || 0))
+      .slice(0, 40);
+    for (const [chatId, L] of active) {
+      if (L.stage === 'searching' || queuedSearches.has(chatId)) continue; // already on it
+      const li = channelOf(chatId) === 'linkedin';
+      if (li ? linkedin.status().state !== 'ready' : waStatus !== 'ready') continue;
+      const history = (await within(20_000, channelHistory(chatId, 30), [])) || [];
+      if (!history.length) continue;
+      // Only look again when the chat has changed (or you asked).
+      const key = history.slice(-4).map((m) => `${m.fromMe ? 1 : 0}${m.text}`).join('|').slice(-600);
+      if (!force && L.followUp?.key === key) {
+        report.upToDate++;
+        continue;
+      }
+      report.checked++;
+      const r = await within(60_000, waitingOnUs({ config, contactName: L.name, history, details: L.details || {}, packs: L.packs || [] }), null);
+      if (!r) continue;
+      const already = L.followUp?.key === key && L.followUp?.acted;
+      L.followUp = { key, at: new Date().toISOString(), waitingFor: r.waiting ? r.waitingFor : 'nothing', summary: r.summary, acted: already };
+      saveJson(paths.leads, leads);
+      if (!r.waiting || ['nothing', 'answer'].includes(r.waitingFor)) continue; // unanswered questions: the message check answers those
+      if (already) continue; // you've been told about this exact chaser
+      if (['deals', 'more_deals'].includes(r.waitingFor)) {
+        const missing = (config.broker?.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !String(L.details?.[f] || '').trim());
+        if (missing.length) {
+          report.notReady.push(`${L.name}: needs their ${missing.join(', ')}`);
+          await tellMe(`⏳ *${L.name}* is waiting for deals, but I can't search until I know their ${missing.join(', ')}. ${r.since ? `They said: "${r.since}"` : ''}`).catch(() => {});
+        } else {
+          if (L.dealProReferral && !wantsToRent(L.details || {})) delete L.dealProReferral;
+          queueSearch(chatId, { force: true });
+          report.searching.push(L.name);
+          activity.log('search', `⏳ ${L.name} is waiting for deals (${r.summary}): searching now`, { chatId });
+          await tellMe(`⏳ *${L.name}* is waiting for deals${r.since ? ` ("${r.since}")` : ''}: I've started a search (${engineName()}), and the pack goes to them when it's ready.`).catch(() => {});
+        }
+      } else {
+        // Full details, photos or paperwork: only you can send these (the NDA, landlord consent), so make sure
+        // there's a task for it and tell you.
+        const hasFull = (L.packs || []).some((p) => p.files?.full);
+        const how =
+          r.waitingFor === 'full_details' && hasFull
+            ? `Once they've signed the NDA, reply "send ${L.name} the full details" (or press Send full details on their card).${r.email ? ` They asked for it at ${r.email}.` : ''}`
+            : r.waitingFor === 'full_details'
+              ? 'There\'s no full-details pack saved for them: open their chat to sort it.'
+              : r.waitingFor === 'photos'
+                ? 'Open the task on the dashboard (Your tasks) to label and send their photos.'
+                : 'Open their chat to sort it.';
+        if (!tasks.some((t) => t.chatId === chatId && t.status === 'open' && t.followUpKey === key)) {
+          const t = addTask(chatId, L.name, `${r.summary}${r.promised ? ` (you said: ${r.promised})` : ''}`);
+          t.followUpKey = key;
+          saveTasks();
+        }
+        report.needsYou.push(`${L.name}: ${r.summary}`);
+        await tellMe(`⏳ *${L.name} is waiting on you*: ${r.summary}${r.since ? `\nThey said: "${r.since}"` : ''}${r.promised ? `\nYou said: ${r.promised}` : ''}\n${how}`).catch(() => {});
+      }
+      L.followUp.acted = true;
+      saveJson(paths.leads, leads);
+    }
+  } catch (err) {
+    console.error('Client follow-through failed:', err.message);
+  } finally {
+    followRunning = false;
+    followReport = report;
+  }
+  if (report.searching.length || report.needsYou.length || report.notReady.length) activity.log('system', `Who's waiting: ${report.searching.length} searching, ${report.needsYou.length} need you, ${report.notReady.length} missing details (checked ${report.checked})`);
+  return report;
+}
+setInterval(() => followThrough().catch(() => {}), (config.broker?.followUpMinutes ?? 30) * 60_000).unref();
+setTimeout(() => followThrough('start').catch(() => {}), 4 * 60_000).unref();
 
 // ---------- Deal Pro prospects ----------
 async function trackProspect(chatId, person, interest) {
@@ -2266,7 +2350,9 @@ async function handleChat(chat, person) {
   // whatever else is going on in the chat (nothing is sent without you, so it's always safe).
   // Chats labelled "Deal Pro prospect": the bot works on getting them onto Deal Pro, and handles
   // them itself unless prospects.auto is false.
-  const prospect = (await isProspect(chat)) || !!leads[chatId]?.dealProReferral;
+  // A Deal Pro prospect: labelled as one on WhatsApp, already tracked as one, or (LinkedIn has no labels)
+  // a chat where you sent them your Deal Pro opener. Clients you've sent deal packs to never count.
+  const prospect = (await isProspect(chat)) || !!leads[chatId]?.dealProReferral || (!(leads[chatId]?.packs || []).length && (!!prospects[chatId] || recent.some((m) => m.fromMe && DEAL_PRO_OPENER.test(m.body || ''))));
   const prospectAuto = prospect && config.prospects?.auto !== false;
   const allAuto = channelOf(chatId) === 'linkedin' ? config.linkedin?.replyToEveryone === true : everyoneAuto();
   const approvalOnly = !person.forced && !person.ownerAsked && config.approval?.enabled && (person.approvalOnly || !(allAuto || leads[chatId]?.auto || handled[`auto:${chatId}`] || person.isNew || prospectAuto));
@@ -3675,12 +3761,19 @@ const dashboardApi = {
     if (sweeping) await sleep(3000);
     await sweepUnread('catch up', { ownerAsked: true });
     if (linkedin.status().state === 'ready') linkedin.pollNow();
+    followThrough('run messages', { force: true }).catch(() => {}); // and anyone waiting on deals or a pack
     const r = sweepReport || { checked: 0, replying: [], alreadyQueued: [], skipped: [], withYou: [], failing: [], upToDate: 0 };
     activity.log('system', `Run messages: checked ${r.checked} chats, replying to ${r.replying.length}`);
     return r;
   },
   askHistory() {
     return { log: chatLog.slice(-60) };
+  },
+  /** Who's waiting on you: go through every active client now (deals → search; the rest → a task for you). */
+  async followThrough() {
+    if (!config.broker?.enabled) throw new HttpError(409, 'The deal search is turned off in the settings (broker.enabled).');
+    if (followRunning) throw new HttpError(409, 'Already going through your clients: give it a minute.');
+    return await followThrough('you asked', { force: true });
   },
   async linkedinShow() {
     await linkedin.showWindow();

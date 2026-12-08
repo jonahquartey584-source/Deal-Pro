@@ -282,6 +282,7 @@ export const DEAL_PRO_SCRIPT = [
   { step: "When they say yes / they'll take a look", text: 'Great, here is the website. There is a video on the website on what we do and a tutorial on how the website works. Please let me know how you get on with the tools. Thanks 🙏 https://usedealpro.com' },
   { step: "When they've gone quiet after getting the link (follow-up)", text: 'Hey, just wanted to reach out to ask if you got to check out the new launch and what your thoughts were on it?' },
   { step: 'When they give feedback (good or bad): thank them, respond to what they actually said, then', text: "Thanks so much for taking the time to look at Deal Pro and give me your feedback, it really helps me make it better. If you wanted to carry on using Deal Pro, there's a way to get it at half price: sign in at usedealpro.com, click Refer a friend and share your link with anyone in property who'd find it useful. When they sign up through it and upgrade, you both get your next 3 months at half price." },
+  { step: "Once they've tried Deal Pro (they say they've used it, signed up, or gave feedback): ask for a review, as its own message after step 4 (it can go in the same reply as step 4)", text: "Also, if you've got a minute, it would really help if you left a quick review here: https://usedealpro.com/#review 🙏" },
 ];
 
 export function dealProScriptText(config) {
@@ -439,8 +440,8 @@ THIS PERSON IS A DEAL PRO PROSPECT. Your goal in this chat is to get them using 
 ${(config.dealProFacts || DEAL_PRO_FACTS).replace('${OWNER}', config.ownerName)}
 ${config.ownerName.toUpperCase()}'S SCRIPT FOR DEAL PRO PROSPECTS (these are ${config.ownerName}'s own words: use them, follow the steps in order):
 ${dealProScriptText(config)}
-Using the script: work out from the chat which step they're at and send THAT step, keeping ${config.ownerName}'s wording almost word for word (only small changes so it fits: their name, what they just said, dropping "Thanks, ${config.ownerName}" sign-offs if you've been chatting back and forth). Never send a step ME already sent in this chat, never skip ahead (no half-price/referral message before they've given feedback), and never send two steps at once. The script messages are longer than your usual texts: that's fine, the short-message rule doesn't apply to them. If they ask a question, answer it first in a short line, then carry on with the script where it fits.
-Beyond the script: answer their questions accurately and simply, relate it to what they're trying to do (their strategy, area, budget), and suggest they try it free at usedealpro.com. Offer to talk them through it on a quick call if they'd like. Follow up naturally if they went quiet, but never be pushy or spammy. Never invent features, prices or results that aren't listed above. If they ask something you don't know (exact prices, a feature not listed), say you'll check, or point them to usedealpro.com. Set "dealProInterest" to where they are.
+Using the script: work out from the chat which step they're at and send THAT step, keeping ${config.ownerName}'s wording almost word for word (only small changes so it fits: their name, what they just said, dropping "Thanks, ${config.ownerName}" sign-offs if you've been chatting back and forth). Never send a step ME already sent in this chat, never skip ahead (no half-price/referral message before they've given feedback), and never send two steps at once (the only exception: steps 4 and 5, the thank-you and the review link, can go together once they've tried it). Ask for the review once only: if ME already sent the review link in this chat, don't send it again. The script messages are longer than your usual texts: that's fine, the short-message rule doesn't apply to them. If they ask a question, answer it first in a short line, then carry on with the script where it fits.
+Beyond the script: answer their questions accurately and simply, relate it to what they're trying to do (their strategy, area, budget), and suggest they try it free at usedealpro.com. NEVER offer a call, a walkthrough, a demo or a meeting, and never suggest days or times: they don't need one, because the website has a video on what Deal Pro does and a step-by-step tutorial on how it works (on the home page at usedealpro.com). If they're stuck or ask how something works, point them to the tutorial. Only if they insist on speaking to ${config.ownerName} after that, use action "notify" so ${config.ownerName} can decide. Follow up naturally if they went quiet, but never be pushy or spammy. Never invent features, prices or results that aren't listed above. If they ask something you don't know (exact prices, a feature not listed), say you'll check, or point them to usedealpro.com. Set "dealProInterest" to where they are.
 ` : ''}
 HOW ${config.ownerName.toUpperCase()} TEXTS:
 ${styleGuide || '(No style guide yet. Copy the style of the ME messages below as closely as you can.)'}
@@ -575,6 +576,32 @@ export async function reviewStage({ config, contactName, history, from, to, deta
   const system = `You help ${config.ownerName}, a UK property deal sourcer, run their client pipeline. ${config.ownerName} has just moved a client from the "${from}" stage to "${to}" by hand. Read the whole chat and work out why, what the client wants, and whether deals still need to be found for them. Only use what the chat says; never invent criteria.`;
   const prompt = `Client: ${contactName}\nCriteria on record: ${JSON.stringify(details)}\nDeal packs already sent: ${packs.length ? packs.map((p, i) => `#${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${(p.deals || []).map((d) => `${d.title}, ${d.area}, ${d.price}`).join('; ')}`).join(' | ') : 'none'}\n\nChat (oldest first):\n${transcript}`;
   return ask({ config, system, prompt, schema: STAGE_REVIEW_SCHEMA, maxTokens: 2500, tier: 'main' });
+}
+
+const WAITING_SCHEMA = {
+  type: 'object',
+  properties: {
+    waiting: { type: 'boolean', description: 'true if the client is waiting on something from the owner that has NOT been delivered yet in the chat' },
+    waitingFor: {
+      type: 'string',
+      enum: ['deals', 'more_deals', 'full_details', 'photos', 'documents', 'answer', 'nothing'],
+      description: '"deals" = they gave their criteria and are waiting for properties / a deal pack and none has been sent (or the one sent was for different criteria); "more_deals" = they saw a pack and asked for more or different options; "full_details" = they want the full pack / addresses / listing / comps sent (often to an email) after seeing the pre-NDA pack; "photos" = they asked for property photos; "documents" = a contract, agreement or other paperwork; "answer" = only an unanswered question; "nothing" = not waiting.',
+    },
+    since: { type: 'string', description: 'Their message that shows they are waiting, quoted briefly (e.g. "Any luck?")' },
+    promised: { type: 'string', description: 'What the owner said they would send or do, if anything (short), else ""' },
+    email: { type: 'string', description: 'An email address they asked for it to be sent to, else ""' },
+    summary: { type: 'string', description: 'One short sentence for the owner: who is waiting for what, and since when' },
+  },
+  required: ['waiting', 'waitingFor', 'since', 'promised', 'email', 'summary'],
+  additionalProperties: false,
+};
+
+/** Is this client waiting on us for something (deals, the full pack, photos…) that hasn't been sent? */
+export async function waitingOnUs({ config, contactName, history, details = {}, packs = [] }) {
+  const transcript = history.map((m) => `${m.fromMe ? config.ownerName.toUpperCase() : 'THEM'}: ${m.text}`).join('\n');
+  const system = `You help ${config.ownerName}, a UK property deal sourcer, keep on top of their clients. Read the chat and decide whether the client is still WAITING on ${config.ownerName} for something that hasn't been delivered yet: deals/a deal pack, more deals, the full details of a deal (addresses, listing, comps, the full pack, often to an email), photos, documents, or just an answer. Look at the END of the chat: a chaser like "any luck?", "any update?", "haven't received it" means they're waiting. If ${config.ownerName} has already sent what was asked for (a file/pack/photos/email shown in the chat) and they haven't asked again, they're not waiting. If the last word is a polite sign-off with nothing outstanding, they're not waiting. Never invent anything not in the chat.`;
+  const prompt = `Client: ${contactName}\nCriteria on record: ${JSON.stringify(details)}\nDeal packs already sent: ${packs.length ? packs.map((p, i) => `#${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${(p.deals || []).map((d) => d.title).join('; ')}`).join(' | ') : 'none'}\n\nChat (oldest first):\n${transcript}`;
+  return ask({ config, system, prompt, schema: WAITING_SCHEMA, maxTokens: 1500, tier: 'light' });
 }
 
 export async function readPerson({ config, contactName, history }) {

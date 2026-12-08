@@ -117,6 +117,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/ask': () => bot.ask(body.text, body.images),
           '/api/full-pack': () => bot.sendFullPack(String(body.chatId), body.index),
           '/api/run-messages': () => bot.runMessages(),
+          '/api/follow-through': () => bot.followThrough(),
           '/api/learn-clients': () => bot.learnClients(),
           '/api/tasks/send': () => bot.taskSend(String(body.id || ''), body),
           '/api/tasks/done': () => bot.taskDone(String(body.id || '')),
