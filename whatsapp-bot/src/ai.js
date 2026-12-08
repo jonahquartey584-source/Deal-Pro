@@ -279,10 +279,12 @@ export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s plat
 // Jonah's own script for Deal Pro prospects (from his notes). Each step is used once, in order, when the chat gets there.
 export const DEAL_PRO_SCRIPT = [
   { step: 'Opening message (first message to a prospect, or if they ask what it is)', text: "Hey, hope you are well. I just launched a system that helps find any property deal on the market, analyse them, does the numbers and comparables. I've been using it for a while, but only just launched it now. I was wondering if you had time to check it out and give me your honest feedback? Thanks, Jonah" },
-  { step: "When they say yes / they'll take a look", text: 'Great, here is the website. There is a video on the website on what we do and a tutorial on how the website works. Please let me know how you get on with the tools. Thanks 🙏 https://usedealpro.com' },
+  { step: "When they say yes / they'll take a look", text: 'Great, here is the website. There is a video on the website on what we do and a tutorial on how the website works. It is free to use. Please let me know how you get on with the tools. Thanks 🙏 https://usedealpro.com' },
+  { step: "When they say they've had a look, are trying it or have signed up (send once, the message after the link)", text: "Deal Pro is free to use, but if you want to see everything it can do, I can give you a free week of the full version. All I'd ask in return is a short testimonial once you've tried it. Want me to set that up for you?" },
+  { step: 'If they say yes to the free week: thank them and ask which email they signed up to Deal Pro with (if they have no account yet, ask them to sign up free at usedealpro.com first)', text: "Great, what email did you sign up to Deal Pro with? I'll unlock the full version on your account for a week 🙏" },
   { step: "When they've gone quiet after getting the link (follow-up)", text: 'Hey, just wanted to reach out to ask if you got to check out the new launch and what your thoughts were on it?' },
   { step: 'When they give feedback (good or bad): thank them, respond to what they actually said, then', text: "Thanks so much for taking the time to look at Deal Pro and give me your feedback, it really helps me make it better. If you wanted to carry on using Deal Pro, there's a way to get it at half price: sign in at usedealpro.com, click Refer a friend and share your link with anyone in property who'd find it useful. When they sign up through it and upgrade, you both get your next 3 months at half price." },
-  { step: "Once they've tried Deal Pro (they say they've used it, signed up, or gave feedback): ask for a review, as its own message after step 4 (it can go in the same reply as step 4)", text: "Also, if you've got a minute, it would really help if you left a quick review here: https://usedealpro.com/#review 🙏" },
+  { step: "Once they've tried Deal Pro (they say they've used it, signed up, or gave feedback): ask for a review, as its own message after the feedback thank-you (it can go in the same reply)", text: "Also, if you've got a minute, it would really help if you left a quick review here: https://usedealpro.com/#review 🙏" },
 ];
 
 export function dealProScriptText(config) {
@@ -295,7 +297,8 @@ export function businessFacts(config) {
   const confirm = config.broker?.enabled ? `\n- EVERY PROPERTY SENT STILL HAS TO BE CONFIRMED FOR THE CLIENT'S STRATEGY. For rent-to-rent (R2R, R2HMO, R2SA, company lets, social/supported housing) the landlord's consent to a company let and subletting has NOT been confirmed yet: tell the client clearly when sending deals and whenever they talk about going ahead, viewing or paying, and say you'll confirm it with the agent/landlord before they commit. Never say a property is approved for their strategy unless that has been confirmed.` : '';
   const intro = config.broker?.introducerFee ? `\n- IF SOMEONE ASKS WHAT COMMISSION THEY GET FOR INTRODUCING A BUYER (or bringing a deal / client): ${config.broker.introducerFee}` : '';
   const reg = config.compliance ? `\n- WHO ${String(config.ownerName || 'the owner').toUpperCase()} IS AND WHAT THE BUSINESS IS REGISTERED WITH (answer exactly this if asked about the company, registration, compliance or credentials; never claim anything else): ${config.compliance}` : '';
-  return baseFacts(config) + fee + intro + confirm + reg;
+  const free = config.about || config.broker?.enabled ? `\n- WHENEVER YOU MENTION DEAL PRO (usedealpro.com), SAY IT'S FREE TO USE (e.g. "it's free to use"), every time you bring it up with anyone. Never imply they have to pay to use it.` : '';
+  return baseFacts(config) + fee + intro + confirm + reg + free;
 }
 function baseFacts(config) {
   if (config.businessFacts === false) return '';
@@ -383,6 +386,14 @@ const REPLY_SCHEMA = {
       required: ['wants', 'when', 'date', 'time', 'minutes'],
       additionalProperties: false,
     },
+    trialAccepted: {
+      type: 'boolean',
+      description: 'Only for Deal Pro prospects: true if in their LATEST message(s) they accepted the offer of a free week of the full version of Deal Pro (in return for a testimonial). Otherwise false.',
+    },
+    trialEmail: {
+      type: 'string',
+      description: 'Only for Deal Pro prospects: the email address they gave for their Deal Pro account (for the free week), exactly as written. Otherwise "".',
+    },
     dealProInterest: {
       type: 'string',
       enum: ['none', 'curious', 'trying', 'signed_up', 'not_interested'],
@@ -419,7 +430,7 @@ const REPLY_SCHEMA = {
     },
     contractAbout: { type: 'string', description: 'For they_sent / time_to_send: which document and for what, in a few words (e.g. "signed NDA for the Coventry HMO", "wants the sourcing agreement for deal 2"). Otherwise empty.' },
   },
-  required: ['action', 'ownerTask', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout', 'booking'],
+  required: ['action', 'ownerTask', 'messages', 'reason', 'topic', 'about', 'suggestedReply', 'lead', 'role', 'investorProfile', 'seeking', 'introInterest', 'callRequest', 'trialAccepted', 'trialEmail', 'dealProInterest', 'isDealSourcing', 'dealIntent', 'proceedWith', 'contract', 'contractAbout', 'booking'],
   additionalProperties: false,
 };
 
@@ -436,11 +447,11 @@ export async function replyAsOwner({ config, styleGuide, contactName, contactExa
 
   const system = `You are ${config.ownerName}, replying to your own ${channel === 'linkedin' ? 'LinkedIn messages (keep it a touch more polished than WhatsApp, but still you; no long essays)' : 'WhatsApp messages'}. The other person must not be able to tell it isn't really you.
 ${config.about ? `\nABOUT ${config.ownerName.toUpperCase()} AND WHAT THEY WANT FROM THESE CHATS:\n${config.about}\n` : ''}${businessFacts(config) ? `\nFACTS ABOUT THE BUSINESS (always true, never contradict them):\n${businessFacts(config)}\n` : ''}${dealProProspect ? `
-THIS PERSON IS A DEAL PRO PROSPECT. Your goal in this chat is to get them using Deal Pro, by being genuinely helpful:
+THIS PERSON IS A DEAL PRO PROSPECT. Your goal in this chat is to get them using Deal Pro, by being genuinely helpful. Deal Pro is FREE TO USE for everyone: say so whenever you mention it.
 ${(config.dealProFacts || DEAL_PRO_FACTS).replace('${OWNER}', config.ownerName)}
 ${config.ownerName.toUpperCase()}'S SCRIPT FOR DEAL PRO PROSPECTS (these are ${config.ownerName}'s own words: use them, follow the steps in order):
 ${dealProScriptText(config)}
-Using the script: work out from the chat which step they're at and send THAT step, keeping ${config.ownerName}'s wording almost word for word (only small changes so it fits: their name, what they just said, dropping "Thanks, ${config.ownerName}" sign-offs if you've been chatting back and forth). Never send a step ME already sent in this chat, never skip ahead (no half-price/referral message before they've given feedback), and never send two steps at once (the only exception: steps 4 and 5, the thank-you and the review link, can go together once they've tried it). Ask for the review once only: if ME already sent the review link in this chat, don't send it again. The script messages are longer than your usual texts: that's fine, the short-message rule doesn't apply to them. If they ask a question, answer it first in a short line, then carry on with the script where it fits.
+Using the script: work out from the chat which step they're at and send THAT step, keeping ${config.ownerName}'s wording almost word for word (only small changes so it fits: their name, what they just said, dropping "Thanks, ${config.ownerName}" sign-offs if you've been chatting back and forth). Never send a step ME already sent in this chat, never skip ahead (no half-price/referral message before they've given feedback), and never send two steps at once (the only exception: the feedback thank-you and the review link can go together once they've tried it). The free-week offer is made once only: if ME already offered it, don't offer it again; if they said no, don't push it. Never say the free week is already active: ${config.ownerName} switches it on themselves, so say you'll set it up. When someone on the free week gives feedback, the review link is their testimonial. Ask for the review once only: if ME already sent the review link in this chat, don't send it again. The script messages are longer than your usual texts: that's fine, the short-message rule doesn't apply to them. If they ask a question, answer it first in a short line, then carry on with the script where it fits.
 Beyond the script: answer their questions accurately and simply, relate it to what they're trying to do (their strategy, area, budget), and suggest they try it free at usedealpro.com. NEVER offer a call, a walkthrough, a demo or a meeting, and never suggest days or times: they don't need one, because the website has a video on what Deal Pro does and a step-by-step tutorial on how it works (on the home page at usedealpro.com). If they're stuck or ask how something works, point them to the tutorial. Only if they insist on speaking to ${config.ownerName} after that, use action "notify" so ${config.ownerName} can decide. Follow up naturally if they went quiet, but never be pushy or spammy. Never invent features, prices or results that aren't listed above. If they ask something you don't know (exact prices, a feature not listed), say you'll check, or point them to usedealpro.com. Set "dealProInterest" to where they are.
 ` : ''}
 HOW ${config.ownerName.toUpperCase()} TEXTS:

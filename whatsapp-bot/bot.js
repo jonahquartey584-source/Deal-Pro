@@ -193,10 +193,14 @@ let searchChain = Promise.resolve(); // deal searches run one at a time
 const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const drive = createDrive({ getConfig: () => config }); // Google Drive (through the Drive app on this Mac)
-// Emails go from your own Gmail. Business number: jonahquartey584@gmail.com unless the settings say otherwise.
-if (paths.profile === 'business' && !config.email?.address) {
-  config.email = { ...(config.email || {}), address: 'jonahquartey584@gmail.com', name: config.email?.name || config.ownerName || '' };
-  saveConfig();
+// Emails go from your own Gmail: "email.address" in the settings. If that's empty, the bot uses EMAIL_ADDRESS
+// from Terminal, or your Deal Pro login if it's a Gmail address, and saves it in the settings.
+if (!config.email?.address) {
+  const fallback = [process.env.EMAIL_ADDRESS, config.dealPro?.email].map((x) => String(x || '').trim()).find((x) => /^[^\s@]+@(gmail|googlemail)\.com$/i.test(x) || (x === String(process.env.EMAIL_ADDRESS || '').trim() && /@/.test(x)));
+  if (fallback) {
+    config.email = { ...(config.email || {}), address: fallback, name: config.email?.name || config.ownerName || '' };
+    saveConfig();
+  }
 }
 const emailInstantly = () => config.email?.sendWithoutAsking !== false; // emails go straight out, no "yes" needed
 const email = createEmail({ getConfig: () => config }); // emails from your own address (e.g. to agents)
@@ -1550,6 +1554,31 @@ setInterval(() => followThrough().catch(() => {}), (config.broker?.followUpMinut
 setTimeout(() => followThrough('start').catch(() => {}), 4 * 60_000).unref();
 
 // ---------- Deal Pro prospects ----------
+/** A prospect said yes to the free week (for a testimonial): put it in Your tasks so you can give them access. */
+async function trackTrial(chatId, person, result) {
+  const P = prospects[chatId];
+  if (!P) return;
+  const mail = String(result?.trialEmail || '').trim().match(/[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}/i)?.[0] || '';
+  if (!result?.trialAccepted && !(P.trial && mail && mail !== P.trial.email)) return;
+  const text = (m) => `Give ${person.name} a free week of the full version of Deal Pro (they agreed to a testimonial in return). ${m ? `Their Deal Pro email: ${m}` : 'Email not given yet: the bot is asking for it.'}`;
+  if (!P.trial) {
+    const t = addTask(chatId, person.name, text(mail));
+    P.trial = { acceptedAt: new Date().toISOString(), email: mail, taskId: t.id };
+    saveJson(paths.prospects, prospects);
+    activity.log('client', `🎁 ${person.name} accepted the free Deal Pro week${mail ? ` (${mail})` : ''}: added to Your tasks`, { chatId });
+    await tellMe(`🎁 *${person.name}* said yes to a free week of Deal Pro in return for a testimonial. It's in Your tasks: give them access${mail ? ` (account email: ${mail})` : " (I'm asking which email they signed up with)"}.`).catch(() => {});
+    await homebase.addTodo(`Give ${person.name} a free week of Deal Pro${mail ? ` (${mail})` : ''}`).catch(() => {});
+  } else if (mail && mail !== P.trial.email) {
+    P.trial.email = mail;
+    saveJson(paths.prospects, prospects);
+    const t = tasks.find((x) => x.id === P.trial.taskId && x.status === 'open');
+    if (t) {
+      t.text = text(mail);
+      saveTasks();
+    } else addTask(chatId, person.name, text(mail));
+    await tellMe(`🎁 *${person.name}*'s Deal Pro email for the free week: ${mail} (updated in Your tasks).`).catch(() => {});
+  }
+}
 async function trackProspect(chatId, person, interest) {
   const before = prospects[chatId]?.status;
   const status = interest && interest !== 'none' ? interest : before || 'new';
@@ -2498,6 +2527,7 @@ async function handleChat(chat, person) {
   }
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
   if (prospect) await trackProspect(chatId, person, result?.dealProInterest);
+  if (prospect) await trackTrial(chatId, person, result).catch((err) => console.error('Free-week trial tracking failed:', err.message));
 
   // Someone wants a call: you confirm every call yourself, then it goes in the CRM. Only once per request:
   // a call already asked for (same day/time) is not acknowledged again, so they get a normal reply instead.

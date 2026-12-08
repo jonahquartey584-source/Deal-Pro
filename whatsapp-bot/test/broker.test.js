@@ -89,3 +89,12 @@ test('Deal Pro prospects: review link after they try it, and never a call', asyn
   assert.match(src, /NEVER offer a call, a walkthrough, a demo/);
   assert.doesNotMatch(src, /Offer to talk them through it on a quick call/);
 });
+
+test('Deal Pro: free to use, free week for a testimonial', async () => {
+  const ai = await import('../src/ai.js');
+  const t = ai.dealProScriptText({ ownerName: 'Jonah' });
+  assert.match(t, /free week of the full version/);
+  assert.match(t, /what email did you sign up/i);
+  assert.match(t, /It is free to use/);
+  assert.match(ai.businessFacts({ ownerName: 'Jonah', broker: { enabled: true } }), /FREE TO USE/);
+});
