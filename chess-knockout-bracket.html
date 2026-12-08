@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chess Knockout Bracket</title>
-<meta name="claude:search" content="A single-elimination chess knockout bracket for a 19-player after-school club session, laid out left to right from a play-in round through round of 16, quarter-finals, semi-finals and final. Tap a player's name to send them through; the bracket fills in and crowns a champion. Includes a 50-minute timetable and game-length rules, like a printed tournament wall chart.">
+<meta name="claude:search" content="A single-elimination chess knockout bracket for a 19-player after-school club session, laid out left to right from a play-in round through round of 16, quarter-finals, semi-finals and final. Tap a player's name to send them through; the bracket fills in and crowns a champion. Includes a 50-minute timetable and game-length rules, with a big round countdown timer that beeps near time up, like a printed tournament wall chart.">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a coach's clipboard on club night: clear, quick, kid-friendly.
@@ -46,6 +46,22 @@ button:focus-visible,.p:focus-visible{outline:3px solid var(--gold);outline-offs
 #pl input{flex:1;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;min-height:44px;padding:0 10px}
 button.alt{border-color:var(--line);color:var(--ink)}
 [contenteditable=true]{outline:2px dashed var(--grn);outline-offset:4px;border-radius:4px}
+.timer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px 32px;align-items:center;background:var(--pan);border:1.5px solid var(--line);border-radius:12px;padding:18px 22px}
+.timer.run{border-color:var(--grn)}.timer.low{border-color:var(--gold)}.timer.up{border-color:#c8371e;background:light-dark(#fbe9e4,#3a1d17)}
+#tm{font-size:clamp(56px,11vw,104px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.timer.low #tm{color:var(--gold)}.timer.up #tm{color:#c8371e}
+#tr{font-size:22px;font-weight:800;margin:0}
+#ti{margin:2px 0 12px;color:var(--mut);font-size:14px}
+.tb{display:flex;flex-wrap:wrap;gap:8px}
+.tb button{border-color:var(--line);color:var(--ink);background:var(--bg)}
+.tb button.go{background:var(--grn);border-color:var(--grn);color:#fff;min-width:110px}
+.steps{grid-column:1/-1;display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.steps button{flex:none;min-height:36px;font-size:13px;padding:0 12px;border:1.5px solid var(--line);color:var(--mut);background:none}
+.steps button.on{background:var(--grn);border-color:var(--grn);color:#fff}
+.steps button.done{text-decoration:line-through}
+.col.now b{color:var(--grn)}.col.now{color:var(--grn)}
+@media(max-width:600px){.timer{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:no-preference){.timer.up #tm{animation:fl 1s steps(2) infinite}@keyframes fl{50%{opacity:.35}}}
 .grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px}
 h2{font-size:22px;margin:0 0 10px}
 .card{background:var(--pan);border:1.5px solid var(--line);border-radius:10px;padding:18px 20px}
@@ -70,9 +86,15 @@ button.alt{border-color:var(--line);color:var(--ink)}
 <header class="band">
   <h1>Southborough Chess Knockout</h1>
   <p>After-school club · Tue 8 Dec 2026 · 15:20–16:10 · 19 players</p>
-  <div class="bar"><button id="reset" type="button">Reset bracket</button><button id="edit" type="button" aria-pressed="false">Edit</button><span class="hint">Tap a name to send them through. Tap again to undo. Edit changes names, times and rules.</span></div>
+  <div class="bar"><button id="reset" type="button">Reset bracket</button><button id="edit" type="button" aria-pressed="false">Edit</button><span class="hint">Tap a name to send them through; tap again to undo. Edit changes names, times and rules. The round timer beeps at 1 minute left and at time up.</span></div>
 </header>
 
+<section class="band" style="padding-bottom:0"><div class="timer" id="tw">
+  <div id="tm" aria-live="off">5:00</div>
+  <div><p id="tr">Arrive and set boards</p><p id="ti">Scheduled 15:20–15:25</p>
+  <div class="tb"><button type="button" class="go" id="tgo">Start</button><button type="button" id="tnx">Next round</button><button type="button" id="tmi" aria-label="Take off 1 minute">−1 min</button><button type="button" id="tpl" aria-label="Add 1 minute">+1 min</button><button type="button" id="trs">Restart round</button><button type="button" id="tsn" aria-pressed="true">Sound on</button></div></div>
+  <div class="steps" id="tst"></div>
+</div></section>
 <section class="band" id="ed" hidden><div class="card"><h2>Edit players</h2><p class="note" style="margin-top:0">Change any name by seed. Timetable and rules below can be edited by typing straight into them while Edit is on. Changes save in this browser.</p><div id="pl"></div><div class="bar"><button id="restore" type="button" class="alt">Restore original</button></div></div></section>
 <section class="band"><div class="scroll"><div id="br"></div></div>
 <p class="note">Seeds come from the T column on the register (highest first); ties broken by school year, then alphabetically. Seeds 1–13 get a bye past the play-in round.</p></section>
@@ -146,8 +168,8 @@ function pos(id){const m=M[id];
 function render(){
   const H=TOP+8*P+50,Wd=5*(CW+GAP)+CW;
   br.style.width=Wd+'px';br.style.height=H+'px';
-  let h=names.map((n,r)=>`<div class="col" style="left:${r*(CW+GAP)}px;width:${CW}px"><b>${n}</b>${times[r]}</div>`).join('');
-  h+=`<div class="col" style="left:${5*(CW+GAP)}px;width:${CW}px"><b>Champion</b>16:06</div>`;
+  let h=names.map((n,r)=>`<div class="col" data-r="${r}" style="left:${r*(CW+GAP)}px;width:${CW}px"><b>${n}</b>${times[r]}</div>`).join('');
+  h+=`<div class="col" data-r="5" style="left:${5*(CW+GAP)}px;width:${CW}px"><b>Champion</b>16:06</div>`;
   let paths='';
   for(const id in M){const m=M[id],{x,y}=pos(id);
     const row=side=>{const p=who(m[side]);
@@ -179,6 +201,41 @@ eb.addEventListener('click',()=>{const on=ed.hidden;ed.hidden=!on;eb.setAttribut
   document.querySelectorAll('.ce').forEach(c=>c.contentEditable=on);});
 document.getElementById('restore').addEventListener('click',()=>{S={...S0};document.querySelectorAll('.ce').forEach(c=>{c.innerHTML=T0[c.id]});
   try{['names','c1','c2'].forEach(k=>localStorage.removeItem('sbp-ko-'+k))}catch(e){}drawInputs();render()});
+}
+</script>
+<script>
+{
+const R=[{n:'Arrive and set boards',m:5,t:'15:20–15:25'},{n:'Play-in',m:7,t:'15:25–15:32',c:0},{n:'Round of 16',m:7,t:'15:33–15:40',c:1},{n:'Quarter-finals',m:7,t:'15:41–15:48',c:2},{n:'Semi-finals',m:7,t:'15:49–15:56',c:3},{n:'Final',m:9,t:'15:57–16:06',c:4},{n:'Champion and pack away',m:4,t:'16:06–16:10'}];
+const K='sbp-ko-timer';
+let st={i:0,left:R[0].m*60000,end:0,snd:true};
+try{Object.assign(st,JSON.parse(localStorage.getItem(K))||{})}catch(e){}
+const $=id=>document.getElementById(id);
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(st))}catch(e){}};
+let ac=null,beeped={};
+const beep=(n,f)=>{if(!st.snd||!ac)return;for(let k=0;k<n;k++){const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+k*.35;o.frequency.value=f;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(.4,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+.28);o.start(t);o.stop(t+.3)}};
+const remain=()=>st.end?st.end-Date.now():st.left;
+const fmt=ms=>{const neg=ms<0,a=Math.abs(ms),s=neg?Math.floor(a/1000):Math.ceil(a/1000);return (neg?'+':'')+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+function mark(){const c=R[st.i].c;document.querySelectorAll('#br .col').forEach(e=>e.classList.toggle('now',+e.dataset.r===c))}
+new MutationObserver(mark).observe($('br'),{childList:true});
+function steps(){$('tst').innerHTML=R.map((r,i)=>`<button type="button" data-i="${i}" class="${i===st.i?'on':i<st.i?'done':''}">${r.n}</button>`).join('')}
+function tick(){const ms=remain(),r=R[st.i];
+  $('tm').textContent=fmt(ms);$('tr').textContent=r.n+(ms<=0?': time!':'');
+  $('ti').textContent='Scheduled '+r.t+' · '+r.m+' min slot · now '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  const w=$('tw');w.className='timer'+(st.end?' run':'')+(ms<=0?' up':ms<=60000?' low':'');
+  $('tgo').textContent=st.end?'Pause':(st.left<R[st.i].m*60000?'Resume':'Start');
+  $('tsn').textContent=st.snd?'Sound on':'Sound off';$('tsn').setAttribute('aria-pressed',st.snd);
+  if(st.end){const key=st.i+':'+st.end;if(ms<=60000&&ms>0&&!beeped[key+'a']){beeped[key+'a']=1;beep(1,660)}if(ms<=0&&!beeped[key+'b']){beeped[key+'b']=1;beep(3,880)}}
+}
+const set=i=>{st.i=Math.max(0,Math.min(R.length-1,i));st.left=R[st.i].m*60000;st.end=0;save();steps();mark();tick()};
+$('tgo').addEventListener('click',()=>{try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  if(st.end){st.left=remain();st.end=0}else{st.end=Date.now()+st.left}save();tick()});
+$('tnx').addEventListener('click',()=>set(st.i+1));
+$('trs').addEventListener('click',()=>set(st.i));
+const adj=d=>{if(st.end)st.end+=d;else st.left+=d;save();tick()};
+$('tpl').addEventListener('click',()=>adj(60000));$('tmi').addEventListener('click',()=>adj(-60000));
+$('tsn').addEventListener('click',()=>{st.snd=!st.snd;save();tick()});
+$('tst').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)set(+b.dataset.i)});
+steps();mark();tick();setInterval(tick,250);
 }
 </script>
 </body>
