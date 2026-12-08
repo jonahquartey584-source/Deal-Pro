@@ -29,6 +29,7 @@ const config = (() => {
     return {};
   }
 })();
+const within = (ms, promise) => Promise.race([promise, new Promise((r) => setTimeout(r, ms))]);
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // One connection per number.
@@ -42,6 +43,51 @@ try {
 } catch {
   // none running
 }
+// The host file is only written once the connection is listening, so two copies started at the same moment
+// could both get past the check above and then fight over the same WhatsApp login (closing each other's
+// Chrome, opening tab after tab, and WhatsApp logging out). A lock taken straight away stops that.
+const lockFile = `${hostFile}.lock`;
+const takeLock = () => fs.writeFileSync(lockFile, String(process.pid), { flag: 'wx', mode: 0o600 });
+try {
+  takeLock();
+} catch {
+  let holder = 0;
+  try {
+    holder = Number(fs.readFileSync(lockFile, 'utf8')) || 0;
+    if (holder && holder !== process.pid) process.kill(holder, 0); // throws if that process is gone
+  } catch {
+    holder = 0;
+  }
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // A connection that's stopping (e.g. being replaced after an update) gives up its host file first:
+  // wait for it to finish closing rather than giving up.
+  for (let i = 0; i < 40 && holder && alive(holder) && !fs.existsSync(hostFile); i++) await new Promise((r) => setTimeout(r, 500));
+  if (holder && holder !== process.pid && alive(holder)) {
+    log(`WhatsApp connection already running (process ${holder}).`);
+    process.exit(0);
+  }
+  fs.rmSync(lockFile, { force: true }); // left over from a crash
+  try {
+    takeLock();
+  } catch {
+    log('Another WhatsApp connection is starting at the same moment: leaving it to that one.');
+    process.exit(0);
+  }
+}
+process.on('exit', () => {
+  try {
+    if (fs.readFileSync(lockFile, 'utf8') === String(process.pid)) fs.rmSync(lockFile);
+  } catch {
+    // already gone
+  }
+});
 
 process.on('unhandledRejection', (err) => log('Ignored an error inside WhatsApp/Chrome:', String(err?.message || err).split('\n')[0]));
 // Keep the Mac awake while WhatsApp is connected.
@@ -154,7 +200,7 @@ const calls = {
     return true;
   },
   restart: () => {
-    reopen('restarted from the bot');
+    reopen('restarted from the bot', { byYou: true });
     return true;
   },
   /** "I'm already signed in": check now. Already connected → tell the bot again; signed in on the page → catch up;
@@ -169,7 +215,7 @@ const calls = {
       await checkSignedIn();
       return status === 'ready' ? 'connected' : 'signed-in';
     }
-    reopen('checking whether you are signed in');
+    reopen('checking whether you are signed in', { byYou: true });
     return 'reopening';
   },
   openChat: async (id) => {
@@ -179,7 +225,7 @@ const calls = {
   },
   link: () => {
     everLoggedIn = false;
-    reopen('linking');
+    reopen('linking', { byYou: true });
     return true;
   },
   stop: () => {
@@ -215,6 +261,8 @@ client.on('loading_screen', (percent, message) => {
 });
 client.on('ready', () => {
   everLoggedIn = true;
+  autoReopens = [];
+  closeExtraTabs().catch(() => {});
   status = 'ready';
   loading = null;
   log(`WhatsApp connected as ${client.info?.pushname} (+${client.info?.wid?.user})`);
@@ -238,8 +286,40 @@ client.on('disconnected', (reason) => {
 });
 
 let failures = 0;
-async function reopen(why) {
+let autoReopens = []; // times WhatsApp was reopened by itself (not by you)
+const chromeGone = async (pid) => {
+  // Wait (up to 15s) until no Chrome is using WhatsApp's login folder, killing stragglers. Starting a new
+  // Chrome while the old one is still closing makes the OLD one open a new tab instead (the pile of
+  // WhatsApp / about:blank tabs), and two WhatsApp tabs on one login make WhatsApp sign you out.
+  if (pid) try { process.kill(pid, 'SIGKILL'); } catch {}
+  for (let i = 0; i < 30; i++) {
+    let busy = false;
+    try {
+      busy = execFileSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' }).split('\n').some((l) => l.includes(profileDir) && /chrome|chromium/i.test(l));
+    } catch {}
+    if (!busy) return true;
+    if (i === 10) freeProfile();
+    if (i === 20) try { execFileSync('pkill', ['-9', '-f', profileDir]); } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+};
+async function reopen(why, { byYou = false } = {}) {
   if (reopening) return;
+  if (!byYou) {
+    // At most 3 automatic reopens in 30 minutes: after that it waits for you (Check connection on the dashboard),
+    // so a problem can never turn into an endless loop of new tabs and sign-outs.
+    autoReopens = autoReopens.filter((t) => Date.now() - t < 30 * 60_000);
+    if (autoReopens.length >= 3) {
+      if (status !== 'disconnected') {
+        status = 'disconnected';
+        log(`Not reopening WhatsApp again by itself (${why}): it already tried 3 times in 30 minutes. Press "Check connection" on the dashboard.`);
+        emit('error', 'WhatsApp kept dropping, so the bot stopped reopening it by itself. Press "Check connection" on the dashboard.');
+      }
+      return;
+    }
+    autoReopens.push(Date.now());
+  } else autoReopens = [];
   reopening = true;
   status = 'starting';
   startingSince = Date.now();
@@ -248,10 +328,11 @@ async function reopen(why) {
   log(`Opening WhatsApp (${why})…`);
   emit('starting', why);
   try {
-    await client.destroy().catch(() => {});
-    freeProfile();
-    await new Promise((r) => setTimeout(r, 1500));
+    const oldPid = client.pupBrowser?.process?.()?.pid;
+    await within(20_000, client.destroy().catch(() => {}));
+    if (!(await chromeGone(oldPid))) log("The old WhatsApp Chrome wouldn't close: opening anyway.");
     await client.initialize();
+    closeExtraTabs();
     failures = 0;
   } catch (err) {
     status = 'disconnected';
@@ -259,11 +340,26 @@ async function reopen(why) {
     if (/already running/i.test(err.message) && freeProfile()) failures = Math.min(failures, 1);
     emit('error', `Couldn't open WhatsApp: ${err.message.split('\n')[0]}`);
     // Wait longer after each failure (30s, 1m, 2m … up to 10m), so it never floods the log.
-    setTimeout(() => reopen('trying again'), Math.min(30_000 * 2 ** (failures - 1), 600_000));
+    setTimeout(() => reopen('trying again'), Math.min(60_000 * 2 ** (failures - 1), 600_000));
   } finally {
     reopening = false;
   }
 }
+// Only ever ONE tab: two WhatsApp Web tabs on the same login make WhatsApp sign one out ("open in another window").
+async function closeExtraTabs() {
+  const main = client.pupPage;
+  if (!client.pupBrowser || !main || main.isClosed?.()) return;
+  const pages = await client.pupBrowser.pages().catch(() => []);
+  let closed = 0;
+  for (const p of pages) {
+    if (p === main) continue;
+    await p.close().catch(() => {});
+    closed++;
+  }
+  if (closed) log(`Closed ${closed} extra WhatsApp/blank tab(s): only one may be open.`);
+}
+setInterval(() => closeExtraTabs().catch(() => {}), 15_000).unref();
+
 // Its Chrome window closed or crashed, or loading hangs: open it again by itself.
 setInterval(() => {
   if (reopening || ['waiting-for-scan', 'needs-link'].includes(status)) return;
@@ -313,7 +409,7 @@ async function checkSignedIn() {
     }
     return;
   }
-  if (Date.now() - signedInSeenAt > 60_000) {
+  if (Date.now() - signedInSeenAt > 3 * 60_000) {
     signedInSeenAt = 0;
     reopen('signed in, but WhatsApp never said it was ready');
   }
@@ -375,7 +471,8 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 freeProfile();
-client.initialize().catch((err) => {
+await chromeGone();
+client.initialize().then(() => closeExtraTabs()).catch((err) => {
   log("Couldn't start WhatsApp:", err.message.split('\n')[0]);
   status = 'disconnected';
   emit('error', `Couldn't start WhatsApp: ${err.message.split('\n')[0]}`);
