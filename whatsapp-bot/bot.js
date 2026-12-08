@@ -193,6 +193,12 @@ let searchChain = Promise.resolve(); // deal searches run one at a time
 const searchProcs = new Map(); // run id -> the running Claude Code process (so it can be watched and stopped)
 const activity = createActivity(paths.activity); // everything the bot does, for the dashboard
 const drive = createDrive({ getConfig: () => config }); // Google Drive (through the Drive app on this Mac)
+// Emails go from your own Gmail. Business number: jonahquartey584@gmail.com unless the settings say otherwise.
+if (paths.profile === 'business' && !config.email?.address) {
+  config.email = { ...(config.email || {}), address: 'jonahquartey584@gmail.com', name: config.email?.name || config.ownerName || '' };
+  saveConfig();
+}
+const emailInstantly = () => config.email?.sendWithoutAsking !== false; // emails go straight out, no "yes" needed
 const email = createEmail({ getConfig: () => config }); // emails from your own address (e.g. to agents)
 const dealPro = createDealPro({ getConfig: () => config }); // deal searches through your Deal Pro account
 /** Which search finds the deals: "claude" (your Claude subscription) or "dealpro" (Deal Pro's Deal Finder). */
@@ -1467,7 +1473,36 @@ async function followThrough(reason = 'every 30 minutes', { force = false } = {}
       saveJson(paths.leads, leads);
       if (!r.waiting || ['nothing', 'answer'].includes(r.waitingFor)) continue; // unanswered questions: the message check answers those
       if (already) continue; // you've been told about this exact chaser
-      if (['deals', 'more_deals'].includes(r.waitingFor)) {
+      if (r.waitingFor === 'agent_check') {
+        // You promised to check something with the agent (an off-licence, vacancy, floorplan…): email the agent
+        // now if their email is known, and make it a task either way.
+        let emailed = [];
+        let why = '';
+        if (email.ready() && emailInstantly()) {
+          const info = packDealInfo(chatId) || [];
+          const words = String(r.dealHint || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+          const deals = info.map((d, i) => ({ n: i + 1, hits: words.filter((w) => `${d.title} ${d.area} ${d.address || ''}`.toLowerCase().includes(w)).length })).filter((x) => x.hits);
+          const best = deals.length ? Math.max(...deals.map((x) => x.hits)) : 0;
+          const picks = deals.filter((x) => x.hits === best).map((x) => x.n);
+          if (!picks.length) why = `I couldn't tell which property in their latest pack "${r.dealHint}" is, so I didn't email anyone.`;
+          for (const n of picks.slice(0, 3)) {
+            try {
+              const m = await draftAgentEmail(chatId, n, r.question);
+              await sendAgentEmail(chatId, m);
+              emailed.push(`${m.agent || m.to} (deal ${n})`);
+            } catch (err) {
+              why += `${why ? ' ' : ''}Deal ${n}: ${err.message}`;
+            }
+          }
+        } else why = email.ready() ? '' : 'Email isn\'t set up yet, so I couldn\'t email the agent (handbook → Email).';
+        if (!tasks.some((t) => t.chatId === chatId && t.status === 'open' && t.followUpKey === key)) {
+          const t = addTask(chatId, L.name, `${r.summary}${r.question ? ` Ask: ${r.question}` : ''}${emailed.length ? ` (emailed ${emailed.join(', ')})` : ''}`);
+          t.followUpKey = key;
+          saveTasks();
+        }
+        report.needsYou.push(`${L.name}: ${r.summary}`);
+        await tellMe(`⏳ *${L.name} is waiting on you*: ${r.summary}${r.since ? `\nThey said: "${r.since}"` : ''}\n${emailed.length ? `✉️ I've emailed ${emailed.join(', ')} to ask: ${r.question}. When they reply, tell ${L.name}.` : `It's in Your tasks.${why ? ` ${why}` : ''}`}`).catch(() => {});
+      } else if (['deals', 'more_deals'].includes(r.waitingFor)) {
         const missing = (config.broker?.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !String(L.details?.[f] || '').trim());
         if (missing.length) {
           report.notReady.push(`${L.name}: needs their ${missing.join(', ')}`);
@@ -2811,7 +2846,8 @@ async function assistant(text, quoted, { reply = tellMe, via = 'whatsapp', image
   }
   // Anything that sends something to a client waits for your "yes" first, with exactly what will go out.
   const SENDS = new Set(['send_attached_photos', 'send_property_photos', 'message_person', 'send_full_details', 'delete_sent', 'email_agents', 'send_email']);
-  const sends = (res.actions || []).filter((a) => SENDS.has(a.type) || (a.type === 'drive_folder' && a.exact));
+  // Emails you ask for go straight out (email.sendWithoutAsking, on by default); everything else waits for your yes.
+  const sends = (res.actions || []).filter((a) => (SENDS.has(a.type) && !(emailInstantly() && ['send_email', 'email_agents'].includes(a.type))) || (a.type === 'drive_folder' && a.exact));
   if (sends.length && config.chat?.confirmBeforeSending !== false) {
     const lines = [];
     for (const a of sends) {

@@ -584,15 +584,17 @@ const WAITING_SCHEMA = {
     waiting: { type: 'boolean', description: 'true if the client is waiting on something from the owner that has NOT been delivered yet in the chat' },
     waitingFor: {
       type: 'string',
-      enum: ['deals', 'more_deals', 'full_details', 'photos', 'documents', 'answer', 'nothing'],
-      description: '"deals" = they gave their criteria and are waiting for properties / a deal pack and none has been sent (or the one sent was for different criteria); "more_deals" = they saw a pack and asked for more or different options; "full_details" = they want the full pack / addresses / listing / comps sent (often to an email) after seeing the pre-NDA pack; "photos" = they asked for property photos; "documents" = a contract, agreement or other paperwork; "answer" = only an unanswered question; "nothing" = not waiting.',
+      enum: ['deals', 'more_deals', 'full_details', 'photos', 'documents', 'agent_check', 'answer', 'nothing'],
+      description: '"deals" = they gave their criteria and are waiting for properties / a deal pack and none has been sent (or the one sent was for different criteria); "more_deals" = they saw a pack and asked for more or different options; "full_details" = they want the full pack / addresses / listing / comps sent (often to an email) after seeing the pre-NDA pack; "photos" = they asked for property photos; "documents" = a contract, agreement or other paperwork; "agent_check" = the owner said they'd check something with the agent or landlord about a specific property (an off-licence, vacancy, lease terms, floorplan, availability…) and hasn't come back yet; "answer" = only an unanswered question; "nothing" = not waiting.',
     },
     since: { type: 'string', description: 'Their message that shows they are waiting, quoted briefly (e.g. "Any luck?")' },
     promised: { type: 'string', description: 'What the owner said they would send or do, if anything (short), else ""' },
     email: { type: 'string', description: 'An email address they asked for it to be sent to, else ""' },
+    dealHint: { type: 'string', description: 'For agent_check: the property it is about, in the words used in the chat (area, postcode, road, type), e.g. "Denton M34 convenience store", else ""' },
+    question: { type: 'string', description: 'For agent_check: exactly what to ask the agent, as a short plain question, e.g. "Does the shop have an off-licence, and is it sold with vacant possession?", else ""' },
     summary: { type: 'string', description: 'One short sentence for the owner: who is waiting for what, and since when' },
   },
-  required: ['waiting', 'waitingFor', 'since', 'promised', 'email', 'summary'],
+  required: ['waiting', 'waitingFor', 'since', 'promised', 'email', 'dealHint', 'question', 'summary'],
   additionalProperties: false,
 };
 
