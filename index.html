@@ -705,6 +705,7 @@ tbody tr:nth-child(even) td{background:var(--zebra)}
 .strip.mini .fig{padding:10px 12px}
 .strip.mini .fig-v{font-size:17px;margin-top:3px}
 .strip.mini .fig-s{display:none}
+.rv-actions{margin-bottom:18px}.rv-form{display:grid;gap:10px;max-width:620px;margin-bottom:24px;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.rv-form[hidden]{display:none}.rv-stars{display:flex;gap:4px}.rv-stars button{font-size:28px;line-height:1;background:none;border:0;color:var(--line-2);cursor:pointer;padding:2px}.rv-stars button.on{color:#F5B83D}.rv-lab{font-size:12.5px;color:var(--muted)}.rv-form select,.rv-form textarea{width:100%;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:10px;font:inherit}.rv-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.rv-msg{font-size:12.5px;color:var(--ink-2)}.rv-msg.bad{color:var(--bad)}.rv-fine{font-size:12px;color:var(--muted)}.rv-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}.rv-card{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:16px;display:grid;gap:8px;align-content:start}.rv-card .rv-s{color:#F5B83D;letter-spacing:2px}.rv-card .rv-s span{color:var(--line-2)}.rv-card p{color:var(--ink-2);white-space:pre-line;overflow-wrap:anywhere}.rv-who{font-size:12.5px;color:var(--muted)}.rv-who b{color:var(--ink);font-weight:600}.rv-empty{color:var(--muted)}.rv-avg{color:var(--ink);font-weight:600}
 .hsec{margin-top:88px}
 .hsec-h{display:grid;gap:8px;margin-bottom:28px;max-width:62ch}
 .h2{font-size:clamp(24px,2.6vw,32px);letter-spacing:-.03em;line-height:1.1}
@@ -1175,6 +1176,20 @@ html.fx .rv.in{opacity:1;transform:none;transition:opacity .7s var(--ease) var(-
         <li><span class="how-n mono">03</span><h3>Analyse</h3><p>Use the analyser to check numbers and risks.</p></li>
         <li><span class="how-n mono">04</span><h3>Pack and send</h3><p>Complete due diligence and prepare the deal pack.</p></li>
       </ol>
+    </section>
+    <section class="hsec" id="reviews" aria-labelledby="hReviews">
+      <div class="hsec-h"><h2 class="h2" id="hReviews">What members say</h2><p id="rvSummary">Reviews from people using Deal Pro. Only members with an account can leave one.</p></div>
+      <div class="rv-actions"><button class="btn primary" type="button" id="rvWrite">Write a review</button></div>
+      <form class="rv-form" id="rvForm" hidden novalidate>
+        <div class="rv-stars" role="radiogroup" aria-label="Your rating"><button type="button" role="radio" aria-checked="false" aria-label="1 star" data-star="1">★</button><button type="button" role="radio" aria-checked="false" aria-label="2 stars" data-star="2">★</button><button type="button" role="radio" aria-checked="false" aria-label="3 stars" data-star="3">★</button><button type="button" role="radio" aria-checked="false" aria-label="4 stars" data-star="4">★</button><button type="button" role="radio" aria-checked="false" aria-label="5 stars" data-star="5">★</button></div>
+        <label class="rv-lab" for="rvRole">You are a…</label>
+        <select id="rvRole"><option value="">Choose (optional)</option></select>
+        <label class="rv-lab" for="rvText">Your review</label>
+        <textarea id="rvText" rows="4" maxlength="1200" placeholder="What did you use Deal Pro for, and how did you find it?"></textarea>
+        <div class="rv-row"><button class="btn primary" type="submit" id="rvSend">Post review</button><button class="btn ghost" type="button" id="rvCancel">Cancel</button><button class="btn ghost" type="button" id="rvDelete" hidden>Delete my review</button><span class="rv-msg" id="rvMsg" role="status"></span></div>
+        <p class="rv-fine">Your first name and surname initial are shown with your review.</p>
+      </form>
+      <div class="rv-list" id="rvList" aria-live="polite"><p class="rv-empty">Loading reviews…</p></div>
     </section>
     <section class="hsec tutorial" id="tutorial" aria-labelledby="tutorialTitle">
       <div class="tutorial-media"><video controls preload="metadata" poster="/assets/deal-pro-tutorial-poster.webp?v=11"><source src="/assets/deal-pro-tutorial.mp4?v=9" type="video/mp4">Your browser does not support this tutorial video.</video><div class="chap" data-chapters="[{&quot;t&quot;: 0, &quot;title&quot;: &quot;Welcome&quot;}, {&quot;t&quot;: 21.5, &quot;title&quot;: &quot;Signing in&quot;}, {&quot;t&quot;: 43.8, &quot;title&quot;: &quot;Power levels&quot;}, {&quot;t&quot;: 78.3, &quot;title&quot;: &quot;Filters and sites&quot;}, {&quot;t&quot;: 112.4, &quot;title&quot;: &quot;Searching&quot;}, {&quot;t&quot;: 143.1, &quot;title&quot;: &quot;Results and top picks&quot;}, {&quot;t&quot;: 189.7, &quot;title&quot;: &quot;Off-market mode&quot;}, {&quot;t&quot;: 218.1, &quot;title&quot;: &quot;Analysing a deal&quot;}, {&quot;t&quot;: 264.4, &quot;title&quot;: &quot;Due diligence and deal packs&quot;}, {&quot;t&quot;: 284.1, &quot;title&quot;: &quot;Deal Community&quot;}, {&quot;t&quot;: 300.1, &quot;title&quot;: &quot;Plans, credits and refunds&quot;}, {&quot;t&quot;: 330.9, &quot;title&quot;: &quot;Final reminder&quot;}]"></div></div>
@@ -1700,6 +1715,73 @@ html.fx .rv.in{opacity:1;transform:none;transition:opacity .7s var(--ease) var(-
 </dialog>
 
 <script src="/assets/app.js?v=17" defer></script>
+<script>
+// Reviews: anyone can read them; signed-in members can write one (one each).
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  var list = $('#rvList'), form = $('#rvForm');
+  if (!list || !form) return;
+  var state = { signedIn: false, mine: null, rating: 0 };
+  var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var stars = function (n) { return '★'.repeat(n) + '<span>' + '★'.repeat(5 - n) + '</span>'; };
+  var setRating = function (n) { state.rating = n; form.querySelectorAll('[data-star]').forEach(function (b) { var on = Number(b.dataset.star) <= n; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(Number(b.dataset.star) === n)); }); };
+  var msg = function (t, bad) { var m = $('#rvMsg'); m.textContent = t || ''; m.classList.toggle('bad', !!bad); };
+  function render(d) {
+    state.signedIn = d.signedIn;
+    state.mine = (d.reviews || []).find(function (r) { return r.mine; }) || null;
+    var role = $('#rvRole');
+    if (role.options.length < 2) (d.roles || []).forEach(function (r) { var o = document.createElement('option'); o.value = o.textContent = r; role.appendChild(o); });
+    $('#rvWrite').textContent = state.mine ? 'Edit your review' : 'Write a review';
+    $('#rvSummary').innerHTML = d.count ? '<span class="rv-avg">' + d.average.toFixed(1) + ' out of 5</span> from ' + d.count + ' member review' + (d.count === 1 ? '' : 's') + '. Only members with an account can leave one.' : 'No reviews yet. Tried Deal Pro? Be the first to say how you got on.';
+    list.innerHTML = (d.reviews || []).length ? d.reviews.map(function (r) {
+      return '<article class="rv-card"><div class="rv-s" aria-label="' + r.rating + ' out of 5 stars">' + stars(r.rating) + '</div><p>' + esc(r.text) + '</p><div class="rv-who"><b>' + esc(r.name) + '</b>' + (r.role ? ' · ' + esc(r.role) : '') + ' · ' + new Date(r.createdAt).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) + (r.canDelete && !r.mine ? ' · <button class="linkbtn" data-rv-del="' + esc(r.id) + '">Remove</button>' : '') + '</div></article>';
+    }).join('') : '';
+  }
+  function load() { return fetch('/api/reviews', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(render).catch(function () { list.innerHTML = '<p class="rv-empty">Reviews couldn\'t load. Try again in a moment.</p>'; }); }
+  function openForm() {
+    if (!state.signedIn) { var b = $('#homeSignIn'); if (b) b.click(); try { sessionStorage.setItem('dealpro:review-after-signin', '1'); } catch (e) {} return; }
+    form.hidden = false;
+    setRating(state.mine ? state.mine.rating : 0);
+    $('#rvText').value = state.mine ? state.mine.text : '';
+    $('#rvRole').value = state.mine ? state.mine.role : '';
+    $('#rvDelete').hidden = !state.mine;
+    msg('');
+    $('#rvText').focus();
+  }
+  $('#rvWrite').addEventListener('click', openForm);
+  $('#rvCancel').addEventListener('click', function () { form.hidden = true; });
+  form.addEventListener('click', function (e) { var b = e.target.closest('[data-star]'); if (b) setRating(Number(b.dataset.star)); });
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!state.rating) return msg('Choose a star rating.', true);
+    $('#rvSend').disabled = true; msg('Posting…');
+    fetch('/api/reviews', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating: state.rating, role: $('#rvRole').value, text: $('#rvText').value }) })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || 'Could not post your review.'); }); })
+      .then(function () { form.hidden = true; return load(); })
+      .then(function () { msg(''); })
+      .catch(function (err) { msg(err.message, true); })
+      .finally(function () { $('#rvSend').disabled = false; });
+  });
+  function del(id) {
+    if (!confirm('Delete this review?')) return;
+    fetch('/api/reviews?id=' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' }).then(function () { form.hidden = true; load(); });
+  }
+  $('#rvDelete').addEventListener('click', function () { if (state.mine) del(state.mine.id); });
+  list.addEventListener('click', function (e) { var b = e.target.closest('[data-rv-del]'); if (b) del(b.dataset.rvDel); });
+  // usedealpro.com/#reviews shows the reviews; /#review opens the form (the link the bot sends after someone tries Deal Pro).
+  function fromLink() {
+    var h = location.hash;
+    if (h !== '#reviews' && h !== '#review') return;
+    var home = document.querySelector('[data-go="home"]'); if (home) home.click();
+    setTimeout(function () { $('#reviews').scrollIntoView({ behavior: 'smooth', block: 'start' }); if (h === '#review') openForm(); }, 300);
+  }
+  window.addEventListener('dealpro:signed-in', function () {
+    load().then(function () { var again = false; try { again = sessionStorage.getItem('dealpro:review-after-signin'); sessionStorage.removeItem('dealpro:review-after-signin'); } catch (e) {} if (again || location.hash === '#review') { $('#reviews').scrollIntoView({ block: 'start' }); openForm(); } });
+  });
+  window.addEventListener('hashchange', fromLink);
+  load().then(fromLink);
+})();
+</script>
 <script type="module" src="/assets/auth.js"></script>
 
 </body>
