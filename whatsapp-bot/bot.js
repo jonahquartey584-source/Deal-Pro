@@ -4249,6 +4249,26 @@ const dashboardApi = {
     return /\.(pdf|html)$/.test(file) ? path.join(paths.packsDir, file) : null;
   },
 
+  /** Send a real email to yourself, written like one the bot sends to an agent, to prove email works. */
+  async testEmail() {
+    if (!email.ready()) throw new HttpError(409, "Email isn't set up yet: add your Gmail app password (handbook → Email), then restart the bot.");
+    const to = email.address();
+    const sample = tasks.find((t) => t.status === 'open' && t.kind === 'agents');
+    let body = `This is a test from your deal bot.\n\nWhen a client is waiting on something only the agent can answer, the bot sends an email like this from ${to} to the agent, and tells you in Qp Homebase. Every email it sends is also in your Gmail Sent folder and the dashboard Activity log.`;
+    let subject = 'Test: your deal bot can send emails';
+    if (sample) {
+      const m = await within(60_000, draftAgentEmail(sample.chatId, 1, sample.text, packForTask(sample)), null).catch(() => null);
+      if (m) {
+        subject = `Test (not sent to the agent): ${m.subject}`;
+        body = `This is a test. The bot would send the email below to ${m.to} (${m.agent || 'the agent'}) for ${sample.name}. Nothing was sent to them.\n\n----------\n\n${m.body}`;
+      }
+    }
+    await email.send({ to, subject, text: body }).catch((err) => {
+      throw new HttpError(409, `Sending failed: ${err.message}`);
+    });
+    activity.log('system', `✉️ Test email sent to ${to}`);
+    return { ok: true, message: `Sent to ${to}. Check your inbox.` };
+  },
   async diagnostics() {
     activity.log('system', 'Running diagnostics…');
     const checks = [];

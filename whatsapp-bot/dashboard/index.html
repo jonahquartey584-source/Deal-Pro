@@ -326,6 +326,7 @@
       <h1 class="page" style="margin:0">Diagnostics</h1>
       <div class="spacer"></div>
       <a class="btn" href="/handbook" target="_blank" rel="noopener" style="text-decoration:none">Fix-it handbook</a>
+      <button class="btn" id="testEmail">✉️ Send test email</button>
       <button class="btn primary" id="diagRun">Run Diagnostics</button>
     </div>
     <p class="muted" style="margin-top:0">Checks WhatsApp, the browser, OpenAI, Claude Code, the Qp Homebase planner and your settings, and tells you how to fix anything that's wrong.</p>
@@ -1341,6 +1342,11 @@ async function fix(action) {
   try { const r = await api('/api/fix', body); toast(r.message || 'Done'); refresh(); setTimeout(() => runDiag(false), action === 'set-name' ? 300 : 4000); } catch (err) { toast(err.message); }
 }
 $('#diagRun').addEventListener('click', () => runDiag(false));
+$('#testEmail').addEventListener('click', async (e) => {
+  const b = e.currentTarget; b.disabled = true; b.textContent = 'Sending…';
+  try { const r = await api('/api/test-email', {}); toast(r.message); } catch (err) { toast(err.message); }
+  b.disabled = false; b.textContent = '✉️ Send test email';
+});
 $('#diagTop').addEventListener('click', () => runDiag(true));
 $('#learnTop').addEventListener('click', async () => {
   const b = $('#learnTop'); b.disabled = true; b.textContent = 'Learning…';

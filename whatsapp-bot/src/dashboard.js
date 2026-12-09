@@ -105,6 +105,7 @@ export function startDashboard({ port, page, bot, activity, log = console }) {
           '/api/client': () => bot.saveClient(body),
           '/api/client/remove': () => bot.removeClient(String(body.chatId)),
           '/api/diagnostics': () => bot.diagnostics(),
+          '/api/test-email': () => bot.testEmail(),
           '/api/fix': () => bot.fix(String(body.action), body),
           '/api/person': () => bot.savePerson(body),
           '/api/person/remove': () => bot.removePerson(String(body.id)),
