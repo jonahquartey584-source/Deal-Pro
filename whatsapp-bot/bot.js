@@ -1483,15 +1483,16 @@ async function followThrough(reason = 'every 30 minutes', { force = false } = {}
         let emailed = [];
         let why = '';
         if (email.ready() && emailInstantly()) {
-          const info = packDealInfo(chatId) || [];
+          const pk = packForTask({ chatId, text: `${r.dealHint || ''} ${r.question || ''}` });
+          const info = packDealInfo(chatId, pk) || [];
           const words = String(r.dealHint || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
           const deals = info.map((d, i) => ({ n: i + 1, hits: words.filter((w) => `${d.title} ${d.area} ${d.address || ''}`.toLowerCase().includes(w)).length })).filter((x) => x.hits);
           const best = deals.length ? Math.max(...deals.map((x) => x.hits)) : 0;
           const picks = deals.filter((x) => x.hits === best).map((x) => x.n);
-          if (!picks.length) why = `I couldn't tell which property in their latest pack "${r.dealHint}" is, so I didn't email anyone.`;
+          if (!picks.length) why = `I couldn't tell which property in their packs "${r.dealHint}" is, so I didn't email anyone.`;
           for (const n of picks.slice(0, 3)) {
             try {
-              const m = await draftAgentEmail(chatId, n, r.question);
+              const m = await draftAgentEmail(chatId, n, r.question, pk);
               await sendAgentEmail(chatId, m);
               emailed.push(`${m.agent || m.to} (deal ${n})`);
             } catch (err) {
@@ -2221,27 +2222,78 @@ async function packAgents(chatId, pk) {
       const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       const tel = [...new Set(html.match(/tel:[+\d ]{9,16}/g) || [])].join(' ');
       const c = await readAgentContact({ config, text: `${data}\n${tel}\n${text}` });
-      pack.agents[i] = { agent: c?.agent || '', branch: c?.branch || '', phone: c?.phone || '', email: c?.email || '' };
+      // Most listings don't show an email: find the agency's own from its website.
+      const found = c?.email ? '' : await within(30_000, findAgencyEmail(html, d.url, c?.agent || ''), '');
+      pack.agents[i] = { agent: c?.agent || '', branch: c?.branch || '', phone: c?.phone || '', email: c?.email || found || '', ...(found ? { emailFrom: 'agency website' } : {}) };
     } catch (err) {
       pack.agents[i] = { agent: '', phone: '', email: '', error: err.message };
     }
   }
+  // Earlier lookups that found no email: try the agency's website once.
+  for (const [i, a] of pack.agents.entries()) {
+    if (!a || a.email || a.websiteTried || !info[i]?.url) continue;
+    a.websiteTried = true;
+    const html = await fetch(info[i].url, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': BROWSER_UA } }).then((r) => r.text()).catch(() => '');
+    const found = html && (await within(30_000, findAgencyEmail(html, info[i].url, a.agent || ''), ''));
+    if (found) Object.assign(a, { email: found, emailFrom: 'agency website' });
+  }
   saveJson(paths.leads, leads);
   return info.map((d, i) => ({ deal: i + 1, ...d, ...(pack.agents[i] || {}) }));
 }
+const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
+/** The agency's enquiry email, from its own website (linked from the listing or its branch page). '' if none found. */
+async function findAgencyEmail(listingHtml, listingUrl, agentName = '') {
+  const get = (u) => fetch(u, { signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': BROWSER_UA }, redirect: 'follow' }).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+  const emailsIn = (h) => [...new Set((String(h).replace(/&#64;|\[at\]|\(at\)/gi, '@').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).map((x) => x.toLowerCase()))]
+    .filter((x) => !/(rightmove|zoopla|onthemarket|rightbiz|sentry|example|wixpress|w3\.org|schema\.org|\.(png|jpe?g|gif|webp|svg)$)/.test(x));
+  const listHost = new URL(listingUrl).hostname.replace(/^www\./, '');
+  // an email on the listing page itself (not the portal's own)
+  const direct = emailsIn(listingHtml)[0];
+  if (direct) return direct;
+  const sites = new Set();
+  const external = (h) => (String(h).match(/https?:\/\/[^"'\s<>\\]+/g) || []).map((u) => { try { return new URL(u); } catch { return null; } })
+    .filter((u) => u && !u.hostname.includes(listHost) && !/(rightmove|zoopla|onthemarket|google|facebook|twitter|x\.com|instagram|linkedin|youtube|apple|gstatic|cloudfront|amazonaws|doubleclick|cookie|onetrust|schema\.org|w3\.org|jsdelivr|unpkg|cdn|media\.|static\.|tiktok|pinterest|trustpilot|gov\.uk)/i.test(u.hostname));
+  const branch = (String(listingHtml).match(/\/estate-agents\/agent\/[^"'\s<>]+?\.html/) || [])[0];
+  const pages = [listingHtml, branch ? await get(`https://www.rightmove.co.uk${branch}`) : ''];
+  const brand = String(agentName).toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  for (const h of pages) for (const u of external(h)) sites.add(u.origin);
+  // Portals rarely link the agency's own site: look it up by name.
+  if (!sites.size && agentName) {
+    const town = (String(listingHtml).match(/"(?:branchDisplayName|displayAddress|locality)"\s*:\s*"([^"]{2,60})"/) || [])[1] || '';
+    const q = encodeURIComponent([agentName, town, 'estate agents contact'].filter(Boolean).join(' '));
+    const res = await get(`https://html.duckduckgo.com/html/?q=${q}`);
+    for (const m of res.matchAll(/uddg=([^&"]+)/g)) {
+      try {
+        const u = new URL(decodeURIComponent(m[1]));
+        if (external(u.href).length) sites.add(u.origin);
+      } catch {}
+      if (sites.size >= 3) break;
+    }
+  }
+  const ranked = [...sites].sort((a, b) => (brand && b.replace(/[^a-z0-9]/gi, '').toLowerCase().includes(brand.slice(0, 8)) ? 1 : 0) - (brand && a.replace(/[^a-z0-9]/gi, '').toLowerCase().includes(brand.slice(0, 8)) ? 1 : 0));
+  for (const origin of ranked.slice(0, 3)) {
+    const host = new URL(origin).hostname.replace(/^www\./, '');
+    for (const p of ['', '/contact', '/contact-us', '/contact/']) {
+      const found = emailsIn(await get(origin + p));
+      const best = found.find((x) => x.endsWith(host)) || found.find((x) => /^(info|enquiries|sales|lettings|hello|contact|office)@/.test(x));
+      if (best) return best;
+    }
+  }
+  return '';
+}
 /** Draft the email to the agent of one property in a client's latest pack: { to, subject, body, deal, address }. */
-async function draftAgentEmail(chatId, deal, extra = '') {
+async function draftAgentEmail(chatId, deal, extra = '', pk = null) {
   const L = leads[chatId];
-  const ag = await packAgents(chatId);
+  const pack = pk || latestPack(L);
+  const ag = await packAgents(chatId, pack);
   const d = ag[deal - 1];
-  if (!d) throw new Error(`There's no deal ${deal} in ${L?.name || 'their'} latest pack.`);
-  if (!d.email) throw new Error(`I couldn't find an email address for the agent of deal ${deal} (${d.agent || 'agent unknown'}${d.phone ? `, phone ${d.phone}` : ''}).`);
-  const pack = [...(L.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  if (!d) throw new Error(`There's no deal ${deal} in ${L?.name || 'their'} ${pk ? 'pack' : 'latest pack'}.`);
+  if (!d.email) throw new Error(`I couldn't find an email address for the agent of deal ${deal} (${d.agent || 'agent unknown'}${d.phone ? `, phone ${d.phone}` : ''}), on the listing or their website. Call them instead.`);
   const price = pack?.deals?.[deal - 1]?.price || '';
   const ref = (String(d.url || '').match(/properties\/(\d+)/) || [])[1];
   const notes = [memory.person(chatId)?.summary, ...(memory.person(chatId)?.notes || [])].filter(Boolean).join(' ');
   const signature = [config.ownerName, config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), config.email?.signature || ''].filter(Boolean).join('\n');
-  const e = await writeAgentEmail({ config, property: { address: d.address || d.area, title: d.title, price, url: d.url, ref }, client: { strategy: L.details?.strategy || '', notes: `${L.details?.notes || ''} ${notes}`.trim() }, extra, signature });
+  const e = await writeAgentEmail({ config, property: { address: d.address || d.area, title: d.title, price, url: d.url, ref, strategy: pack?.deals?.[deal - 1]?.strategy || '' }, client: { strategy: L.details?.strategy || '', budget: L.details?.budget || '', finance: L.details?.finance || '', notes: `${L.details?.notes || ''} ${notes}`.trim() }, extra, signature });
   if (!e?.subject || !e?.body) throw new Error("The AI didn't write the email, so nothing was sent. Try again in a minute.");
   return { to: d.email, subject: e.subject, body: e.body, deal, address: d.address || d.area, agent: d.agent };
 }
@@ -3854,7 +3906,7 @@ const dashboardApi = {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
     if (!email.ready()) throw new HttpError(409, "Email isn't set up yet: see the handbook → Email.");
-    return draftAgentEmail(t.chatId, Number(deal)).then((m) => ({ ...m, from: email.address() })).catch((err) => {
+    return draftAgentEmail(t.chatId, Number(deal), t.text, packForTask(t)).then((m) => ({ ...m, from: email.address() })).catch((err) => {
       throw new HttpError(409, err.message);
     });
   },

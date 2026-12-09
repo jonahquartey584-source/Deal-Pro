@@ -192,9 +192,13 @@ export async function writeAgentEmail({ config, property, client, extra = '', si
     prompt: `Write an email to the agent about this property.
 
 PROPERTY: ${property.address || property.area} · ${property.title || ''} · ${property.price || ''}${property.url ? ` · listing: ${property.url}` : ''}
-WHAT THE CLIENT WANTS IT FOR (never name the client): strategy ${client.strategy || 'not stated'}; ${client.notes || ''}
+WHO IT'S FOR: you are enquiring on behalf of a client (never name them or give their details). Strategy ${client.strategy || 'not stated'}${client.budget ? `; budget ${client.budget}` : ''}${client.finance ? `; ${client.finance}` : ''}; ${client.notes || ''}
 ${extra ? `THE OWNER ALSO WANTS TO ASK/SAY: ${extra}\n` : ''}
-Ask for (unless the owner said otherwise): the floorplan, the size of every bedroom in m², all photos, whether it is still available and from when, and when it can be viewed. If the strategy is rent-to-rent / R2HMO / R2SA / company let / social or supported housing, be upfront about it and ask whether the landlord would consent to it (a company let to a professional operator who sublets), because that has to be confirmed before the client can go ahead. If occupancy is relevant, say one adult per bedroom unless the notes say otherwise.
+Open by saying you have a client interested in it (e.g. "I'm acting for a cash buyer…" only if finance says cash). Ask the owner's question first, clearly.
+Then ask for what fits the property:
+- a BUSINESS or COMMERCIAL property (shop, convenience store, off-licence, newsagent, café, takeaway, unit, any "business for sale"): whether it's a going-concern sale or vacant possession, licences (premises/off-licence) and whether they transfer, the lease (years left, rent, reviews, repairs), weekly takings and accounts, stock and equipment, still available, photos, and a viewing.
+- a HOUSE or FLAT: the floorplan, the size of every bedroom in m², all photos, whether it is still available and from when, and when it can be viewed.
+Ask only what's relevant; never ask about bedroom sizes for a shop. If the strategy is rent-to-rent / R2HMO / R2SA / company let / social or supported housing, be upfront about it and ask whether the landlord would consent to it (a company let to a professional operator who sublets), because that has to be confirmed before the client can go ahead. If occupancy is relevant, say one adult per bedroom unless the notes say otherwise.
 Subject: short, with the street and the listing reference if there is one. Body: plain text, under 150 words, no markdown, British English, end with exactly this signature:
 ${signature || config.ownerName}`,
     schema,
