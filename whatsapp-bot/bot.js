@@ -15,6 +15,7 @@ import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
 import { findWatermarks, readDealAddresses, readAgentContact, writeAgentEmail, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
+import { createEnquirer } from './src/enquiry.js';
 import { createCloudClient } from './src/cloud.js';
 import { createMemory } from './src/memory.js';
 import { createHostClient } from './src/hostclient.js';
@@ -1485,7 +1486,7 @@ async function followThrough(reason = 'every 30 minutes', { force = false } = {}
         // now if their email is known, and make it a task either way.
         let emailed = [];
         let why = '';
-        if (email.ready() && emailInstantly()) {
+        if ((email.ready() && emailInstantly()) || enquiriesOn()) {
           const pk = packForTask({ chatId, text: `${r.dealHint || ''} ${r.question || ''}` });
           const info = (await within(20_000, packDealInfoFull(chatId, pk), [])) || []; // with addresses, so a postcode like E16 matches
           const words = String(r.dealHint || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
@@ -1495,21 +1496,21 @@ async function followThrough(reason = 'every 30 minutes', { force = false } = {}
           if (!picks.length) why = `I couldn't tell which property in their packs "${r.dealHint}" is, so I didn't email anyone.`;
           for (const n of picks.slice(0, 3)) {
             try {
-              const m = await draftAgentEmail(chatId, n, r.question, pk);
-              await sendAgentEmail(chatId, m);
-              emailed.push(`${m.agent || m.to} (deal ${n})`);
+              const c = await contactAgent(chatId, n, r.question, pk);
+              emailed.push(...c.done);
+              if (c.why) why += `${why ? ' ' : ''}${c.why}`;
             } catch (err) {
               why += `${why ? ' ' : ''}Deal ${n}: ${err.message}`;
             }
           }
-        } else why = email.ready() ? '' : 'Email isn\'t set up yet, so I couldn\'t email the agent (handbook → Email).';
+        } else why = 'Email isn\'t set up and website enquiries are off, so I couldn\'t contact the agent.';
         if (!tasks.some((t) => t.chatId === chatId && t.status === 'open' && t.followUpKey === key)) {
           const t = addTask(chatId, L.name, `${r.summary}${r.question ? ` Ask: ${r.question}` : ''}${emailed.length ? ` (emailed ${emailed.join(', ')})` : ''}`);
           t.followUpKey = key;
           saveTasks();
         }
         report.needsYou.push(`${L.name}: ${r.summary}`);
-        await tellMe(`⏳ *${L.name} is waiting on you*: ${r.summary}${r.since ? `\nThey said: "${r.since}"` : ''}\n${emailed.length ? `✉️ I've emailed ${emailed.join(', ')} to ask: ${r.question}. When they reply, tell ${L.name}.` : `It's in Your tasks.${why ? ` ${why}` : ''}`}`).catch(() => {});
+        await tellMe(`⏳ *${L.name} is waiting on you*: ${r.summary}${r.since ? `\nThey said: "${r.since}"` : ''}\n${emailed.length ? `✉️ I've contacted the agent (${emailed.join(', ')}) to ask: ${r.question}. When they reply, tell ${L.name}.` : `It's in Your tasks.${why ? ` ${why}` : ''}`}`).catch(() => {});
       } else if (['deals', 'more_deals'].includes(r.waitingFor)) {
         const missing = (config.broker?.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !String(L.details?.[f] || '').trim());
         if (missing.length) {
@@ -2285,20 +2286,60 @@ async function findAgencyEmail(listingHtml, listingUrl, agentName = '') {
   return '';
 }
 /** Draft the email to the agent of one property in a client's latest pack: { to, subject, body, deal, address }. */
-async function draftAgentEmail(chatId, deal, extra = '', pk = null) {
+async function draftAgentEmail(chatId, deal, extra = '', pk = null, { needEmail = true } = {}) {
   const L = leads[chatId];
   const pack = pk || latestPack(L);
   const ag = await packAgents(chatId, pack);
   const d = ag[deal - 1];
   if (!d) throw new Error(`There's no deal ${deal} in ${L?.name || 'their'} ${pk ? 'pack' : 'latest pack'}.`);
-  if (!d.email) throw new Error(`I couldn't find an email address for the agent of deal ${deal} (${d.agent || 'agent unknown'}${d.phone ? `, phone ${d.phone}` : ''}), on the listing or their website. Call them instead.`);
+  if (!d.email && needEmail) throw new Error(`I couldn't find an email address for the agent of deal ${deal} (${d.agent || 'agent unknown'}${d.phone ? `, phone ${d.phone}` : ''}), on the listing or their website. Call them instead.`);
   const price = pack?.deals?.[deal - 1]?.price || '';
   const ref = (String(d.url || '').match(/properties\/(\d+)/) || [])[1];
   const notes = [memory.person(chatId)?.summary, ...(memory.person(chatId)?.notes || [])].filter(Boolean).join(' ');
   const signature = [config.ownerName, config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), config.email?.signature || ''].filter(Boolean).join('\n');
   const e = await writeAgentEmail({ config, property: { address: d.address || d.area, title: d.title, price, url: d.url, ref, strategy: pack?.deals?.[deal - 1]?.strategy || '' }, client: { strategy: L.details?.strategy || '', budget: L.details?.budget || '', finance: L.details?.finance || '', notes: `${L.details?.notes || ''} ${notes}`.trim() }, extra, signature });
   if (!e?.subject || !e?.body) throw new Error("The AI didn't write the email, so nothing was sent. Try again in a minute.");
-  return { to: d.email, subject: e.subject, body: e.body, deal, address: d.address || d.area, agent: d.agent };
+  return { to: d.email || '', subject: e.subject, body: e.body, deal, address: d.address || d.area, agent: d.agent, url: d.url || '', phone: d.phone || '' };
+}
+// ---------- Enquiries on agents' websites ----------
+const enquirer = createEnquirer({
+  dir: path.join(here, `.enquiry-browser${paths.profile === 'default' ? '' : `-${paths.profile}`}`),
+  shotsDir: path.join(paths.packsDir, 'enquiries'),
+  log,
+  me: () => ({ name: config.ownerName || '', email: email.address() || config.enquiries?.email || '', phone: config.enquiries?.phone || config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), company: config.enquiries?.company || '' }),
+});
+const enquiriesOn = () => config.enquiries?.enabled !== false;
+/**
+ * Ask an agent about one deal for a client: an enquiry on the listing (Rightmove etc., in the bot's own
+ * signed-in browser) and/or an email from your Gmail. Returns { done: [what was sent], why: 'what failed' }.
+ */
+async function contactAgent(chatId, n, question, pk) {
+  const m = await draftAgentEmail(chatId, n, question, pk, { needEmail: false });
+  const done = [];
+  const why = [];
+  if (enquiriesOn() && m.url) {
+    const r = await within(150_000, enquirer.enquire({ url: m.url, message: m.body.trim(), label: `${leads[chatId]?.name || ''} deal ${n}` }), { ok: false, message: 'the website took too long' });
+    if (r.ok) {
+      done.push(`an enquiry on the listing for deal ${n}`);
+      activity.log('client', `🌐 Enquired on the listing for deal ${n} (${m.address}) for ${leads[chatId]?.name || ''}${r.proof ? ` · screenshot: /packs/${path.basename(r.proof)}` : ''}`, { chatId });
+      noteOnTask(chatId, n, `Enquiry sent on the listing ${new Date().toLocaleDateString('en-GB')}`);
+    } else why.push(`Deal ${n} website: ${r.message}.`);
+  }
+  if (m.to && email.ready() && emailInstantly()) {
+    try {
+      await sendAgentEmail(chatId, m);
+      done.push(`${m.agent || m.to} by email (deal ${n})`);
+    } catch (err) {
+      why.push(`Deal ${n} email: ${err.message}`);
+    }
+  } else if (!m.to) why.push(`Deal ${n}: no agent email found${m.phone ? ` (phone ${m.phone})` : ''}.`);
+  return { done, why: why.join(' ') };
+}
+function noteOnTask(chatId, n, line) {
+  const t = tasks.find((x) => x.chatId === chatId && x.kind === 'agents' && x.status === 'open');
+  if (!t) return;
+  t.notes = { ...(t.notes || {}), [n]: `${t.notes?.[n] ? t.notes[n] + '\n' : ''}${line}` };
+  saveTasks();
 }
 async function sendAgentEmail(chatId, m) {
   await email.send({ to: m.to, subject: m.subject, text: m.body });
@@ -4246,9 +4287,29 @@ const dashboardApi = {
   },
   packPath(name) {
     const file = path.basename(String(name));
+    if (/^enquiry-\d+\.png$/.test(file)) return path.join(paths.packsDir, 'enquiries', file);
     return /\.(pdf|html)$/.test(file) ? path.join(paths.packsDir, file) : null;
   },
 
+  enquirySignIn() {
+    enquirer.signIn().then((m) => activity.log('system', m)).catch((err) => activity.log('error', `Enquiry browser: ${err.message}`));
+    return { ok: true, message: 'Opening a Chrome window on Rightmove: sign in there, then press "Check sign-in".' };
+  },
+  async enquiryCheck() {
+    const ok = await within(90_000, enquirer.check(), null);
+    if (ok === null) throw new HttpError(409, 'The bot\'s browser didn\'t open. Run Diagnostics.');
+    return { ok, message: ok ? '✅ Signed in to Rightmove: the bot can send enquiries on listings.' : 'Not signed in yet. Sign in in the window that opened, then check again.' };
+  },
+  /** From a task: enquire on one deal's listing (and email the agent if their email is known). */
+  async taskEnquire(id, deal) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    const c = await contactAgent(t.chatId, Number(deal), t.text, packForTask(t)).catch((err) => {
+      throw new HttpError(409, err.message);
+    });
+    if (!c.done.length) throw new HttpError(409, c.why || 'Nothing was sent.');
+    return { ok: true, message: `Sent: ${c.done.join(', ')}.${c.why ? ` (${c.why})` : ''}` };
+  },
   /** Send a real email to yourself, written like one the bot sends to an agent, to prove email works. */
   async testEmail() {
     if (!email.ready()) throw new HttpError(409, "Email isn't set up yet: add your Gmail app password (handbook → Email), then restart the bot.");
@@ -4366,6 +4427,12 @@ const dashboardApi = {
         const ok = await email.verify().then(() => true, (err) => err.message);
         add('Email', 'Email to agents', ok === true, ok === true ? `Sends from ${es.address}` : ok, 'Check the address in the settings and the app password (handbook → Email), then restart the bot.');
       } else warn('Email', 'Email to agents', 'Not set up: the bot can\'t email agents for you yet', 'See the handbook → Email (about 3 minutes).');
+    }
+    {
+      const en = enquirer.status();
+      if (!enquiriesOn()) warn('Enquiries', 'Enquiries on agents\' websites', 'Switched off in your settings (enquiries.enabled)', 'Set "enquiries": { "enabled": true } in your settings file and restart.');
+      else if (en.signedIn === true) add('Enquiries', 'Enquiries on agents\' websites', true, 'Signed in to Rightmove: the bot sends enquiries on listings');
+      else warn('Enquiries', 'Enquiries on agents\' websites', en.signedIn === false ? 'Not signed in to Rightmove, so it can\'t send enquiries there' : 'Not checked yet', 'Press "Sign in to Rightmove" at the top of this page, sign in in the window that opens, then press "Check sign-in".');
     }
     {
       const dp = dealPro.status();

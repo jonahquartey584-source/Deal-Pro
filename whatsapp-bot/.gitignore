@@ -40,3 +40,4 @@ tasks*.json
 photo-checks*/
 sent-ids*.json
 .wa-host*.lock
+.enquiry-browser*/
