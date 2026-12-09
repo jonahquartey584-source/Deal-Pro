@@ -1447,6 +1447,8 @@ setInterval(() => sweepUnread('every few minutes'), (config.unread?.sweepMinutes
 // you can send (the full pack after the NDA, photos, paperwork) it makes a task and tells you, once per chaser.
 let followRunning = false;
 let followReport = null;
+/** Bump when the "who's waiting" rules change, so every chat is looked at again once. */
+const FOLLOW_V = 2;
 async function followThrough(reason = 'every 30 minutes', { force = false } = {}) {
   if (followRunning || !config.broker?.enabled || config.mode === 'off') return followReport;
   followRunning = true;
@@ -1465,15 +1467,16 @@ async function followThrough(reason = 'every 30 minutes', { force = false } = {}
       if (!history.length) continue;
       // Only look again when the chat has changed (or you asked).
       const key = history.slice(-4).map((m) => `${m.fromMe ? 1 : 0}${m.text}`).join('|').slice(-600);
-      if (!force && L.followUp?.key === key) {
+      if (!force && L.followUp?.key === key && L.followUp?.v === FOLLOW_V) {
         report.upToDate++;
         continue;
       }
       report.checked++;
       const r = await within(60_000, waitingOnUs({ config, contactName: L.name, history, details: L.details || {}, packs: L.packs || [] }), null);
       if (!r) continue;
-      const already = L.followUp?.key === key && L.followUp?.acted;
-      L.followUp = { key, at: new Date().toISOString(), waitingFor: r.waiting ? r.waitingFor : 'nothing', summary: r.summary, acted: already };
+      // Acted on this exact chat already (an agent emailed this time round counts only with the current rules).
+      const already = L.followUp?.key === key && L.followUp?.acted && (L.followUp?.v === FOLLOW_V || r.waitingFor !== 'agent_check' || L.followUp?.waitingFor === 'agent_check');
+      L.followUp = { key, at: new Date().toISOString(), waitingFor: r.waiting ? r.waitingFor : 'nothing', summary: r.summary, acted: already, v: FOLLOW_V };
       saveJson(paths.leads, leads);
       if (!r.waiting || ['nothing', 'answer'].includes(r.waitingFor)) continue; // unanswered questions: the message check answers those
       if (already) continue; // you've been told about this exact chaser
@@ -1484,7 +1487,7 @@ async function followThrough(reason = 'every 30 minutes', { force = false } = {}
         let why = '';
         if (email.ready() && emailInstantly()) {
           const pk = packForTask({ chatId, text: `${r.dealHint || ''} ${r.question || ''}` });
-          const info = packDealInfo(chatId, pk) || [];
+          const info = (await within(20_000, packDealInfoFull(chatId, pk), [])) || []; // with addresses, so a postcode like E16 matches
           const words = String(r.dealHint || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
           const deals = info.map((d, i) => ({ n: i + 1, hits: words.filter((w) => `${d.title} ${d.area} ${d.address || ''}`.toLowerCase().includes(w)).length })).filter((x) => x.hits);
           const best = deals.length ? Math.max(...deals.map((x) => x.hits)) : 0;
