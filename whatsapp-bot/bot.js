@@ -2205,10 +2205,10 @@ function addTask(chatId, name, text) {
   return t;
 }
 /** Who markets each property in a client's latest pack (read from each listing once, then kept with the pack). */
-async function packAgents(chatId) {
+async function packAgents(chatId, pk) {
   const L = leads[chatId];
-  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
-  const info = await packDealInfoFull(chatId);
+  const pack = pk || latestPack(L);
+  const info = await packDealInfoFull(chatId, pack);
   if (!pack) return [];
   pack.agents ??= [];
   for (const [i, d] of info.entries()) {
@@ -2947,11 +2947,11 @@ async function sendImage(chatId, dataUrl, caption = '', name = 'photo', meta = {
 
 /** Photos of the deals in a client's latest pack (from the pack file), grouped by deal. */
 /** As packDealInfo, but if the pack's layout hides the addresses, the AI reads them from it (once; kept with the pack). */
-async function packDealInfoFull(chatId) {
-  const out = packDealInfo(chatId);
+async function packDealInfoFull(chatId, pk) {
+  const out = packDealInfo(chatId, pk);
   if (!out.length || out.every((d) => d.address)) return out;
   const L = leads[chatId];
-  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  const pack = pk || latestPack(L);
   if (pack?.addresses) return out.map((d, i) => ({ ...d, address: d.address || pack.addresses[i] || '' }));
   const full = pack?.files?.full && path.join(paths.packsDir, pack.files.full);
   if (!full || !fs.existsSync(full)) return out;
@@ -2961,10 +2961,74 @@ async function packDealInfoFull(chatId) {
   saveJson(paths.leads, leads);
   return out.map((d, i) => ({ ...d, address: d.address || pack.addresses[i] || '' }));
 }
+/** What to ask about a task's deals: the task's own question first, then the usual list for that kind of property. */
+const COMMERCIAL_QUESTIONS = ['Is it still available?', 'Licences in place (e.g. off-licence / premises licence) and do they transfer?', 'Business sale (going concern) or vacant possession?', 'Lease: length left, rent, rent reviews, break clauses, who pays repairs', 'Weekly takings and accounts (last 2 years)', 'Is stock and equipment included? Stock at valuation?', 'Reason for selling', 'Business rates and service charge', 'Extra photos: inside, storage, outside', 'Can we view, and when?'];
+function taskQuestions(t, pack) {
+  const asked = (String(t.text).match(/\b(?:ask|check|find out)\b[^.?!]*[.?!]?/gi) || []).map((x) => x.trim().replace(/^./, (c) => c.toUpperCase()));
+  const kind = `${t.text} ${(pack?.deals || []).map((d) => `${d.title} ${d.strategy || ''}`).join(' ')} ${leads[t.chatId]?.details?.strategy || ''}`;
+  const base = /shop|retail|convenience|off.?licen|commercial|business|takings|lease(hold)? business|restaurant|cafe|takeaway|unit\b/i.test(kind) ? COMMERCIAL_QUESTIONS : AGENT_QUESTIONS;
+  return [...new Set([...asked, ...base])].slice(0, 14);
+}
+/** A printable sheet with everything needed to do a task. */
+function taskSheetHtml({ t, L, pack, info, agents, history, draft, questions }) {
+  const e = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const d = L.details || {};
+  const number = /@c\.us$/.test(t.chatId) ? `+${t.chatId.replace(/@.*/, '')}` : /^\d{10,13}$/.test(String(L.number || '')) ? `+${L.number}` : '';
+  const channel = channelOf(t.chatId) === 'linkedin' ? 'LinkedIn' : 'WhatsApp';
+  const brief = [['Strategy', d.strategy], ['Areas', d.areas], ['Budget', d.budget], ['Finance', d.finance], ['Timeline', d.timeline], ['Other', d.notes || d.other]].filter(([, v]) => v);
+  const deals = info.map((x, i) => ({ ...x, ...(agents[i] || {}), price: pack?.deals?.[i]?.price || '', n: i + 1 }));
+  const when = (x) => (x ? new Date(x).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+  const col = deals.length ? deals.map((x) => `<th>Deal ${x.n}</th>`).join('') : '<th>Answer</th>';
+  const blanks = deals.length ? deals.map(() => '<td></td>').join('') : '<td></td>';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${e(t.name)} - task</title><style>
+body{font:11.5px/1.45 -apple-system,Helvetica,Arial,sans-serif;color:#1d2433;margin:0}
+h1{font-size:20px;margin:0 0 2px}h2{font-size:13.5px;margin:18px 0 6px;padding-bottom:3px;border-bottom:2px solid #1f6feb;color:#123}
+.muted{color:#667085}.task{background:#eef4ff;border-left:4px solid #1f6feb;padding:9px 11px;border-radius:6px;font-size:13px;margin-top:10px}
+table{width:100%;border-collapse:collapse;margin-top:4px}td,th{border:1px solid #d0d5dd;padding:5px 6px;text-align:left;vertical-align:top}th{background:#f2f4f7;font-size:11px}
+.deal{border:1px solid #d0d5dd;border-radius:7px;padding:8px 10px;margin:7px 0;break-inside:avoid}.deal b{font-size:12.5px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:2px 8px}.kv div:nth-child(odd){color:#667085}
+.chat div{margin:2px 0;padding:4px 7px;border-radius:6px;max-width:85%}.me{background:#dcf8c6;margin-left:auto!important}.them{background:#f2f4f7}
+.chat{display:flex;flex-direction:column}.box{border:1px solid #d0d5dd;border-radius:7px;padding:9px 11px;white-space:pre-wrap;break-inside:avoid}
+.lines{height:70px;border:1px dashed #b5bdc9;border-radius:6px}a{color:#1f6feb;word-break:break-all}
+</style></head><body>
+<h1>${e(t.name || 'Client')}</h1>
+<div class="muted">${e(channel)}${number ? ` · ${e(number)}` : ''}${L.stage ? ` · ${e(STAGE_NAMES[L.stage] || L.stage)}` : ''} · task added ${e(when(t.at))} · printed ${e(when(new Date()))}</div>
+<div class="task"><b>To do:</b> ${e(t.text)}</div>
+${brief.length ? `<h2>Their brief</h2><div class="kv">${brief.map(([k, v]) => `<div>${e(k)}</div><div>${e(v)}</div>`).join('')}</div>` : ''}
+${L.stageNote ? `<p class="muted" style="margin:6px 0 0">${e(L.stageNote)}</p>` : ''}
+${deals.length ? `<h2>The deals${pack?.at ? ` <span class="muted" style="font-weight:normal">(pack sent ${e(when(pack.at))})</span>` : ''}</h2>${deals.map((x) => `<div class="deal"><b>Deal ${x.n}: ${e(x.title || x.area || 'Property')}</b>${x.price ? ` · ${e(x.price)}` : ''}${t.called?.[x.n] ? ' · ✅ done' : ''}
+<div class="kv" style="margin-top:4px">${[['Area', x.area], ['Address', x.address], ['Agent', [x.agent, x.branch].filter(Boolean).join(', ')], ['Phone', x.phone], ['Email', x.email], ['Listing', x.url ? `<a href="${e(x.url)}">${e(x.url)}</a>` : ''], ['Your notes', t.notes?.[x.n]]].filter(([, v]) => v).map(([k, v]) => `<div>${k}</div><div>${k === 'Listing' ? v : e(v)}</div>`).join('')}
+${!x.agent && !x.phone && !x.email ? '<div>Agent</div><div>________________________ &nbsp; Phone ______________ &nbsp; Email ______________</div>' : ''}</div></div>`).join('')}` : '<h2>The deals</h2><p class="muted">No deal pack found for this task. Write the details here:</p><div class="lines"></div>'}
+${questions.length ? `<h2>Ask the agent</h2><table><tr><th style="width:38%">Question</th>${col}</tr>${questions.map((q) => `<tr><td>☐ ${e(q)}</td>${blanks}</tr>`).join('')}</table>` : ''}
+${history.length ? `<h2>What was said (latest messages)</h2><div class="chat">${history.slice(-14).map((m) => `<div class="${m.fromMe ? 'me' : 'them'}">${e(String(m.text).slice(0, 400))}</div>`).join('')}</div>` : ''}
+${draft ? `<h2>Reply to send them once done</h2><div class="box">${e(draft)}</div>` : ''}
+<h2>Notes</h2><div class="lines" style="height:110px"></div>
+</body></html>`;
+}
+/** A client's latest pack that has files. */
+function latestPack(L) {
+  return [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+}
+/** The pack a task is about: the one whose deals (area, postcode, title, address) match the task's words best; else the latest. */
+function packForTask(t) {
+  const L = leads[t.chatId];
+  const packs = (L?.packs ?? []).filter((p) => p.files?.full || p.files?.client);
+  if (!packs.length) return null;
+  const words = (x) => new Set(String(x || '').toLowerCase().match(/[a-z]{4,}|[a-z]{1,2}\d{1,2}[a-z]?/g) || []);
+  const want = words(`${t.text} ${Object.values(t.notes || {}).join(' ')}`);
+  ['deal', 'deals', 'agent', 'agents', 'check', 'with', 'from', 'that', 'this', 'they', 'them', 'have', 'shop', 'shops', 'property', 'properties', 'photos', 'extra', 'ask'].forEach((w) => want.delete(w));
+  let best = null, bestScore = 0;
+  packs.forEach((p, i) => {
+    const have = words([...(p.deals || []).map((d) => `${d.area} ${d.title} ${d.address || ''}`), ...(p.addresses || [])].join(' '));
+    const score = [...want].filter((w) => have.has(w)).length + i * 0.001;
+    if (score > bestScore) [best, bestScore] = [p, score];
+  });
+  return bestScore >= 1 ? best : packs.at(-1);
+}
 /** Each deal in a client's latest pack: its area and (from the full details) its address. */
-function packDealInfo(chatId) {
+function packDealInfo(chatId, pk) {
   const L = leads[chatId];
-  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  const pack = pk || latestPack(L);
   const out = (pack?.deals || []).map((d) => ({ area: d.area || '', title: d.title || '', url: d.url || '' }));
   const full = pack?.files?.full && path.join(paths.packsDir, pack.files.full);
   if (full && fs.existsSync(full)) {
@@ -2976,16 +3040,16 @@ function packDealInfo(chatId) {
   return out;
 }
 /** A client's pack photos, with agent logos and watermarks blurred (pre-NDA safe). */
-async function safePackPhotos(chatId) {
-  const groups = packPhotos(chatId);
+async function safePackPhotos(chatId, pk) {
+  const groups = packPhotos(chatId, pk);
   if (!groups) return null;
   const out = [];
   for (const g of groups) out.push(await photoCleaner.cleanAll(g));
   return out;
 }
-function packPhotos(chatId) {
+function packPhotos(chatId, pk) {
   const L = leads[chatId];
-  const pack = [...(L?.packs ?? [])].reverse().find((p) => p.files?.full || p.files?.client);
+  const pack = pk || latestPack(L);
   if (!pack) return null;
   const file = [pack.files.full, pack.files.client].find((f) => f && /\.html$/.test(f) && fs.existsSync(path.join(paths.packsDir, f)));
   if (!file) return null;
@@ -3714,16 +3778,46 @@ const dashboardApi = {
     const t = tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'That task has gone.');
     // Each part has a time limit, so Open always shows something even if one part is slow or fails.
-    const info = (await within(20_000, packDealInfoFull(t.chatId), [])) || [];
-    const agents = t.kind === 'agents' ? (await within(30_000, packAgents(t.chatId), [])) || [] : [];
-    const allPhotos = (await within(20_000, safePackPhotos(t.chatId), [])) || [];
+    const pk = packForTask(t);
+    const info = (await within(20_000, packDealInfoFull(t.chatId, pk), [])) || [];
+    const agents = t.kind === 'agents' ? (await within(30_000, packAgents(t.chatId, pk), [])) || [] : [];
+    const allPhotos = (await within(20_000, safePackPhotos(t.chatId, pk), [])) || [];
     const groups = (t.kind === 'agents' ? info.map((_, i) => allPhotos[i] || []) : allPhotos).map((photos, i) => {
       const d = info[i] || {};
       return { deal: i + 1, notes: t.notes?.[i + 1] || '', done: !!t.called?.[i + 1], agent: agents[i] || null, address: d.address || '', area: d.area || '', title: d.title || '', url: d.url || '', label: `Deal ${i + 1}${/address/i.test(t.text) && d.address ? ` · ${d.address}` : d.area ? ` · ${d.area}` : ''}`, photos };
     }).filter((g) => g.photos.length || t.kind === 'agents');
     const history = (await within(15_000, channelHistory(t.chatId, 15), [])) || [];
     const draft = (await within(30_000, writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history, instruction: `You're now doing what you said: ${t.text}. One short line to go with it (the files follow). No new promises.` }), null)) || '';
-    return { task: t, groups, draft, questions: t.kind === 'agents' ? AGENT_QUESTIONS : [] };
+    return { task: t, groups, draft, questions: t.kind === 'agents' ? taskQuestions(t, pk) : [] };
+  },
+  /** One task as a PDF (or HTML if there's no browser) with everything needed to do it, saved with the packs. */
+  async taskPdf(id) {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    const L = leads[t.chatId] || {};
+    const pk = packForTask(t);
+    const info = (await within(20_000, packDealInfoFull(t.chatId, pk), [])) || [];
+    const agents = info.length ? (await within(45_000, packAgents(t.chatId, pk), [])) || [] : [];
+    const history = (await within(15_000, channelHistory(t.chatId, 20), [])) || [];
+    const draft = (await within(30_000, writeAsOwner({ config, styleGuide: style.guide, contactName: t.name, history, instruction: `You've now done this: ${t.text}. Write the short reply to send them with what you found, using [blanks] for the answers you don't have yet. No new promises.` }), null)) || '';
+    const html = taskSheetHtml({ t, L, pack: pk, info, agents, history, draft, questions: taskQuestions(t, pk) });
+    const base = `task-${String(t.name || 'client').replace(/[^\w]+/g, '-').slice(0, 40)}-${t.id}`;
+    const nice = `${t.name || 'Client'} - task - ${new Date().toISOString().slice(0, 10)}`;
+    fs.mkdirSync(paths.packsDir, { recursive: true });
+    if (client.pupBrowser?.connected) {
+      const page = await client.pupBrowser.newPage();
+      try {
+        await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
+        fs.writeFileSync(path.join(paths.packsDir, `${base}.pdf`), await page.pdf({ format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '12mm', right: '12mm' } }));
+        return { ok: true, file: `${base}.pdf`, name: `${nice}.pdf` };
+      } catch (err) {
+        log.warn('Task PDF failed, saving HTML instead:', err.message);
+      } finally {
+        await page.close().catch(() => {});
+      }
+    }
+    fs.writeFileSync(path.join(paths.packsDir, `${base}.html`), html);
+    return { ok: true, file: `${base}.html`, name: `${nice}.html`, note: 'Saved as a web page (no browser running for a PDF). Open it and press Cmd+P to save as PDF.' };
   },
   /** Do a task: send the message, each property's photos with its label, and any files you added. */
   async taskSend(id, body) {

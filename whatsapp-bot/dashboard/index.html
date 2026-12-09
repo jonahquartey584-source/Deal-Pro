@@ -1152,13 +1152,13 @@ function renderTasks() {
   if (sel && !sel.matches(':focus')) sel.innerHTML = (S?.clients || []).map((c) => `<option value="${esc(c.chatId)}">${esc(c.name)}</option>`).join('');
   if (openTask && !list.some((t) => t.id === openTask.id)) openTask = null;
   if (openTask) return; // don't redraw while you're working on one
-  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span>${taskFrom(t)}<div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
+  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span>${taskFrom(t)}<div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-pdf="${esc(t.id)}">⬇ PDF</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
     : '<div class="panel"><div class="empty">Nothing to do. When the bot tells a client you\'ll send them something, it shows up here with what you need.</div></div>';
 }
 // Where the client is from: WhatsApp or LinkedIn, their number, where they are in the pipeline and what they want.
 function taskFrom(t) {
   const c = (S?.clients || []).find((x) => x.chatId === t.chatId);
-  const num = c?.number || (/@c\.us$/.test(t.chatId || '') ? t.chatId.replace(/@.*/, '') : '');
+  const num = /@c\.us$/.test(t.chatId || '') ? t.chatId.replace(/@.*/, '') : /^\d{10,13}$/.test(String(c?.number || '')) ? c.number : '';
   const stage = c && (STAGES.find(([id]) => id === c.stage) || [])[1];
   const wants = c ? [c.details?.strategy, c.details?.areas, c.details?.budget].filter(Boolean).join(' · ') : '';
   return `<div class="small muted" style="margin:3px 0 4px">${chTag(t.chatId)}${num ? ` +${esc(num)}` : ''}${stage ? ` · ${esc(stage)}` : c ? '' : ' · not in the pipeline'}${wants ? ` · ${esc(wants)}` : ''}${c ? ` · <a href="#" data-preview="${esc(c.chatId)}">See client and chat</a>` : ''}</div>`;
@@ -1226,6 +1226,18 @@ $('#taskList').addEventListener('change', async (e) => {
 $('#taskList').addEventListener('click', async (e) => {
   const o = e.target.closest('[data-task-open]'), d = e.target.closest('[data-task-done]');
   if (o) { if (openTask) { openTask = null; renderTasks(); } return openTaskTools(o.dataset.taskOpen); }
+  const pdf = e.target.closest('[data-task-pdf]');
+  if (pdf) {
+    const was = pdf.textContent; pdf.disabled = true; pdf.textContent = 'Making PDF…';
+    try {
+      const r = await api('/api/tasks/pdf', { id: pdf.dataset.taskPdf });
+      const a = document.createElement('a');
+      a.href = `/packs/${encodeURIComponent(r.file)}?download=1&name=${encodeURIComponent(r.name)}`;
+      document.body.appendChild(a); a.click(); a.remove();
+      toast(r.note || 'PDF downloaded');
+    } catch (err) { toast(err.message); }
+    pdf.disabled = false; pdf.textContent = was; return;
+  }
   if (d) { try { await api('/api/tasks/done', { id: d.dataset.taskDone }); openTask = null; toast('Done'); refresh(); } catch (err) { toast(err.message); } return; }
   if (e.target.closest('[data-task-cancel]')) { openTask = null; renderTasks(); return; }
   const em = e.target.closest('[data-email]');
