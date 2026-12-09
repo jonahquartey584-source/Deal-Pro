@@ -697,7 +697,7 @@ const CONTROL_SCHEMA = {
         properties: {
           type: {
             type: 'string',
-            enum: ['pause', 'resume', 'catch_up', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'add_task', 'delete_sent', 'email_agents', 'send_email', 'relearn', 'digest', 'status', 'set_name'],
+            enum: ['pause', 'resume', 'catch_up', 'follow_through', 'answer_chat', 'send_full_details', 'send_attached_photos', 'send_property_photos', 'remember', 'forget', 'include', 'exclude', 'block', 'unblock', 'approve', 'skip', 'reply_alert', 'done', 'message_person', 'search_deals', 'set_stage', 'voice_note', 'drive_folder', 'add_task', 'delete_sent', 'email_agents', 'send_email', 'relearn', 'digest', 'status', 'set_name'],
           },
           n: { type: 'integer', description: 'Alert / draft number, for approve, skip, reply_alert, done. 0 if not needed.' },
           person: { type: 'string', description: 'Name or number of the person, for include, exclude, block, unblock, message_person, search_deals. Empty if not needed.' },
@@ -730,6 +730,7 @@ What the actions do:
 - forget: stop following a saved rule or fact; text = words from it.
 - To answer whether deals are "direct to landlord": use where each deal is listed (shown in the state). openrent.co.uk listings are always direct from the landlord; spareroom.co.uk is often a landlord (check the listing); Rightmove, Zoopla, OnTheMarket and agents' own sites are through an agent. Say which is which, and that the listing link confirms it. To tell a client, use message_person.
 - send_full_details: after a client has signed the NDA, send them the full details (addresses, listings, evidence) of their latest deal pack ("send Mei the full details"). n = pack number if they name one, else 0.
+- follow_through: "go through my previous chats / clients and do the tasks", "chase the agents", "send out the emails" — read every client chat, start searches for anyone waiting on deals, email and enquire with agents for anything only they can answer (photos, postcode, landlord, availability…), add everything else to Your tasks. Never messages clients. n = how many days back to look if they say (e.g. "last 3 months" = 90), else 0.
 - catch_up: "run messages" — go back through every chat and answer anything that hasn't been answered (missed, unread, marked unread, archived, while paused or off).
 - include / exclude / block / unblock: let the bot reply to a person again / never auto-reply to them (their messages come to the group) / ignore them completely / undo block. "person" = their name or number.
 - approve (send draft N as written), skip (send nothing for alert N), reply_alert (send "text" to the person in alert N), done (owner has dealt with alert N, bot carries on in that chat).

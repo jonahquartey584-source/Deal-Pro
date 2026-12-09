@@ -1450,16 +1450,18 @@ let followRunning = false;
 let followReport = null;
 /** Bump when the "who's waiting" rules change, so every chat is looked at again once. */
 const FOLLOW_V = 2;
-async function followThrough(reason = 'every 30 minutes', { force = false } = {}) {
+async function followThrough(reason = 'every 30 minutes', { force = false, days = 0 } = {}) {
   if (followRunning || !config.broker?.enabled || config.mode === 'off') return followReport;
   followRunning = true;
   const report = { at: new Date().toISOString(), reason, checked: 0, searching: [], needsYou: [], notReady: [], upToDate: 0 };
   try {
-    const recentCutoff = Date.now() - (config.broker?.followUpDays ?? 21) * 86_400_000;
+    const lookBack = days > 0 ? Math.min(days, 730) : config.broker?.followUpDays ?? 21;
+    const recentCutoff = Date.now() - lookBack * 86_400_000;
     const active = Object.entries(leads)
       .filter(([, L]) => !L.supplier && Date.parse(L.last?.at || L.updatedAt || 0) > recentCutoff)
       .sort(([, a], [, b]) => Date.parse(b.last?.at || b.updatedAt || 0) - Date.parse(a.last?.at || a.updatedAt || 0))
-      .slice(0, 40);
+      .slice(0, days > 21 ? 200 : 40);
+    report.lookBack = lookBack;
     for (const [chatId, L] of active) {
       if (L.stage === 'searching' || queuedSearches.has(chatId)) continue; // already on it
       const li = channelOf(chatId) === 'linkedin';
@@ -2867,6 +2869,7 @@ function localIntent(raw) {
   if (/^(pause|stop|stop replying|pause the bot|turn off|off)$/.test(t)) return { actions: [act('pause')], reply: '⏸ Paused. Nothing goes out automatically until you say "resume".' };
   if (/^(resume|unpause|back on|start|start replying|turn on|on|carry on)$/.test(t)) return { actions: [act('resume')], reply: '▶️ Back on, and catching up on anything missed.' };
   if (/^(run messages|catch ?up|reply to (everyone|everything)( you missed)?|missed messages|check messages)$/.test(t)) return { actions: [act('catch_up')], reply: '' };
+  if (/^(do (the|my|all the) tasks|go through (my |the )?(previous |old |past )?(chats|clients|client chats)|chase (the |all the )?agents|send (out )?(the )?(emails|enquiries))$/.test(t)) return { actions: [act('follow_through')], reply: '' };
   if (/^(status|how are things|who'?s waiting( on me)?|who is waiting( on me)?|what needs me|what'?s waiting|anything waiting)$/.test(t)) return { actions: [], reply: statusText() };
   if ((m = t.match(/^(?:approve|send|ok|yes)\s+(?:draft\s+)?#?(\d+)$/))) return { actions: [act('approve', { n: Number(m[1]) })], reply: '' };
   if ((m = t.match(/^skip\s+(?:draft\s+|alert\s+)?#?(\d+)$/))) return { actions: [act('skip', { n: Number(m[1]) })], reply: '' };
@@ -3353,6 +3356,15 @@ async function runAction(a, ctx = {}) {
       const who = await findChat(a.person);
       if (!who || !leads[who.chatId]) throw new Error(`${a.person || 'They'} isn't in the pipeline.`);
       return sendFullPack(who.chatId, a.n || 0);
+    }
+    case 'follow_through': {
+      if (followRunning) return 'already going through your clients: give it a few minutes';
+      const days = a.n > 0 ? a.n : 60;
+      followThrough('you asked in Qp Homebase', { force: true, days }).then(
+        (r) => tellMe(`✅ Went through ${r.checked + r.upToDate} client chat${r.checked + r.upToDate === 1 ? '' : 's'} from the last ${r.lookBack} days.\n${r.searching.length ? `🔎 Searching for: ${r.searching.join(', ')}\n` : ''}${r.needsYou.length ? `⏳ Waiting on you or the agent:\n${r.needsYou.map((x) => `• ${x}`).join('\n')}\n` : ''}${r.notReady.length ? `❓ Need details first: ${r.notReady.join('; ')}\n` : ''}${!r.searching.length && !r.needsYou.length && !r.notReady.length ? 'Nobody is waiting on anything.' : 'Emails and enquiries sent are in the Activity log; the rest is in Your tasks.'}`).catch(() => {}),
+        (err) => tellMe(`❌ Going through your clients failed: ${err.message}`).catch(() => {}),
+      );
+      return `going through your client chats from the last ${days} days now: searching for anyone waiting on deals, emailing / enquiring with agents for anything only they can answer, and adding the rest to Your tasks. I'll message you when it's done (a few minutes)`;
     }
     case 'catch_up': {
       if (waStatus !== 'ready') throw new Error("WhatsApp isn't connected right now, so I can't go through messages yet. Link it on the Overview first.");
@@ -4026,10 +4038,10 @@ const dashboardApi = {
     return { log: chatLog.slice(-60) };
   },
   /** Who's waiting on you: go through every active client now (deals → search; the rest → a task for you). */
-  async followThrough() {
+  async followThrough(days) {
     if (!config.broker?.enabled) throw new HttpError(409, 'The deal search is turned off in the settings (broker.enabled).');
     if (followRunning) throw new HttpError(409, 'Already going through your clients: give it a minute.');
-    return await followThrough('you asked', { force: true });
+    return await followThrough('you asked', { force: true, days: Number(days) || 0 });
   },
   async linkedinShow() {
     await linkedin.showWindow();

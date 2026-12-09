@@ -206,7 +206,7 @@
     <div class="row" style="margin-bottom:12px">
       <h1 class="page" style="margin:0">Clients &amp; pipeline</h1>
       <div class="spacer"></div>
-      <input id="clientFilter" placeholder="Search clients…" style="max-width:240px"><button class="btn small" id="followBtn" title="Reads every active client's chat: anyone waiting on deals gets a search now; anyone waiting on the full pack, photos or paperwork becomes a task for you. It also runs by itself every 30 minutes.">⏳ Who's waiting?</button>
+      <input id="clientFilter" placeholder="Search clients…" style="max-width:240px"><select id="followDays" title="How far back to look" style="width:auto"><option value="21">last 3 weeks</option><option value="60">last 2 months</option><option value="180">last 6 months</option><option value="365">last year</option></select><button class="btn small" id="followBtn" title="Reads every active client's chat: anyone waiting on deals gets a search now; anyone waiting on the full pack, photos or paperwork becomes a task for you. It also runs by itself every 30 minutes.">⏳ Who's waiting?</button>
       <button class="btn primary" id="newClient">+ Log a client</button>
     </div>
     <div class="kanban" id="kanban"></div>
@@ -541,9 +541,9 @@ $('#runMsgsTop').addEventListener('click', runMessages);
 $('#followBtn').addEventListener('click', async () => {
   const btn = $('#followBtn'); btn.disabled = true; btn.textContent = 'Reading their chats…';
   try {
-    const r = await api('/api/follow-through', {});
+    const r = await api('/api/follow-through', { days: Number($('#followDays').value) });
     const parts = [r.searching.length ? `Searching now for ${r.searching.join(', ')}` : '', r.needsYou.length ? `${r.needsYou.length} waiting on you (added to Your tasks)` : '', r.notReady.length ? `${r.notReady.length} need more details first` : ''].filter(Boolean);
-    toast(parts.length ? parts.join(' · ') : `Checked ${r.checked} clients: nobody is waiting on deals or a pack.`);
+    toast(parts.length ? `${parts.join(' · ')}. Emails and enquiries sent are in the Activity log.` : `Checked ${r.checked} clients: nobody is waiting on anything.`);
     refresh();
   } catch (err) { toast(err.message); }
   btn.disabled = false; btn.textContent = "⏳ Who's waiting?";
