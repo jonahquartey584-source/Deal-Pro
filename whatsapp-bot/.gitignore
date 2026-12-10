@@ -41,3 +41,5 @@ photo-checks*/
 sent-ids*.json
 .wa-host*.lock
 .enquiry-browser*/
+.site-accounts*.json
+.inbox-state*.json

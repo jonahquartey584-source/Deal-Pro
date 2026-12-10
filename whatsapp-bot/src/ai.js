@@ -231,6 +231,26 @@ For a select, give one of its options exactly. If asked their position, pick inv
   const r = await ask({ config, system: 'You fill in web forms accurately.', prompt, schema, maxTokens: 500, tier: 'light' });
   return r?.values || [];
 }
+/** Which of the questions the bot asked agents an email in the inbox answers. */
+export async function matchAgentReply({ config, mail, asks }) {
+  const schema = {
+    type: 'object',
+    properties: {
+      match: { type: 'integer', description: 'The number of the question this email answers, or -1 if it is not a reply about any of them' },
+      answer: { type: 'string', description: 'What the agent said, as short plain facts (licence, availability, rent, consent, postcode…), else ""' },
+    },
+    required: ['match', 'answer'],
+    additionalProperties: false,
+  };
+  const prompt = `EMAIL from ${mail.fromName} <${mail.from}>, subject "${mail.subject}":
+${String(mail.text).split(/\nOn .{5,80}wrote:|\n-{2,} ?Original/)[0].slice(0, 3000)}
+
+QUESTIONS THE OWNER SENT TO AGENTS:
+${asks.map((a, i) => `${i}: to ${a.agent || a.to || a.site} about ${a.address || a.title} (sent ${a.at.slice(0, 10)}): ${a.question}`).join('\n')}
+
+Is this email an agent, landlord or seller replying to one of them (same property, address, agent, or it quotes the question)? Automated notices, newsletters and portal alerts about other properties = -1.`;
+  return ask({ config, system: 'You match estate agents\' email replies to the questions they answer.', prompt, schema, maxTokens: 800, tier: 'light' });
+}
 /** How the bot can do one of your tasks itself. */
 const TASK_PLAN_SCHEMA = {
   type: 'object',
@@ -244,12 +264,13 @@ const TASK_PLAN_SCHEMA = {
     dealHint: { type: 'string', description: 'Words that identify the pack or properties (area, postcode, road, type), else ""' },
     question: { type: 'string', description: 'For contact_agents: exactly what to ask each agent, as plain questions, else ""' },
     why: { type: 'string', description: 'For manual: what the owner has to do and why the bot cannot, in one short sentence. Else ""' },
+    cleared: { type: 'boolean', description: 'For send_full_pack / send_photos: true only if the chat shows the client signed the NDA / agreement, or the owner already told them it is being sent (e.g. "I will send the full pack now"). Else false.' },
   },
-  required: ['action', 'deals', 'dealHint', 'question', 'why'],
+  required: ['action', 'deals', 'dealHint', 'question', 'why', 'cleared'],
   additionalProperties: false,
 };
-export async function planTask({ config, task, client, packs = [] }) {
-  const prompt = `Task for ${config.ownerName}: "${task}"
+export async function planTask({ config, task, client, packs = [], history = [] }) {
+  const prompt = `${history.length ? `Their chat (latest last):\n${history.map((m) => `${m.fromMe ? 'OWNER' : 'CLIENT'}: ${String(m.text).slice(0, 300)}`).join('\n')}\n\n` : ''}Task for ${config.ownerName}: "${task}"
 Client: ${client.name}${client.details ? ` · criteria ${JSON.stringify(client.details)}` : ''}
 Deal packs sent to them: ${packs.length ? packs.map((p, i) => `#${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${(p.deals || []).map((d, j) => `${j + 1}) ${d.title} ${d.area || ''}`).join('; ')}`).join(' | ') : 'none'}
 How can the bot do this task itself?`;

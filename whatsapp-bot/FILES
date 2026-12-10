@@ -47,4 +47,5 @@ test/drive.test.js
 src/photos.js
 src/email.js
 src/enquiry.js
+src/inbox.js
 src/dealpro.js

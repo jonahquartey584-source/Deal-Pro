@@ -13,7 +13,8 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental, wantsToRent } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
-import { planTask, chooseEnquiryStep, answerFormFields } from './src/ai.js';
+import { planTask, chooseEnquiryStep, answerFormFields, matchAgentReply } from './src/ai.js';
+import { createInbox } from './src/inbox.js';
 import { findWatermarks, readDealAddresses, readAgentContact, writeAgentEmail, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createEnquirer } from './src/enquiry.js';
@@ -1559,7 +1560,14 @@ async function followThrough(reason = 'every 30 minutes', { force = false, days 
   if (report.searching.length || report.needsYou.length || report.notReady.length) activity.log('system', `Who's waiting: ${report.searching.length} searching, ${report.needsYou.length} need you, ${report.notReady.length} missing details (checked ${report.checked})`);
   return report;
 }
-setInterval(() => followThrough().catch(() => {}), (config.broker?.followUpMinutes ?? 30) * 60_000).unref();
+setInterval(
+  () =>
+    followThrough()
+      .then(() => (config.tasks?.auto !== false && !taskRunAll ? dashboardApi.taskDoAll({ auto: true }) : null))
+      .then((d) => d && (d.done.length || d.needsOk.length) && tellMe(`🤖 Worked through your tasks:${d.done.length ? `\n${d.done.map((x) => `✅ ${x}`).join('\n')}` : ''}${d.needsOk.length ? `\n${d.needsOk.map((x) => `👍 ${x}`).join('\n')}\n(Press Do it on the dashboard to send those.)` : ''}`))
+      .catch(() => {}),
+  (config.broker?.followUpMinutes ?? 30) * 60_000,
+).unref();
 setTimeout(() => followThrough('start').catch(() => {}), 4 * 60_000).unref();
 
 // ---------- Deal Pro prospects ----------
@@ -2303,7 +2311,7 @@ async function draftAgentEmail(chatId, deal, extra = '', pk = null, { needEmail 
   const signature = [config.ownerName, config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), config.email?.signature || ''].filter(Boolean).join('\n');
   const e = await writeAgentEmail({ config, property: { address: d.address || d.area, title: d.title, price, url: d.url, ref, strategy: pack?.deals?.[deal - 1]?.strategy || '' }, client: { strategy: L.details?.strategy || '', budget: L.details?.budget || '', finance: L.details?.finance || '', notes: `${L.details?.notes || ''} ${notes}`.trim() }, extra, signature });
   if (!e?.subject || !e?.body) throw new Error("The AI didn't write the email, so nothing was sent. Try again in a minute.");
-  return { to: d.email || '', subject: e.subject, body: e.body, deal, address: d.address || d.area, agent: d.agent, url: d.url || '', phone: d.phone || '' };
+  return { to: d.email || '', subject: e.subject, body: e.body, deal, address: d.address || d.area, agent: d.agent, url: d.url || '', phone: d.phone || '', title: d.title || '', question: extra };
 }
 // ---------- Enquiries on agents' websites ----------
 const enquirer = createEnquirer({
@@ -2312,6 +2320,8 @@ const enquirer = createEnquirer({
   log,
   choose: (x) => chooseEnquiryStep({ config, ...x }),
   answer: (x) => answerFormFields({ config, ...x }),
+  accountsFile: path.join(here, `.site-accounts${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`),
+  waitForEmail: (x) => waitForSiteEmail(x),
   me: () => ({ name: config.ownerName || '', email: email.address() || config.enquiries?.email || '', phone: config.enquiries?.phone || config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), company: config.enquiries?.company || '' }),
 });
 const enquiriesOn = () => config.enquiries?.enabled !== false;
@@ -2326,6 +2336,7 @@ async function contactAgent(chatId, n, question, pk) {
   if (enquiriesOn() && m.url) {
     const r = await within(150_000, enquirer.enquire({ url: m.url, message: m.body.trim(), label: `${leads[chatId]?.name || ''} deal ${n}` }), { ok: false, message: 'the website took too long' });
     if (r.ok) {
+      recordAsk(chatId, { via: 'site', site: r.site || '', agent: m.agent, deal: n, address: m.address, title: m.title, question: question || m.subject, url: m.url });
       done.push(`an enquiry on the listing for deal ${n}`);
       activity.log('client', `🌐 Enquired on the listing for deal ${n} (${m.address}) for ${leads[chatId]?.name || ''}${r.proof ? ` · screenshot: /packs/${path.basename(r.proof)}` : ''}`, { chatId });
       noteOnTask(chatId, n, `Enquiry sent on the listing ${new Date().toLocaleDateString('en-GB')}`);
@@ -2348,7 +2359,8 @@ async function contactAgent(chatId, n, question, pk) {
 async function doTask(t, { sendToClient = false } = {}) {
   const L = leads[t.chatId];
   if (!L) return { ok: false, message: `${t.name} isn't in the pipeline, so there's nothing for me to work from.` };
-  const plan = t.plan || (await within(60_000, planTask({ config, task: t.text, client: { name: L.name, details: L.details }, packs: L.packs || [] }), null));
+  const history = t.plan ? [] : (await within(15_000, channelHistory(t.chatId, 25), [])) || [];
+  const plan = t.plan || (await within(60_000, planTask({ config, task: t.text, client: { name: L.name, details: L.details }, packs: L.packs || [], history }), null));
   if (!plan) return { ok: false, message: "The AI didn't answer: try again in a minute." };
   t.plan = plan;
   const pk = packForTask({ chatId: t.chatId, text: `${t.text} ${plan.dealHint}`, notes: t.notes });
@@ -2389,7 +2401,15 @@ async function doTask(t, { sendToClient = false } = {}) {
   }
   if (plan.action === 'send_full_pack' || plan.action === 'send_photos') {
     const what = plan.action === 'send_full_pack' ? 'the full details pack (with addresses, after NDA)' : 'the property photos from their pack';
-    if (!sendToClient) return { ok: false, needsOk: true, message: `This sends ${t.name} ${what}. OK to send?` };
+    // Sent on its own when the chat shows it's agreed (NDA signed, or you already said it's coming).
+    const auto = plan.cleared && config.tasks?.askBeforeClient !== true;
+    if (!sendToClient && !auto) {
+      if (!t.needsOkAt) {
+        t.needsOkAt = new Date().toISOString();
+        saveTasks();
+      }
+      return { ok: false, needsOk: true, message: `This sends ${t.name} ${what}, and the chat doesn't show their NDA is signed. OK to send?` };
+    }
     if (plan.action === 'send_full_pack') {
       const idx = pk ? L.packs.indexOf(pk) + 1 : 0;
       const msg = await sendFullPack(t.chatId, idx);
@@ -2407,6 +2427,110 @@ async function doTask(t, { sendToClient = false } = {}) {
   stamp(`Needs you: ${plan.why || 'the bot can\'t do this one'}`);
   return { ok: false, manual: true, message: `${t.name}: ${plan.why || "I can't do this one myself."}` };
 }
+/** Remember what was asked of which agent, so their reply can be matched and passed on. */
+function recordAsk(chatId, a) {
+  const L = leads[chatId];
+  if (!L) return;
+  L.agentAsks = [...(L.agentAsks || []), { id: `a${Date.now()}${Math.random().toString(36).slice(2, 5)}`, at: new Date().toISOString(), ...a }].slice(-40);
+  saveJson(paths.leads, leads);
+}
+// ---------- Agents' replies: read Gmail, pass the answers on to the client ----------
+const mailbox = createInbox({ getConfig: () => config, log });
+let inboxRunning = false;
+async function checkAgentReplies(reason = 'every 10 minutes') {
+  if (inboxRunning || !mailbox.ready() || config.mode === 'off') return { checked: 0, passedOn: [] };
+  inboxRunning = true;
+  const report = { checked: 0, passedOn: [] };
+  try {
+    const open = [];
+    for (const [chatId, L] of Object.entries(leads)) for (const a of L.agentAsks || []) if (!a.answeredAt && Date.now() - Date.parse(a.at) < 30 * 86_400_000) open.push({ ...a, chatId });
+    const state = loadJson(inboxStateFile, {});
+    const { emails, lastUid } = await mailbox.fetchNew({ sinceUid: state.lastUid || 0, days: 10 });
+    state.lastUid = Math.max(state.lastUid || 0, lastUid);
+    saveJson(inboxStateFile, state);
+    report.checked = emails.length;
+    if (!open.length) return report;
+    for (const mail of emails) {
+      // Straight replies to our emails first, then let the AI match the rest (e.g. replies to Rightmove enquiries).
+      const ids = [mail.inReplyTo, ...mail.references].filter(Boolean);
+      let ask = open.find((a) => a.messageId && ids.includes(a.messageId));
+      let answer = '';
+      const candidates = ask ? [ask] : open.filter((a) => !/no-?reply|newsletter|alerts?@|notifications?@/i.test(mail.from));
+      if (!candidates.length) continue;
+      const r = await within(60_000, matchAgentReply({ config, mail, asks: candidates }), null);
+      if (!r || r.match < 0 || !candidates[r.match]) continue;
+      ask = candidates[r.match];
+      answer = r.answer;
+      if (!answer) continue;
+      await passOnAnswer(ask, mail, answer).then(
+        (line) => report.passedOn.push(line),
+        (err) => tellMe(`⚠️ ${mail.fromName || mail.from} replied about ${ask.address || 'a property'} for ${leads[ask.chatId]?.name}, but I couldn't pass it on: ${err.message}\nThey said: ${clip(answer, 400)}`).catch(() => {}),
+      );
+      open.splice(open.indexOf(ask), 1);
+    }
+  } catch (err) {
+    activity.log('error', `Reading agents' replies failed: ${err.message}`);
+  } finally {
+    inboxRunning = false;
+  }
+  return report;
+}
+/**
+ * Wait (up to 3 minutes) for a site's "confirm your email" message in your Gmail and pull out the
+ * confirmation link or code, so the bot can finish creating an account by itself.
+ */
+async function waitForSiteEmail({ host, since }) {
+  if (!mailbox.ready()) return null;
+  const word = host.split('.').slice(-2, -1)[0] || host;
+  for (let i = 0; i < 18; i++) {
+    await new Promise((r) => setTimeout(r, 10_000));
+    const { emails } = await mailbox.fetchNew({ days: 1, max: 30 }).catch(() => ({ emails: [] }));
+    const mail = emails.reverse().find((m) => Date.parse(m.date) >= since - 120_000 && (m.from.includes(word) || new RegExp(word, 'i').test(m.subject)));
+    if (!mail) continue;
+    const all = [...(mail.links || []), ...(mail.text.match(/https?:\/\/[^\s<>"')\]]+/g) || [])];
+    const link = all.find((u) => /(verif|confirm|activat|validat|token|magic|sign-?in)/i.test(u) && !/unsubscribe|privacy|help/i.test(u)) || '';
+    const code = (mail.text.match(/\b(?:code|pin|otp)\b[^0-9]{0,40}(\d{4,8})\b/i) || mail.subject.match(/\b(\d{4,8})\b/) || [])[1] || '';
+    if (link || code) return { link, code };
+  }
+  return null;
+}
+const inboxStateFile = path.join(here, `.inbox-state${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`);
+/** Tell the client what the agent said (in your style; no full address or contacts before their NDA), with any photos. */
+async function passOnAnswer(ask, mail, answer) {
+  const L = leads[ask.chatId];
+  if (!L) throw new Error('they left the pipeline');
+  if (channelOf(ask.chatId) === 'whatsapp' && waStatus !== 'ready') throw new Error("WhatsApp isn't connected");
+  const history = (await within(15_000, channelHistory(ask.chatId, 20), [])) || [];
+  const text = await writeAsOwner({
+    config,
+    styleGuide: style.guide,
+    contactName: L.name,
+    history,
+    instruction: `You checked with the agent about ${ask.title || ask.address || 'the property'} (deal ${ask.deal}). Pass on what they said: ${answer}. Unless the chat shows they signed the NDA / sourcing agreement, leave out the full address, postcode, agent or landlord names and contact details, and say you'll share those once the agreement is signed. Short, no new promises.${mail.attachments.length ? ' Say the photos/documents they sent follow.' : ''}`,
+  });
+  if (!text) throw new Error("the AI didn't write the message");
+  await sendText(ask.chatId, text);
+  let files = 0;
+  for (const f of mail.attachments) {
+    await sendFileData(ask.chatId, `data:${f.contentType};base64,${f.data}`, '', f.filename, { deal: ask.deal }).then(() => files++, () => {});
+  }
+  const a = (L.agentAsks || []).find((x) => x.id === ask.id);
+  if (a) Object.assign(a, { answeredAt: new Date().toISOString(), answer });
+  saveJson(paths.leads, leads);
+  noteOnTask(ask.chatId, ask.deal, `Agent replied ${new Date().toLocaleDateString('en-GB')}: ${clip(answer, 200)} (passed on to ${L.name})`);
+  // The task is done once every deal it asked about has an answer.
+  const t = tasks.find((x) => x.chatId === ask.chatId && x.status === 'open' && x.waitingOnAgents);
+  if (t && Object.keys(t.contacted || {}).every((n) => (L.agentAsks || []).some((x) => String(x.deal) === String(n) && x.answeredAt))) {
+    Object.assign(t, { status: 'done', doneAt: new Date().toISOString() });
+    saveTasks();
+  }
+  const line = `${L.name}: ${mail.fromName || mail.from} answered about deal ${ask.deal} → passed on${files ? ` with ${files} file${files === 1 ? '' : 's'}` : ''}`;
+  activity.log('client', `📬 ${line}`, { chatId: ask.chatId });
+  await tellMe(`📬 *${mail.fromName || mail.from}* replied about ${ask.address || ask.title || `deal ${ask.deal}`} for *${L.name}*:\n${clip(answer, 500)}\n\nI've passed it on to ${L.name}${files ? ` with ${files} file${files === 1 ? '' : 's'}` : ''}.`).catch(() => {});
+  return line;
+}
+setInterval(() => checkAgentReplies().catch(() => {}), (config.email?.checkMinutes ?? 10) * 60_000).unref();
+setTimeout(() => checkAgentReplies('start').catch(() => {}), 6 * 60_000).unref();
 function noteOnTask(chatId, n, line) {
   const t = tasks.find((x) => x.chatId === chatId && x.kind === 'agents' && x.status === 'open');
   if (!t) return;
@@ -2414,7 +2538,8 @@ function noteOnTask(chatId, n, line) {
   saveTasks();
 }
 async function sendAgentEmail(chatId, m) {
-  await email.send({ to: m.to, subject: m.subject, text: m.body });
+  const messageId = await email.send({ to: m.to, subject: m.subject, text: m.body });
+  recordAsk(chatId, { via: 'email', to: m.to, agent: m.agent, deal: m.deal, address: m.address, title: m.title || '', question: m.question || m.subject, messageId });
   activity.log('client', `✉️ Emailed ${m.agent || m.to} about deal ${m.deal} (${m.address}) for ${leads[chatId]?.name || ''}: "${clip(m.subject, 80)}"`, { chatId });
   const t = tasks.find((x) => x.chatId === chatId && x.kind === 'agents' && x.status === 'open');
   if (t) {
@@ -4072,12 +4197,12 @@ const dashboardApi = {
     });
   },
   /** Do every open task the bot can do on its own (no messages to clients without your OK). */
-  async taskDoAll() {
+  async taskDoAll({ auto = false } = {}) {
     if (taskRunAll) throw new HttpError(409, 'Already working through your tasks.');
     taskRunAll = true;
     const out = { done: [], needsOk: [], manual: [], failed: [] };
     try {
-      for (const t of tasks.filter((x) => x.status === 'open')) {
+      for (const t of tasks.filter((x) => x.status === 'open' && !(auto && (x.waitingOnAgents || x.plan?.action === 'manual' || x.needsOkAt)))) {
         const r = await doTask(t).catch((err) => ({ ok: false, message: `${t.name}: ${err.message}` }));
         (r.ok ? out.done : r.needsOk ? out.needsOk : r.manual ? out.manual : out.failed).push(r.needsOk ? `${t.name}: ${r.message}` : r.message);
       }

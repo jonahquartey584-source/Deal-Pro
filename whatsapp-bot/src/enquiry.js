@@ -4,6 +4,7 @@
 // of the sent form as proof. A few a day at most, never more than one per property per day.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import puppeteer from 'puppeteer';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -123,7 +124,161 @@ export function setFieldsInPage(vals) {
   }
 }
 
-export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), choose = null, answer = null }) {
+/** What kind of sign-in / sign-up page this is (runs in the browser). */
+export function scanAuthPageInPage() {
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const lab = (el) => [el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent, el.placeholder, el.name, el.id, el.getAttribute('aria-label'), el.autocomplete].filter(Boolean).join(' ').toLowerCase();
+  const inputs = [...document.querySelectorAll('input')].filter(vis);
+  const text = document.body.innerText.slice(0, 3000);
+  return {
+    email: inputs.some((i) => (i.type === 'email' || /e-?mail|username|login/.test(lab(i))) && !i.value),
+    emailFilled: inputs.some((i) => i.type === 'email' || /e-?mail/.test(lab(i))),
+    passwords: inputs.filter((i) => i.type === 'password').length,
+    code: inputs.some((i) => /\b(code|otp|verification|one[- ]?time|pin)\b/.test(lab(i)) && i.type !== 'password'),
+    create: /(create (an |your )?(account|password)|register|sign ?up|join (now|free)|new to |set (a|your) password|choose a password)/i.test(text),
+    checkEmail: /(check your (email|inbox)|verify your email|confirm your email|we('ve| have) sent (you )?(an? )?(email|link|code))/i.test(text),
+    text: text.slice(0, 1200),
+  };
+}
+/** Fill a sign-in / sign-up step (runs in the browser): email, password(s), name, phone, code; tick required boxes; press the main button. */
+export function fillAuthInPage({ me, password, code }) {
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const lab = (el) => [el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent, el.closest('label')?.textContent, el.placeholder, el.name, el.id, el.getAttribute('aria-label'), el.autocomplete].filter(Boolean).join(' ').toLowerCase();
+  const set = (el, v) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new Event('blur', { bubbles: true }));
+  };
+  const [first, ...rest] = String(me.name || '').trim().split(/\s+/);
+  let filled = 0;
+  for (const el of [...document.querySelectorAll('input')].filter(vis)) {
+    const t = (el.type || 'text').toLowerCase();
+    const l = lab(el);
+    if (t === 'checkbox') {
+      const marketing = /(market|newsletter|offer|partner|third|news|updates|promot|similar)/.test(l);
+      if (!marketing && (el.required || /(terms|privacy|agree|accept|conditions)/.test(l)) && !el.checked) el.click();
+      if (marketing && el.checked) el.click();
+      continue;
+    }
+    if (['hidden', 'submit', 'button', 'radio', 'file', 'search'].includes(t) || el.value) continue;
+    const v = t === 'password' ? password : /\b(code|otp|verification|one[- ]?time|pin)\b/.test(l) ? code : t === 'email' || /e-?mail|username|login/.test(l) ? me.email : /first/.test(l) ? first : /(last|surname|family)/.test(l) ? rest.join(' ') : /(phone|mobile|tel)/.test(l) || t === 'tel' ? me.phone : /post ?code/.test(l) ? me.postcode : /name/.test(l) ? me.name : '';
+    if (v) {
+      set(el, v);
+      filled++;
+    }
+  }
+  const buttons = [...document.querySelectorAll('button, input[type=submit]')].filter(vis);
+  const btn = buttons.find((b) => /^(continue|next|sign in|log ?in|create (my |an )?account|register|sign up|join|submit|verify|confirm|save)$/i.test((b.textContent || b.value || '').trim())) || buttons.find((b) => b.type === 'submit');
+  if (btn) {
+    btn.removeAttribute('disabled');
+    btn.click();
+  }
+  return { filled, pressed: !!btn };
+}
+
+export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), choose = null, answer = null, accountsFile = '', waitForEmail = null }) {
+  const authPage = async () => {
+    const a = await page.evaluate(scanAuthPageInPage).catch(() => null);
+    return !!a && (a.passwords > 0 || a.code || (a.email && /(sign in|log ?in|create (an )?account|register)/i.test(a.text) && !(await page.$('textarea'))));
+  };
+  const accounts = () => {
+    try {
+      return JSON.parse(fs.readFileSync(accountsFile, 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  const saveAccount = (host, rec) => {
+    if (!accountsFile) return;
+    fs.writeFileSync(accountsFile, JSON.stringify({ ...accounts(), [host]: rec }, null, 2), { mode: 0o600 });
+    fs.chmodSync(accountsFile, 0o600);
+  };
+  const sitePassword = () => process.env.SITE_PASSWORD || '';
+  const newPassword = () => {
+    const pick = (set, n) => Array.from(crypto.randomBytes(n), (b) => set[b % set.length]).join('');
+    return pick('ABCDEFGHJKLMNPQRSTUVWXYZ', 3) + pick('abcdefghijkmnopqrstuvwxyz', 8) + pick('23456789', 3) + pick('!@#%*?', 2);
+  };
+  /**
+   * Get past a sign-in wall with your email: sign in with the password the bot saved for this site, or
+   * create an account (a strong password, saved only on this Mac) and confirm it from your Gmail.
+   */
+  async function autoAccount() {
+    const host = new URL(page.url()).hostname.replace(/^www\./, '').split('.').slice(-3).join('.');
+    const who = me();
+    if (!who.email) return { ok: false, message: `${host} wants you signed in, and I don't know your email address (set email.address in the settings)` };
+    const started = Date.now();
+    let creating = false;
+    for (let step = 0; step < 10; step++) {
+      const st = await page.evaluate(scanAuthPageInPage).catch(() => null);
+      if (!st) break;
+      if (!isLogin(page.url()) && !st.passwords && !st.code && !st.checkEmail && !(st.email && /(sign in|log ?in)/i.test(st.text))) {
+        log.log?.(`Signed in to ${host}`);
+        return { ok: true };
+      }
+      if (st.checkEmail || st.code) {
+        if (!waitForEmail) return { ok: false, message: `${host} sent a confirmation to your email, but I can't read your Gmail` };
+        const got = await waitForEmail({ host, since: started });
+        if (!got) return { ok: false, message: `${host} sent a confirmation email that didn't arrive within 3 minutes` };
+        if (st.code && got.code) await page.evaluate(fillAuthInPage, { me: who, password: '', code: got.code });
+        else if (got.link) await page.goto(got.link, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+        else return { ok: false, message: `couldn't find the confirmation link or code in ${host}'s email` };
+        await sleep(4000);
+        continue;
+      }
+      const saved = accounts()[host];
+      const own = sitePassword();
+      if (st.passwords) {
+        if (!saved && !own && !creating && st.passwords === 1 && /(sign in|log ?in)/i.test(st.text)) {
+          // A sign-in form for an account we don't have the password to: look for "create account / register".
+          const options = await page.evaluate(listOptionsInPage).catch(() => []);
+          const o = options.find((x) => /(create (an )?account|register|sign ?up|join)/i.test(x.text));
+          if (!o) return { ok: false, message: `${host} already has an account for ${who.email}, and I don't have its password: sign in once in the bot's browser (Diagnostics → Sign in to Rightmove) and I'll use it from then on` };
+          await page.evaluate((i) => document.querySelector(`[data-bot-opt="${i}"]`)?.click(), o.i);
+          creating = true;
+          await sleep(3000);
+          continue;
+        }
+        // Your own password (SITE_PASSWORD) first, then one the bot saved for this site, else a new strong one.
+        const password = own || saved?.password || newPassword();
+        if (!own && !saved) {
+          saveAccount(host, { email: who.email, password, createdAt: new Date().toISOString() });
+          creating = true;
+        }
+        await page.evaluate(fillAuthInPage, { me: who, password, code: '' });
+        await sleep(4500);
+        const after = await page.evaluate(scanAuthPageInPage).catch(() => null);
+        if (after?.passwords && /(incorrect|wrong|invalid|doesn'?t match|try again|not recognised|no account)/i.test(after.text)) {
+          if (own && !creating && after.passwords === 1) {
+            // No account here yet with your email: make one with the same email and password.
+            const options = await page.evaluate(listOptionsInPage).catch(() => []);
+            const o = options.find((x) => /(create (an )?account|register|sign ?up|join)/i.test(x.text));
+            if (o) {
+              await page.evaluate((i) => document.querySelector(`[data-bot-opt="${i}"]`)?.click(), o.i);
+              creating = true;
+              await sleep(3000);
+              continue;
+            }
+          }
+          return { ok: false, message: `${host} didn't accept the sign-in for ${who.email}: sign in once in the bot's browser and I'll use it from then on` };
+        }
+        continue;
+      }
+      if (st.email) {
+        await page.evaluate(fillAuthInPage, { me: who, password: '', code: '' });
+        await sleep(3500);
+        continue;
+      }
+      break;
+    }
+    return { ok: false, message: `couldn't get past ${host}'s sign-in page (it may want a CAPTCHA): sign in once in the bot's browser` };
+  }
   const hasForm = async () => !!(await page.evaluate(() => [...document.querySelectorAll('textarea')].some((t) => t.getBoundingClientRect().width > 0)).catch(() => false));
   let browser = null;
   let page = null;
@@ -168,6 +323,16 @@ export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), 
       await front(true);
       await page.goto(LOGIN, { waitUntil: 'domcontentloaded', timeout: 60_000 });
       signedIn = null;
+      if (me().email && sitePassword()) {
+        await sleep(2500);
+        const a = await autoAccount().catch((err) => ({ ok: false, message: err.message }));
+        if (a.ok) {
+          signedIn = true;
+          await front(false);
+          return `Signed in to Rightmove as ${me().email}.`;
+        }
+        return `Tried to sign in with ${me().email} and SITE_PASSWORD but: ${a.message}. Finish it in the Chrome window, then press "Check sign-in".`;
+      }
       return 'A Chrome window has opened on Rightmove. Sign in there (or create a free account with your work email), then press "Check sign-in".';
     });
 
@@ -201,9 +366,11 @@ export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), 
       if (id) target = `https://www.rightmove.co.uk/property-for-sale/contactBranch.html?propertyId=${id}`;
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 });
       await sleep(2500);
-      if (isLogin(page.url())) {
-        signedIn = false;
-        return { ok: false, needsSignIn: true, message: /rightmove/.test(target) ? 'the bot\'s browser isn\'t signed in to Rightmove (Diagnostics → Sign in to Rightmove)' : 'this site wants you signed in first' };
+      if (isLogin(page.url()) || (await authPage())) {
+        const a = await autoAccount();
+        if (!a.ok) return { ok: false, needsSignIn: true, message: a.message };
+        await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+        await sleep(2500);
       }
       // No form yet: let the AI read the page and pick the link or button that leads to one (the listing's
       // "Email agent", the agency's own website, its Contact page…), a few steps at most.
@@ -219,7 +386,10 @@ export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), 
         }).catch(() => false);
         if (obvious) {
           await sleep(3500);
-          if (isLogin(page.url())) return { ok: false, needsSignIn: true, message: `${new URL(page.url()).hostname.replace(/^www\./, '')} wants you signed in first` };
+          if (isLogin(page.url()) || (await authPage())) {
+            const a = await autoAccount();
+            if (!a.ok) return { ok: false, needsSignIn: true, message: a.message };
+          }
           continue;
         }
         const options = await page.evaluate(listOptionsInPage).catch(() => []);
@@ -239,7 +409,10 @@ export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), 
         // A link that opened a new tab: carry on there.
         const pages = await browser.pages();
         if (pages.length > tabs) page = pages.at(-1);
-        if (isLogin(page.url())) return { ok: false, needsSignIn: true, message: `${new URL(page.url()).hostname.replace(/^www\./, '')} wants you signed in first (Diagnostics → Sign in to Rightmove opens the bot's browser: sign in to that site there too)` };
+        if (isLogin(page.url()) || (await authPage())) {
+          const a = await autoAccount();
+          if (!a.ok) return { ok: false, needsSignIn: true, message: a.message };
+        }
       }
       const hasBox = await hasForm();
       if (!hasBox) return { ok: false, message: 'couldn\'t find an enquiry form on the listing or the agent\'s website' };
