@@ -2335,7 +2335,7 @@ async function draftAgentEmail(chatId, deal, extra = '', pk = null, { needEmail 
 const enquirer = createEnquirer({
   dir: path.join(here, `.enquiry-browser${paths.profile === 'default' ? '' : `-${paths.profile}`}`),
   shotsDir: path.join(paths.packsDir, 'enquiries'),
-  log,
+  log: console,
   choose: (x) => chooseEnquiryStep({ config, ...x }),
   answer: (x) => answerFormFields({ config, ...x }),
   accountsFile: path.join(here, `.site-accounts${paths.profile === 'default' ? '' : `.${paths.profile}`}.json`),
@@ -2453,7 +2453,7 @@ function recordAsk(chatId, a) {
   saveJson(paths.leads, leads);
 }
 // ---------- Agents' replies: read Gmail, pass the answers on to the client ----------
-const mailbox = createInbox({ getConfig: () => config, log });
+const mailbox = createInbox({ getConfig: () => config, log: console });
 let inboxRunning = false;
 async function checkAgentReplies(reason = 'every 10 minutes') {
   if (inboxRunning || !mailbox.ready() || config.mode === 'off') return { checked: 0, passedOn: [] };
@@ -4138,7 +4138,7 @@ const dashboardApi = {
         fs.writeFileSync(path.join(paths.packsDir, `${base}.pdf`), await page.pdf({ format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '14mm', left: '12mm', right: '12mm' } }));
         return { ok: true, file: `${base}.pdf`, name: `${nice}.pdf` };
       } catch (err) {
-        log.warn('Task PDF failed, saving HTML instead:', err.message);
+        console.warn('Task PDF failed, saving HTML instead:', err.message);
       } finally {
         await page.close().catch(() => {});
       }
