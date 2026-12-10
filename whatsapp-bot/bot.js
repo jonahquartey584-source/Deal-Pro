@@ -13,6 +13,7 @@ import { createNetwork, needText, investorText } from './src/network.js';
 import { searchDeals, renderPackPdf, packHtml, embedPhotos, criteriaKey, criteriaText, isReady, isRental, wantsToRent } from './src/broker.js';
 import { createHomebase } from './src/homebase.js';
 import { createActivity } from './src/activity.js';
+import { planTask, chooseEnquiryStep, answerFormFields } from './src/ai.js';
 import { findWatermarks, readDealAddresses, readAgentContact, writeAgentEmail, RENTAL_FACT, tidyEmoji, controlAssistant, aiUsage, askQuick, openaiPaused, humanise, isAboutDeals, rewriteDraft } from './src/ai.js';
 import { createLinkedIn, cleanName } from './src/linkedin.js';
 import { createEnquirer } from './src/enquiry.js';
@@ -1448,6 +1449,7 @@ setInterval(() => sweepUnread('every few minutes'), (config.unread?.sweepMinutes
 // you can send (the full pack after the NDA, photos, paperwork) it makes a task and tells you, once per chaser.
 let followRunning = false;
 let followReport = null;
+let taskRunAll = false;
 /** Bump when the "who's waiting" rules change, so every chat is looked at again once. */
 const FOLLOW_V = 2;
 async function followThrough(reason = 'every 30 minutes', { force = false, days = 0 } = {}) {
@@ -2308,6 +2310,8 @@ const enquirer = createEnquirer({
   dir: path.join(here, `.enquiry-browser${paths.profile === 'default' ? '' : `-${paths.profile}`}`),
   shotsDir: path.join(paths.packsDir, 'enquiries'),
   log,
+  choose: (x) => chooseEnquiryStep({ config, ...x }),
+  answer: (x) => answerFormFields({ config, ...x }),
   me: () => ({ name: config.ownerName || '', email: email.address() || config.enquiries?.email || '', phone: config.enquiries?.phone || config.email?.phone || (client.info?.wid?.user ? `+${client.info.wid.user}` : ''), company: config.enquiries?.company || '' }),
 });
 const enquiriesOn = () => config.enquiries?.enabled !== false;
@@ -2336,6 +2340,72 @@ async function contactAgent(chatId, n, question, pk) {
     }
   } else if (!m.to) why.push(`Deal ${n}: no agent email found${m.phone ? ` (phone ${m.phone})` : ''}.`);
   return { done, why: why.join(' ') };
+}
+/**
+ * Do one of your tasks: contact the agents (website enquiry + email), send the full pack or photos
+ * (only with sendToClient, i.e. you said yes), or start a search. Returns { ok, message, needsOk, done }.
+ */
+async function doTask(t, { sendToClient = false } = {}) {
+  const L = leads[t.chatId];
+  if (!L) return { ok: false, message: `${t.name} isn't in the pipeline, so there's nothing for me to work from.` };
+  const plan = t.plan || (await within(60_000, planTask({ config, task: t.text, client: { name: L.name, details: L.details }, packs: L.packs || [] }), null));
+  if (!plan) return { ok: false, message: "The AI didn't answer: try again in a minute." };
+  t.plan = plan;
+  const pk = packForTask({ chatId: t.chatId, text: `${t.text} ${plan.dealHint}`, notes: t.notes });
+  const stamp = (line, done = false) => {
+    t.log = [...(t.log || []), { at: new Date().toISOString(), line }].slice(-20);
+    if (done) Object.assign(t, { status: 'done', doneAt: new Date().toISOString() });
+    saveTasks();
+  };
+  if (plan.action === 'contact_agents') {
+    if (!pk) return { ok: false, message: `No deal pack found for ${t.name}, so I don't know which agents to ask.` };
+    const count = (pk.deals || []).length;
+    const deals = (plan.deals || []).filter((n) => n >= 1 && n <= count);
+    const picks = (deals.length ? deals : Array.from({ length: count }, (_, i) => i + 1)).slice(0, 8);
+    const done = [];
+    const why = [];
+    for (const n of picks) {
+      if (t.contacted?.[n]) continue; // already asked about this one
+      const c = await contactAgent(t.chatId, n, plan.question || t.text, pk).catch((err) => ({ done: [], why: `Deal ${n}: ${err.message}` }));
+      if (c.done.length) t.contacted = { ...(t.contacted || {}), [n]: new Date().toISOString() };
+      done.push(...c.done);
+      if (c.why) why.push(c.why);
+    }
+    if (!done.length) {
+      stamp(`Tried to contact the agents: ${why.join(' ') || 'nothing new to send'}`);
+      return { ok: false, message: `Couldn't reach the agents for ${t.name}: ${why.join(' ') || 'all of them were already contacted'}` };
+    }
+    stamp(`Contacted: ${done.join(', ')}`);
+    t.waitingOnAgents = true;
+    saveTasks();
+    return { ok: true, done, message: `${t.name}: contacted ${done.join(', ')}.${why.length ? ` Not done: ${why.join(' ')}` : ''} When the agents reply, pass it on to ${t.name}.` };
+  }
+  if (plan.action === 'search_deals') {
+    const missing = (config.broker?.requiredFields ?? ['strategy', 'areas', 'budget']).filter((f) => !String(L.details?.[f] || '').trim());
+    if (missing.length) return { ok: false, message: `Can't search for ${t.name} until I know their ${missing.join(', ')}.` };
+    queueSearch(t.chatId, { force: true });
+    stamp(`Search started (${engineName()}); the pack goes to them when it's ready`, true);
+    return { ok: true, message: `${t.name}: search started, the pack goes to them when it's ready.` };
+  }
+  if (plan.action === 'send_full_pack' || plan.action === 'send_photos') {
+    const what = plan.action === 'send_full_pack' ? 'the full details pack (with addresses, after NDA)' : 'the property photos from their pack';
+    if (!sendToClient) return { ok: false, needsOk: true, message: `This sends ${t.name} ${what}. OK to send?` };
+    if (plan.action === 'send_full_pack') {
+      const idx = pk ? L.packs.indexOf(pk) + 1 : 0;
+      const msg = await sendFullPack(t.chatId, idx);
+      stamp(msg, true);
+      return { ok: true, message: `${t.name}: ${msg}.` };
+    }
+    const info = await dashboardApi.task(t.id);
+    const wanted = (plan.deals || []).length ? plan.deals : info.groups.map((g) => g.deal);
+    const groups = info.groups.filter((g) => wanted.includes(g.deal) && g.photos.length).map((g) => ({ deal: g.deal, label: g.label, photos: g.photos.map((_, j) => j) }));
+    if (!groups.length) return { ok: false, message: `No photos saved in ${t.name}'s pack: try "contact agents" for photos instead.` };
+    const r = await dashboardApi.taskSend(t.id, { message: info.draft, groups });
+    stamp(r.message, true);
+    return { ok: true, message: r.message };
+  }
+  stamp(`Needs you: ${plan.why || 'the bot can\'t do this one'}`);
+  return { ok: false, manual: true, message: `${t.name}: ${plan.why || "I can't do this one myself."}` };
 }
 function noteOnTask(chatId, n, line) {
   const t = tasks.find((x) => x.chatId === chatId && x.kind === 'agents' && x.status === 'open');
@@ -3360,7 +3430,12 @@ async function runAction(a, ctx = {}) {
     case 'follow_through': {
       if (followRunning) return 'already going through your clients: give it a few minutes';
       const days = a.n > 0 ? a.n : 60;
-      followThrough('you asked in Qp Homebase', { force: true, days }).then(
+      followThrough('you asked in Qp Homebase', { force: true, days }).then(async (r) => {
+        const d = await dashboardApi.taskDoAll().catch((err) => ({ done: [], needsOk: [], manual: [`Doing your tasks failed: ${err.message}`], failed: [] }));
+        const taskLines = [d.done.length ? `🤖 Tasks done:\n${d.done.map((x) => `• ${x}`).join('\n')}` : '', d.needsOk.length ? `👍 Need your OK (they send something to the client: press Do it on the dashboard):\n${d.needsOk.map((x) => `• ${x}`).join('\n')}` : '', [...d.manual, ...d.failed].length ? `🙋 Need you:\n${[...d.manual, ...d.failed].map((x) => `• ${x}`).join('\n')}` : ''].filter(Boolean).join('\n');
+        if (taskLines) await tellMe(taskLines).catch(() => {});
+        return r;
+      }).then(
         (r) => tellMe(`✅ Went through ${r.checked + r.upToDate} client chat${r.checked + r.upToDate === 1 ? '' : 's'} from the last ${r.lookBack} days.\n${r.searching.length ? `🔎 Searching for: ${r.searching.join(', ')}\n` : ''}${r.needsYou.length ? `⏳ Waiting on you or the agent:\n${r.needsYou.map((x) => `• ${x}`).join('\n')}\n` : ''}${r.notReady.length ? `❓ Need details first: ${r.notReady.join('; ')}\n` : ''}${!r.searching.length && !r.needsYou.length && !r.notReady.length ? 'Nobody is waiting on anything.' : 'Emails and enquiries sent are in the Activity log; the rest is in Your tasks.'}`).catch(() => {}),
         (err) => tellMe(`❌ Going through your clients failed: ${err.message}`).catch(() => {}),
       );
@@ -3988,6 +4063,29 @@ const dashboardApi = {
     t.called = { ...(t.called || {}), ...(called && typeof called === 'object' ? called : {}) };
     saveTasks();
     return { ok: true };
+  },
+  async taskDo(id, sendToClient) {
+    const t = tasks.find((x) => x.id === id && x.status === 'open');
+    if (!t) throw new HttpError(404, 'That task has gone.');
+    return doTask(t, { sendToClient: !!sendToClient }).catch((err) => {
+      throw new HttpError(409, err.message);
+    });
+  },
+  /** Do every open task the bot can do on its own (no messages to clients without your OK). */
+  async taskDoAll() {
+    if (taskRunAll) throw new HttpError(409, 'Already working through your tasks.');
+    taskRunAll = true;
+    const out = { done: [], needsOk: [], manual: [], failed: [] };
+    try {
+      for (const t of tasks.filter((x) => x.status === 'open')) {
+        const r = await doTask(t).catch((err) => ({ ok: false, message: `${t.name}: ${err.message}` }));
+        (r.ok ? out.done : r.needsOk ? out.needsOk : r.manual ? out.manual : out.failed).push(r.needsOk ? `${t.name}: ${r.message}` : r.message);
+      }
+    } finally {
+      taskRunAll = false;
+    }
+    activity.log('system', `🤖 Did your tasks: ${out.done.length} done, ${out.needsOk.length} need your OK, ${out.manual.length + out.failed.length} need you`);
+    return out;
   },
   taskDone(id) {
     const t = tasks.find((x) => x.id === id);

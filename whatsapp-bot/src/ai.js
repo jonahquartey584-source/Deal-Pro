@@ -206,6 +206,56 @@ ${signature || config.ownerName}`,
   });
 }
 
+/** Browsing for an enquiry form: which link or button to use next on this page. */
+export async function chooseEnquiryStep({ config, goal, url, title, text, options }) {
+  const schema = { type: 'object', properties: { index: { type: 'integer', description: 'The number of the link/button to use, or -1 if none gets closer' }, reason: { type: 'string' } }, required: ['index', 'reason'], additionalProperties: false };
+  const prompt = `GOAL: ${goal}
+PAGE: ${title} (${url})
+PAGE TEXT (start): ${String(text).slice(0, 2000)}
+
+LINKS AND BUTTONS:
+${options.map((o) => `${o.i}: ${o.text}${o.href ? ` -> ${o.href}` : ' [button]'}`).join('\n')}
+
+Pick the ONE that gets closest to an enquiry/contact form for this property's agent: e.g. "Email agent", "Request details", "Contact agent", "Enquire", "Book a viewing", the agent's or agency's own website, then its "Contact" page. Never pick sign-out, adverts, mortgages, other properties, social media, cookie settings or "report this listing". Answer -1 if nothing fits.`;
+  return ask({ config, system: 'You help a browser bot find the enquiry form for a property listing.', prompt, schema, maxTokens: 300, tier: 'light' });
+}
+/** Values for enquiry-form fields the bot couldn't fill on its own. */
+export async function answerFormFields({ config, fields, me, message }) {
+  const schema = { type: 'object', properties: { values: { type: 'array', items: { type: 'object', properties: { i: { type: 'integer' }, value: { type: 'string' } }, required: ['i', 'value'], additionalProperties: false } } }, required: ['values'], additionalProperties: false };
+  const prompt = `Fill these required fields of a property enquiry form for ${me.name} (a UK property deal sourcer asking on behalf of a client).
+Their details: email ${me.email || 'unknown'}, phone ${me.phone || 'unknown'}${me.company ? `, company ${me.company}` : ''}.
+The enquiry: ${String(message).slice(0, 600)}
+FIELDS:
+${fields.map((f) => `${f.i}: ${f.label} (${f.type})${f.options.length ? ` options: ${f.options.join(' | ')}` : ''}`).join('\n')}
+For a select, give one of its options exactly. If asked their position, pick investor / other. Never invent personal details you weren't given: leave those out.`;
+  const r = await ask({ config, system: 'You fill in web forms accurately.', prompt, schema, maxTokens: 500, tier: 'light' });
+  return r?.values || [];
+}
+/** How the bot can do one of your tasks itself. */
+const TASK_PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    action: {
+      type: 'string',
+      enum: ['contact_agents', 'send_full_pack', 'search_deals', 'send_photos', 'manual'],
+      description: '"contact_agents" = ask the agents/landlords of properties already sent something (licence, availability, photos, postcode, consent, room sizes, viewing…); "send_full_pack" = send the client the full / after-NDA pack or details they are waiting for; "search_deals" = find (more) deals for them, check stock or the network for what they want; "send_photos" = send the client photos of properties already in their pack; "manual" = nothing the bot can do (a call, a meeting, paperwork, money).',
+    },
+    deals: { type: 'array', items: { type: 'integer' }, description: 'For contact_agents / send_photos: which deal numbers (1-based) in the pack, if the task names some; [] means all of them.' },
+    dealHint: { type: 'string', description: 'Words that identify the pack or properties (area, postcode, road, type), else ""' },
+    question: { type: 'string', description: 'For contact_agents: exactly what to ask each agent, as plain questions, else ""' },
+    why: { type: 'string', description: 'For manual: what the owner has to do and why the bot cannot, in one short sentence. Else ""' },
+  },
+  required: ['action', 'deals', 'dealHint', 'question', 'why'],
+  additionalProperties: false,
+};
+export async function planTask({ config, task, client, packs = [] }) {
+  const prompt = `Task for ${config.ownerName}: "${task}"
+Client: ${client.name}${client.details ? ` · criteria ${JSON.stringify(client.details)}` : ''}
+Deal packs sent to them: ${packs.length ? packs.map((p, i) => `#${i + 1} (${new Date(p.at).toLocaleDateString('en-GB')}): ${(p.deals || []).map((d, j) => `${j + 1}) ${d.title} ${d.area || ''}`).join('; ')}`).join(' | ') : 'none'}
+How can the bot do this task itself?`;
+  return ask({ config, system: `You turn ${config.ownerName}'s to-do items (a UK property deal sourcer) into one action the bot can take.`, prompt, schema: TASK_PLAN_SCHEMA, maxTokens: 800, tier: 'light' });
+}
+
 /** A tiny test question (for diagnostics). */
 export const askQuick = (config) => ask({ config, system: 'Answer with the single word OK.', prompt: 'Say OK', tier: 'light' });
 

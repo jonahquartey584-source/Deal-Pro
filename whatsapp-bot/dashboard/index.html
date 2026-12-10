@@ -279,6 +279,7 @@
       <input id="taskText" placeholder="e.g. Send Elena the photos labelled by address" style="flex:1;min-width:220px">
       <button class="btn primary" id="taskAddBtn">Add</button>
     </div></div>
+    <div class="row" style="gap:8px;margin-bottom:10px"><button class="btn primary" id="taskDoAll">🤖 Do all tasks</button><span class="small muted" id="taskDoAllNote">The bot contacts agents (Rightmove and other listing sites, and your Gmail) and starts searches. Anything that goes to a client waits for your OK.</span></div>
     <div id="taskList"></div>
   </section>
 
@@ -1155,7 +1156,7 @@ function renderTasks() {
   if (sel && !sel.matches(':focus')) sel.innerHTML = (S?.clients || []).map((c) => `<option value="${esc(c.chatId)}">${esc(c.name)}</option>`).join('');
   if (openTask && !list.some((t) => t.id === openTask.id)) openTask = null;
   if (openTask) return; // don't redraw while you're working on one
-  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span>${taskFrom(t)}<div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-pdf="${esc(t.id)}">⬇ PDF</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
+  $('#taskList').innerHTML = list.length ? list.map((t) => `<div class="panel" style="margin-bottom:10px"><div class="body"><div class="row"><div><b>${esc(t.name)}</b> <span class="small muted">${ago(t.at)}</span>${taskFrom(t)}<div>${esc(t.text)}</div></div><div class="spacer"></div><button class="btn primary small" data-task-open="${esc(t.id)}">${t.kind === 'photos' ? 'Open: label and send photos' : t.kind === 'agents' ? 'Open: who to call and what to ask' : 'Open'}</button><button class="btn small" data-task-do="${esc(t.id)}">🤖 Do it</button><button class="btn small" data-task-pdf="${esc(t.id)}">⬇ PDF</button><button class="btn small" data-task-done="${esc(t.id)}">Mark done</button></div><div data-task-body="${esc(t.id)}"></div></div></div>`).join('')
     : '<div class="panel"><div class="empty">Nothing to do. When the bot tells a client you\'ll send them something, it shows up here with what you need.</div></div>';
 }
 // Where the client is from: WhatsApp or LinkedIn, their number, where they are in the pipeline and what they want.
@@ -1226,9 +1227,31 @@ $('#taskList').addEventListener('change', async (e) => {
     document.querySelector('[data-files-n]').textContent = openTask.files.map((f) => f.name).join(', ');
   }
 });
+$('#taskDoAll').addEventListener('click', async () => {
+  if (!confirm('Let the bot work through every open task now? It contacts agents and starts searches; nothing goes to a client without your OK.')) return;
+  const b = $('#taskDoAll'); b.disabled = true; b.textContent = 'Working through your tasks…';
+  try {
+    const r = await api('/api/tasks/do-all', {});
+    const lines = [r.done.length ? `✅ Done:\n${r.done.join('\n')}` : '', r.needsOk.length ? `👍 Needs your OK (press Do it on each):\n${r.needsOk.join('\n')}` : '', [...r.manual, ...r.failed].length ? `🙋 Needs you:\n${[...r.manual, ...r.failed].join('\n')}` : ''].filter(Boolean);
+    $('#taskDoAllNote').innerText = lines.join('\n\n') || 'Nothing to do.';
+    refresh();
+  } catch (err) { toast(err.message); }
+  b.disabled = false; b.textContent = '🤖 Do all tasks';
+});
 $('#taskList').addEventListener('click', async (e) => {
   const o = e.target.closest('[data-task-open]'), d = e.target.closest('[data-task-done]');
   if (o) { if (openTask) { openTask = null; renderTasks(); } return openTaskTools(o.dataset.taskOpen); }
+  const doBtn = e.target.closest('[data-task-do]');
+  if (doBtn) {
+    const id = doBtn.dataset.taskDo, was = doBtn.textContent;
+    doBtn.disabled = true; doBtn.textContent = 'Working on it… (up to a few minutes)';
+    try {
+      let r = await api('/api/tasks/do', { id });
+      if (r.needsOk && confirm(r.message)) r = await api('/api/tasks/do', { id, sendToClient: true });
+      toast(r.message); refresh();
+    } catch (err) { toast(err.message); }
+    doBtn.disabled = false; doBtn.textContent = was; return;
+  }
   const pdf = e.target.closest('[data-task-pdf]');
   if (pdf) {
     const was = pdf.textContent; pdf.disabled = true; pdf.textContent = 'Making PDF…';

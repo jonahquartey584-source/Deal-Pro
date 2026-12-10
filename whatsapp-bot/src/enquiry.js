@@ -81,7 +81,50 @@ export function fillFormInPage({ message, me }) {
   return { ok: true, done };
 }
 
-export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}) }) {
+/** Visible links and buttons on the page, numbered for the AI (runs in the browser). */
+export function listOptionsInPage() {
+  const out = [];
+  let i = 0;
+  for (const el of document.querySelectorAll('a[href], button, [role=button], input[type=button]')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const text = (el.innerText || el.value || el.getAttribute('aria-label') || el.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!text) continue;
+    const href = el.tagName === 'A' ? el.href : '';
+    el.setAttribute('data-bot-opt', String(i));
+    out.push({ i, key: `${text}|${href}`, text, href: href.slice(0, 160), button: el.tagName !== 'A' });
+    i++;
+    if (i >= 150) break;
+  }
+  return out;
+}
+/** Required fields still empty after the usual rules (runs in the browser). */
+export function missingFieldsInPage() {
+  const box = document.querySelector('textarea');
+  const form = box?.closest('form') || document.body;
+  return [...form.querySelectorAll('input[required], select[required], textarea[required]')]
+    .filter((el) => !String(el.value || '').trim() && el.type !== 'checkbox')
+    .map((el, i) => {
+      el.setAttribute('data-bot-field', String(i));
+      const id = el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      return { i, label: [id?.textContent, el.placeholder, el.name, el.getAttribute('aria-label')].filter(Boolean).join(' / ').slice(0, 100), type: el.tagName === 'SELECT' ? 'select' : el.type, options: el.tagName === 'SELECT' ? [...el.options].map((o) => o.text.trim()).filter(Boolean).slice(0, 30) : [] };
+    });
+}
+export function setFieldsInPage(vals) {
+  for (const { i, value } of vals) {
+    const el = document.querySelector(`[data-bot-field="${i}"]`);
+    if (!el || !value) continue;
+    if (el.tagName === 'SELECT') {
+      const o = [...el.options].find((x) => x.text.trim().toLowerCase() === String(value).toLowerCase()) || [...el.options].find((x) => x.text.toLowerCase().includes(String(value).toLowerCase()));
+      if (o) el.value = o.value;
+    } else Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}), choose = null, answer = null }) {
+  const hasForm = async () => !!(await page.evaluate(() => [...document.querySelectorAll('textarea')].some((t) => t.getBoundingClientRect().width > 0)).catch(() => false));
   let browser = null;
   let page = null;
   let signedIn = null; // null = not checked
@@ -162,22 +205,51 @@ export function createEnquirer({ dir, shotsDir, log = console, me = () => ({}) }
         signedIn = false;
         return { ok: false, needsSignIn: true, message: /rightmove/.test(target) ? 'the bot\'s browser isn\'t signed in to Rightmove (Diagnostics → Sign in to Rightmove)' : 'this site wants you signed in first' };
       }
-      // Not a form yet: open the listing's own "Email agent / Contact / Enquire" button or link.
-      let hasBox = await page.$('textarea');
-      if (!hasBox) {
-        const clicked = await page.evaluate(() => {
-          const el = [...document.querySelectorAll('a, button')].find((b) => /^(email agent|request details|contact (the )?(agent|seller|broker|us)|enquire( now)?|send (an )?enquiry|make an enquiry|contact)$/i.test((b.textContent || '').trim()));
+      // No form yet: let the AI read the page and pick the link or button that leads to one (the listing's
+      // "Email agent", the agency's own website, its Contact page…), a few steps at most.
+      const tried = new Set();
+      for (let step = 0; step < 5 && !(await hasForm()); step++) {
+        // An obvious "Email agent / Enquire" button: use it without asking the AI.
+        const obvious = await page.evaluate(() => {
+          const el = [...document.querySelectorAll('a, button')].find((x) => x.getBoundingClientRect().width && !x.dataset.botTried && /^(email agent|request details|contact (the )?(agent|seller|broker|us)|enquire( now)?|send (an )?enquiry|make an enquiry)$/i.test((x.textContent || '').trim()));
           if (!el) return false;
+          el.dataset.botTried = '1';
           el.click();
           return true;
-        });
-        if (clicked) {
+        }).catch(() => false);
+        if (obvious) {
           await sleep(3500);
-          if (isLogin(page.url())) return { ok: false, needsSignIn: true, message: 'this site wants you signed in first (open the bot\'s browser from Diagnostics and sign in)' };
-          hasBox = await page.$('textarea');
+          if (isLogin(page.url())) return { ok: false, needsSignIn: true, message: `${new URL(page.url()).hostname.replace(/^www\./, '')} wants you signed in first` };
+          continue;
         }
+        const options = await page.evaluate(listOptionsInPage).catch(() => []);
+        const fresh = options.filter((o) => !tried.has(o.key));
+        if (id && step === 0) fresh.unshift({ i: -2, key: 'listing', text: 'Open the property listing itself', href: url });
+        if (!fresh.length || !choose) break;
+        const pageText = await page.evaluate(() => document.body.innerText.slice(0, 2500)).catch(() => '');
+        const pick = await choose({ goal: 'reach a form where I can send the estate agent (or landlord / seller) a written enquiry about this property', url: page.url(), title: await page.title().catch(() => ''), text: pageText, options: fresh.slice(0, 80) }).catch(() => null);
+        const o = pick && fresh.find((x) => x.i === pick.index);
+        if (!o) break;
+        tried.add(o.key);
+        const tabs = (await browser.pages()).length;
+        if (o.i === -2) await page.goto(o.href, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+        else if (o.href && !/^(javascript:|#)/.test(o.href) && !o.button) await page.goto(o.href, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+        else await page.evaluate((i) => document.querySelector(`[data-bot-opt="${i}"]`)?.click(), o.i).catch(() => {});
+        await sleep(3500);
+        // A link that opened a new tab: carry on there.
+        const pages = await browser.pages();
+        if (pages.length > tabs) page = pages.at(-1);
+        if (isLogin(page.url())) return { ok: false, needsSignIn: true, message: `${new URL(page.url()).hostname.replace(/^www\./, '')} wants you signed in first (Diagnostics → Sign in to Rightmove opens the bot's browser: sign in to that site there too)` };
       }
-      if (!hasBox) return { ok: false, message: 'couldn\'t find an enquiry form on the listing' };
+      const hasBox = await hasForm();
+      if (!hasBox) return { ok: false, message: 'couldn\'t find an enquiry form on the listing or the agent\'s website' };
+      // Fields the usual rules can't fill: ask the AI what to put.
+      const pre = await page.evaluate(fillFormInPage, { message, me: me() });
+      if (!pre.ok && /needs:/.test(pre.why || '') && answer) {
+        const fields = await page.evaluate(missingFieldsInPage).catch(() => []);
+        const vals = fields.length ? await answer({ fields, me: me(), message }).catch(() => null) : null;
+        if (vals?.length) await page.evaluate(setFieldsInPage, vals).catch(() => {});
+      }
       const r = await page.evaluate(fillFormInPage, { message, me: me() });
       if (!r.ok) return { ok: false, message: `couldn't fill in the form: ${r.why}` };
       await sleep(1200);
