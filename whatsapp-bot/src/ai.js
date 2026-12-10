@@ -352,6 +352,8 @@ export const DEAL_PRO_FACTS = `Deal Pro (usedealpro.com) is ${'${OWNER}'}'s plat
 - Results are decision support: users should still verify legal, planning, licensing and financial information themselves.`;
 
 // Jonah's own script for Deal Pro prospects (from his notes). Each step is used once, in order, when the chat gets there.
+/** The Deal Pro testimonial form (Google Form: company name, star rating, testimonial, permission to publish). */
+export const REVIEW_LINK = 'https://docs.google.com/forms/d/e/1FAIpQLSemCmLSeNBhgpWEVlAzL0MU8fcpoJxc3QSRULeMTRApGGKxYQ/viewform';
 export const DEAL_PRO_SCRIPT = [
   { step: 'Opening message (first message to a prospect, or if they ask what it is)', text: "Hey, hope you are well. I just launched a system that helps find any property deal on the market, analyse them, does the numbers and comparables. I've been using it for a while, but only just launched it now. I was wondering if you had time to check it out and give me your honest feedback? Thanks, Jonah" },
   { step: "When they say yes / they'll take a look", text: 'Great, here is the website. There is a video on the website on what we do and a tutorial on how the website works. It is free to use. Please let me know how you get on with the tools. Thanks 🙏 https://usedealpro.com' },
@@ -359,12 +361,12 @@ export const DEAL_PRO_SCRIPT = [
   { step: 'If they say yes to the free week: thank them and ask which email they signed up to Deal Pro with (if they have no account yet, ask them to sign up free at usedealpro.com first)', text: "Great, what email did you sign up to Deal Pro with? I'll unlock the full version on your account for a week 🙏" },
   { step: "When they've gone quiet after getting the link (follow-up)", text: 'Hey, just wanted to reach out to ask if you got to check out the new launch and what your thoughts were on it?' },
   { step: 'When they give feedback (good or bad): thank them, respond to what they actually said, then', text: "Thanks so much for taking the time to look at Deal Pro and give me your feedback, it really helps me make it better. If you wanted to carry on using Deal Pro, there's a way to get it at half price: sign in at usedealpro.com, click Refer a friend and share your link with anyone in property who'd find it useful. When they sign up through it and upgrade, you both get your next 3 months at half price." },
-  { step: "Once they've tried Deal Pro (they say they've used it, signed up, or gave feedback): ask for a review, as its own message after the feedback thank-you (it can go in the same reply)", text: "Also, if you've got a minute, it would really help if you left a quick review here: https://usedealpro.com/#review 🙏" },
+  { step: "Once they've tried Deal Pro (they say they've used it, signed up, or gave feedback): ask for a review, as its own message after the feedback thank-you (it can go in the same reply)", text: "Also, if you've got a couple of minutes, it would really help if you left a quick review here: REVIEW_LINK 🙏" },
 ];
 
 export function dealProScriptText(config) {
   const steps = Array.isArray(config.dealProScript) && config.dealProScript.length ? config.dealProScript : DEAL_PRO_SCRIPT;
-  return steps.map((x, i) => `${i + 1}. ${x.step}:\n"${String(x.text).replace(/\bJonah\b/g, config.ownerName || 'Jonah')}"`).join('\n');
+  return steps.map((x, i) => `${i + 1}. ${x.step}:\n"${String(x.text).replace(/\bJonah\b/g, config.ownerName || 'Jonah').replace(/REVIEW_LINK|https:\/\/usedealpro\.com\/#review/g, config.reviewLink || REVIEW_LINK)}"`).join('\n');
 }
 
 export function businessFacts(config) {

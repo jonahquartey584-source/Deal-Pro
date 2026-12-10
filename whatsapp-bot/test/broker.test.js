@@ -83,8 +83,9 @@ test('Deal Pro prospects get the owner script, in order', async () => {
 test('Deal Pro prospects: review link after they try it, and never a call', async () => {
   const fs = await import('node:fs');
   const t = (await import('../src/ai.js')).dealProScriptText({ ownerName: 'Jonah' });
-  assert.match(t, /usedealpro\.com\/#review/);
-  assert.ok(t.indexOf('half price') < t.indexOf('#review'));
+  assert.match(t, /docs\.google\.com\/forms\/d\/e\/1FAIpQLSemCmLSeNBhgpWEVlAzL0MU8fcpoJxc3QSRULeMTRApGGKxYQ\/viewform/);
+  assert.ok(t.indexOf('half price') < t.indexOf('docs.google.com/forms'));
+  assert.doesNotMatch(t, /REVIEW_LINK|#review/);
   const src = fs.readFileSync(new URL('../src/ai.js', import.meta.url), 'utf8');
   assert.match(src, /NEVER offer a call, a walkthrough, a demo/);
   assert.doesNotMatch(src, /Offer to talk them through it on a quick call/);
