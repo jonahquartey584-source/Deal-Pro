@@ -1,7 +1,18 @@
 // Reads your Gmail inbox (same address and app password as sending) for agents' replies, so the bot
 // can pass the answers on to the client. Read-only: it never deletes, moves or marks anything as read.
-import { ImapFlow } from 'imapflow';
-import { simpleParser } from 'mailparser';
+// The mail packages load only when needed, so a missing install never stops the bot starting.
+let libs = null;
+async function loadLibs() {
+  if (!libs) {
+    try {
+      const [{ ImapFlow }, { simpleParser }] = await Promise.all([import('imapflow'), import('mailparser')]);
+      libs = { ImapFlow, simpleParser };
+    } catch {
+      throw new Error('reading Gmail needs two new packages: run  npm install  in the whatsapp-bot folder, then restart the bot');
+    }
+  }
+  return libs;
+}
 
 export function createInbox({ getConfig, log = console }) {
   const cfg = () => getConfig().email ?? {};
@@ -15,6 +26,7 @@ export function createInbox({ getConfig, log = console }) {
    */
   async function fetchNew({ sinceUid = 0, days = 7, max = 60 } = {}) {
     if (!ready()) throw new Error("Email isn't set up (address and app password), so I can't read agents' replies.");
+    const { ImapFlow, simpleParser } = await loadLibs();
     const c = cfg();
     const gmail = !c.imapHost && (!c.host || /gmail|googlemail/i.test(c.host) || /@(gmail|googlemail)\.com$/i.test(c.address || ''));
     const client = new ImapFlow({ host: gmail ? 'imap.gmail.com' : c.imapHost || c.host, port: c.imapPort || 993, secure: true, auth: { user: c.user || c.address, pass: password() }, logger: false });
