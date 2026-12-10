@@ -413,6 +413,23 @@ function dealProMentioned(chatId, recent = []) {
   return false;
 }
 /** Take Deal Pro out of a reply if it's already been mentioned and they didn't ask about it. */
+/** The testimonial form link (and the old review link). */
+const reviewLinkRe = () => new RegExp(['docs\\.google\\.com\\/forms', 'forms\\.gle\\/', 'usedealpro\\.com\\/#review', config.reviewLink && config.reviewLink.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')].filter(Boolean).join('|'), 'i');
+/**
+ * The review / testimonial form only goes to Deal Pro prospects who have used Deal Pro and given their
+ * feedback, and only once: anywhere else the sentence with the link is taken out.
+ */
+function withoutReviewLink(messages, chatId, recent, prospect) {
+  const re = reviewLinkRe();
+  if (!messages?.some((m) => re.test(m))) return messages;
+  const p = prospects[chatId];
+  const alreadySent = p?.reviewAskedAt || recent.some((m) => m.fromMe && re.test(m.body || ''));
+  if (prospect && p?.feedbackAt && !alreadySent) return messages;
+  return messages
+    .map((m) => (re.test(m) ? m.split(/(?<=[.!?🙏])\s+|\n+/).filter((sentence) => !re.test(sentence)).join(' ').trim() : m))
+    .filter(Boolean);
+}
+
 function withoutRepeatDealPro(messages, chatId, recent, latest, prospect) {
   if (prospect || DEAL_PRO.test(latest || '') || !dealProMentioned(chatId, recent)) return messages;
   return messages
@@ -1599,17 +1616,18 @@ async function trackTrial(chatId, person, result) {
 async function trackProspect(chatId, person, interest) {
   const before = prospects[chatId]?.status;
   const status = interest && interest !== 'none' ? interest : before || 'new';
+  if (interest === 'gave_feedback' && !prospects[chatId]?.feedbackAt) prospects[chatId] = { ...prospects[chatId], feedbackAt: new Date().toISOString() };
   prospects[chatId] = { ...prospects[chatId], name: person.name, number: person.number, status, updatedAt: new Date().toISOString(), since: prospects[chatId]?.since || new Date().toISOString() };
   saveJson(paths.prospects, prospects);
   // Deal Pro prospects live in their own "Deal Pro" CRM business in Qp Homebase.
-  const crmStage = { new: 'lead', curious: 'lead', trying: 'contacted', signed_up: 'won', not_interested: 'lost' }[status] || 'lead';
+  const crmStage = { new: 'lead', curious: 'lead', trying: 'contacted', signed_up: 'won', gave_feedback: 'won', not_interested: 'lost' }[status] || 'lead';
   const cid = await homebase.upsertContact({ contactId: prospects[chatId].contactId, channel: channelOf(chatId) }, { name: person.name, phone: person.number, notes: `Deal Pro prospect: ${status.replace('_', ' ')}`, crmStage, business: config.qpHomebase?.dealProBusiness || 'Deal Pro', source: 'WhatsApp' });
   if (cid && prospects[chatId].contactId !== cid) {
     prospects[chatId].contactId = cid;
     saveJson(paths.prospects, prospects);
   }
   if (status === before) return;
-  const label = { curious: 'is interested in Deal Pro', trying: 'is trying Deal Pro / signing up', signed_up: 'has signed up to Deal Pro 🎉', not_interested: "isn't interested in Deal Pro right now" }[status];
+  const label = { curious: 'is interested in Deal Pro', trying: 'is trying Deal Pro / signing up', signed_up: 'has signed up to Deal Pro 🎉', gave_feedback: 'gave feedback on Deal Pro', not_interested: "isn't interested in Deal Pro right now" }[status];
   if (!label) return;
   activity.log('client', `Deal Pro prospect: ${person.name} ${label}`, { chatId });
   if (status === 'signed_up' || status === 'trying') {
@@ -2820,6 +2838,7 @@ async function handleChat(chat, person) {
   }
   await trackNetwork(chatId, person, result, recent).catch((err) => console.error('Could not update the network:', err.message));
   if (prospect) await trackProspect(chatId, person, result?.dealProInterest);
+  if (result?.messages?.length) result = { ...result, messages: withoutReviewLink(result.messages, chatId, recent, prospect) };
   if (prospect) await trackTrial(chatId, person, result).catch((err) => console.error('Free-week trial tracking failed:', err.message));
 
   // Someone wants a call: you confirm every call yourself, then it goes in the CRM. Only once per request:

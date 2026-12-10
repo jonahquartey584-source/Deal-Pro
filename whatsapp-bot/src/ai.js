@@ -361,7 +361,7 @@ export const DEAL_PRO_SCRIPT = [
   { step: 'If they say yes to the free week: thank them and ask which email they signed up to Deal Pro with (if they have no account yet, ask them to sign up free at usedealpro.com first)', text: "Great, what email did you sign up to Deal Pro with? I'll unlock the full version on your account for a week 🙏" },
   { step: "When they've gone quiet after getting the link (follow-up)", text: 'Hey, just wanted to reach out to ask if you got to check out the new launch and what your thoughts were on it?' },
   { step: 'When they give feedback (good or bad): thank them, respond to what they actually said, then', text: "Thanks so much for taking the time to look at Deal Pro and give me your feedback, it really helps me make it better. If you wanted to carry on using Deal Pro, there's a way to get it at half price: sign in at usedealpro.com, click Refer a friend and share your link with anyone in property who'd find it useful. When they sign up through it and upgrade, you both get your next 3 months at half price." },
-  { step: "Once they've tried Deal Pro (they say they've used it, signed up, or gave feedback): ask for a review, as its own message after the feedback thank-you (it can go in the same reply)", text: "Also, if you've got a couple of minutes, it would really help if you left a quick review here: REVIEW_LINK 🙏" },
+  { step: "ONLY once they have used Deal Pro AND told you what they think of it (their feedback / review in this chat; signing up or saying they'll look is not enough): ask them to fill in the testimonial form, after the feedback thank-you (it can go in the same reply). Send this link once only, and never to anyone who hasn't given feedback", text: "Also, if you've got a couple of minutes, it would really help if you left a quick review here: REVIEW_LINK 🙏" },
 ];
 
 export function dealProScriptText(config) {
@@ -473,8 +473,8 @@ const REPLY_SCHEMA = {
     },
     dealProInterest: {
       type: 'string',
-      enum: ['none', 'curious', 'trying', 'signed_up', 'not_interested'],
-      description: 'Only for Deal Pro prospects: where they are with Deal Pro. "trying" = says they will try it or are signing up; "signed_up" = says they have an account. Otherwise "none".',
+      enum: ['none', 'curious', 'trying', 'signed_up', 'gave_feedback', 'not_interested'],
+      description: 'Only for Deal Pro prospects: where they are with Deal Pro. "trying" = says they will try it or are signing up; "signed_up" = says they have an account; "gave_feedback" = they have actually USED Deal Pro and, in this chat, told you what they think of it (their review / feedback, good or bad). Saying they will look, signed up, or asking a question is NOT feedback. Otherwise "none".',
     },
     isDealSourcing: {
       type: 'boolean',
